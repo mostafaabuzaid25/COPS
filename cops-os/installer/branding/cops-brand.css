@@ -1,136 +1,148 @@
-/* COPS OS host branding — Mission Control Pro tokens mapped onto the
-   PVE ExtJS shell. Added file; upstream pve-manager CSS is untouched.
-   Proxmox attribution and technical identifiers remain intact. */
+/* COPS OS host branding — canonical Brand Kit v1.1 tokens mapped onto
+   the PVE ExtJS shell. Added file; upstream pve-manager CSS untouched.
+   Kit rule honored: brand red/blue are identity only — interactive
+   accents use Active/Focus blue; state colors come from the Slurm/node
+   state palette, never from brand red/blue. */
 :root {
-  --cops-brand-bg: #0b1016;
-  --cops-brand-surface: #131821;
-  --cops-brand-surface-2: #1a202b;
-  --cops-brand-surface-3: #202836;
-  --cops-brand-border: #2c3544;
-  --cops-brand-text: #e8edf5;
-  --cops-brand-text-dim: #a9b3c4;
-  --cops-brand-accent: #5ab0e8;
+  /* canonical brand/UI namespace (COPS_Brand_Kit_v1.1/tokens) */
+  --cops-brand-red: #D9252A;
+  --cops-brand-blue: #155EEF;
+  --cops-active: #3B82F6;
+  --cops-focus: #6EA8FE;
+  --cops-bg: #0B1017;
+  --cops-surface: #121923;
+  --cops-elevated: #192330;
+  --cops-border: #2B394A;
+  --cops-text: #F4F7FB;
+  --cops-muted: #9AA9BC;
+  --cops-disabled: #6F7D90;
+  /* state namespace (Slurm/node palette) — semantic status only */
+  --cops-st-idle: #2FB344;
+  --cops-st-allocated: #4DABF7;
+  --cops-st-draining: #FF922B;
+  --cops-st-down: #F03E3E;
+  --cops-st-unknown: #7C8796;
 
-  /* Retune the proxmox-dark theme variables to the COPS palette —
+  /* Retune the proxmox-dark theme variables to kit tokens —
      theme-proxmox-dark.css is force-loaded (media=all) so these drive
      the whole shell regardless of client OS preference. */
-  --pwt-panel-background: var(--cops-brand-surface);
-  --pwt-text-color: var(--cops-brand-text);
-  --pwt-gauge-default: var(--cops-brand-accent);
-  --pwt-gauge-back: var(--cops-brand-surface-2);
-  --pwt-gauge-warn: #e0b34c;
-  --pwt-gauge-crit: #e86a5a;
-  --pwt-chart-primary: var(--cops-brand-accent);
-  --pwt-chart-grid-stroke: var(--cops-brand-border);
+  --pwt-panel-background: var(--cops-surface);
+  --pwt-text-color: var(--cops-text);
+  --pwt-gauge-default: var(--cops-active);
+  --pwt-gauge-back: var(--cops-elevated);
+  --pwt-gauge-warn: var(--cops-st-draining);
+  --pwt-gauge-crit: var(--cops-st-down);
+  --pwt-chart-primary: var(--cops-active);
+  --pwt-chart-grid-stroke: var(--cops-border);
 }
 
 body {
-  background: radial-gradient(1200px 600px at 20% -10%, #16202e 0%, var(--cops-brand-bg) 55%) !important;
+  background: radial-gradient(1200px 600px at 20% -10%, #101a28 0%, var(--cops-bg) 55%) !important;
 }
 
 /* Header product slot */
 #versioninfo {
-  color: var(--cops-brand-accent) !important;
+  color: var(--cops-active) !important;
   font-weight: 600 !important;
   letter-spacing: .5px;
 }
 
-a, a:visited { color: var(--cops-brand-accent); }
+a, a:visited { color: var(--cops-active); }
 
 /* Charts/legend surfaces that the dark theme hardcodes */
 .x-legend-container,
 .x-legend-horizontal .x-legend-item {
-  background: var(--cops-brand-surface-2) !important;
-  color: var(--cops-brand-text) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  color: var(--cops-text) !important;
+  border-color: var(--cops-border) !important;
 }
 
 /* Login window */
 .x-window {
-  background: var(--cops-brand-surface) !important;
-  border: 1px solid var(--cops-brand-border) !important;
-  border-top: 3px solid var(--cops-brand-accent) !important;
+  background: var(--cops-surface) !important;
+  border: 1px solid var(--cops-border) !important;
+  border-top: 3px solid var(--cops-active) !important;
   border-radius: 8px;
   box-shadow: 0 18px 48px rgba(0,0,0,.55) !important;
 }
 .x-window-header {
   background: transparent !important;
-  border-bottom: 1px solid var(--cops-brand-border) !important;
+  border-bottom: 1px solid var(--cops-border) !important;
 }
 .x-window-header-text, .x-window-text {
-  color: var(--cops-brand-text) !important;
+  color: var(--cops-text) !important;
 }
 .x-panel, .x-panel-body, .x-window-body {
-  background: var(--cops-brand-surface) !important;
-  color: var(--cops-brand-text) !important;
+  background: var(--cops-surface) !important;
+  color: var(--cops-text) !important;
 }
 .x-fieldset, .x-fieldset-header {
   background: transparent !important;
-  border-color: var(--cops-brand-border) !important;
-  color: var(--cops-brand-text-dim) !important;
+  border-color: var(--cops-border) !important;
+  color: var(--cops-muted) !important;
 }
 .x-form-text {
-  background: var(--cops-brand-surface-2) !important;
-  border: 1px solid var(--cops-brand-border) !important;
-  color: var(--cops-brand-text) !important;
+  background: var(--cops-elevated) !important;
+  border: 1px solid var(--cops-border) !important;
+  color: var(--cops-text) !important;
   border-radius: 4px;
 }
 .x-form-text:focus {
-  border-color: var(--cops-brand-accent) !important;
+  border-color: var(--cops-focus) !important;
 }
 .x-btn {
-  background: var(--cops-brand-surface-3) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  border-color: var(--cops-border) !important;
 }
-.x-btn .x-btn-inner { color: var(--cops-brand-text) !important; }
+.x-btn .x-btn-inner { color: var(--cops-text) !important; }
 .x-btn.x-btn-default-toolbar-small, .x-btn.x-btn-default-small {
-  background: var(--cops-brand-accent) !important;
-  border-color: var(--cops-brand-accent) !important;
+  background: var(--cops-active) !important;
+  border-color: var(--cops-active) !important;
 }
 .x-btn.x-btn-default-toolbar-small .x-btn-inner,
 .x-btn.x-btn-default-small .x-btn-inner { color: #fff !important; }
 .x-toolbar, .x-toolbar-default {
-  background: var(--cops-brand-surface-2) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  border-color: var(--cops-border) !important;
 }
 .x-panel-header {
-  background: var(--cops-brand-surface-2) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  border-color: var(--cops-border) !important;
 }
 .x-panel-header-text, .x-tab-inner {
-  color: var(--cops-brand-text) !important;
+  color: var(--cops-text) !important;
 }
-.x-tab-active .x-tab-inner { color: var(--cops-brand-accent) !important; }
+.x-tab-active .x-tab-inner { color: var(--cops-active) !important; }
 .x-tree-view, .x-grid-body {
-  background: var(--cops-brand-surface) !important;
+  background: var(--cops-surface) !important;
 }
 .x-grid-item {
-  background: var(--cops-brand-surface) !important;
-  color: var(--cops-brand-text) !important;
+  background: var(--cops-surface) !important;
+  color: var(--cops-text) !important;
 }
-.x-grid-item-alt .x-grid-cell { background: var(--cops-brand-surface-2) !important; }
-.x-grid-item-over .x-grid-cell { background: var(--cops-brand-surface-3) !important; }
-.x-grid-item-selected .x-grid-cell { background: #24344a !important; }
-.x-grid-cell { border-color: var(--cops-brand-border) !important; }
+.x-grid-item-alt .x-grid-cell { background: var(--cops-elevated) !important; }
+.x-grid-item-over .x-grid-cell { background: var(--cops-bg) !important; }
+.x-grid-item-selected .x-grid-cell { background: #1f3050 !important; }
+.x-grid-cell { border-color: var(--cops-border) !important; }
 .x-column-header {
-  background: var(--cops-brand-surface-2) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  border-color: var(--cops-border) !important;
 }
-.x-column-header-inner { color: var(--cops-brand-text-dim) !important; }
+.x-column-header-inner { color: var(--cops-muted) !important; }
 .x-menu {
-  background: var(--cops-brand-surface-2) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  border-color: var(--cops-border) !important;
 }
-.x-menu-item-text { color: var(--cops-brand-text) !important; }
-.x-menu-item-active { background: var(--cops-brand-surface-3) !important; }
-.x-progress-bar { background: var(--cops-brand-accent) !important; }
+.x-menu-item-text { color: var(--cops-text) !important; }
+.x-menu-item-active { background: var(--cops-bg) !important; }
+.x-progress-bar { background: var(--cops-active) !important; }
 .x-boundlist, .x-boundlist-item {
-  background: var(--cops-brand-surface-2) !important;
-  color: var(--cops-brand-text) !important;
+  background: var(--cops-elevated) !important;
+  color: var(--cops-text) !important;
 }
-.x-boundlist-item-over { background: var(--cops-brand-surface-3) !important; }
+.x-boundlist-item-over { background: var(--cops-bg) !important; }
 .x-tip, .x-tip-body {
-  background: var(--cops-brand-surface-3) !important;
-  color: var(--cops-brand-text) !important;
-  border-color: var(--cops-brand-border) !important;
+  background: var(--cops-elevated) !important;
+  color: var(--cops-text) !important;
+  border-color: var(--cops-border) !important;
 }

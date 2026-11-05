@@ -3,7 +3,10 @@
 #
 # Idempotent; every patched file gets a one-time .cops-orig backup.
 #
-#   assets   /pve2/css/cops-brand.css, /pve2/images/{cops-mark,cops-logo}.svg
+#   assets   /pve2/css/cops-brand.css + canonical kit assets under
+#            /pve2/images/ (cops-logo/mark.svg, favicon.svg/ico,
+#            apple-touch-icon.png) — vendored by sync-brandkit.sh from
+#            COPS_Brand_Kit_v1.1/
 #   tpl      index.html.tpl: "COPS OS" title, COPS favicon, brand.css link,
 #            dark theme forced (media="all") so the shell renders COPS-dark
 #            regardless of client OS preference
@@ -26,9 +29,12 @@ PROXY=/usr/share/perl5/PVE/Service/pveproxy.pm
 
 backup() { [ -f "$1.cops-orig" ] || cp -p "$1" "$1.cops-orig"; }
 
+[ -d "$SRC/assets" ] || { echo "run sync-brandkit.sh first — assets/ missing" >&2; exit 1; }
+
 install -m 0644 "$SRC/cops-brand.css" "$PM/css/cops-brand.css"
-install -m 0644 "$SRC/cops-mark.svg" "$PM/images/cops-mark.svg"
-install -m 0644 "$SRC/cops-logo.svg" "$PM/images/cops-logo.svg"
+for A in cops-logo.svg cops-mark.svg favicon.svg favicon.ico apple-touch-icon.png; do
+    install -m 0644 "$SRC/assets/$A" "$PM/images/$A"
+done
 
 # --- index.html.tpl ---
 backup "$TPL"
@@ -36,9 +42,8 @@ if ! grep -q 'cops-brand.css' "$TPL"; then
     sed -i 's|\(<link rel="stylesheet"[^>]*theme-\[% theme %\][^>]*>\)|\1\n    <link rel="stylesheet" type="text/css" href="/pve2/css/cops-brand.css?ver=[% version %]" />|' "$TPL"
 fi
 sed -i 's|Proxmox Virtual Environment|COPS OS|g' "$TPL"
-if ! grep -q 'cops-mark.svg' "$TPL"; then
-    sed -i 's|/pve2/images/logo-128.png|/pve2/images/cops-mark.svg|g' "$TPL"
-fi
+sed -i 's|<link rel="icon" sizes="128x128" href="[^"]*" />|<link rel="icon" type="image/svg+xml" href="/pve2/images/favicon.svg" />|' "$TPL"
+sed -i 's|<link rel="apple-touch-icon"[^>]*>|<link rel="apple-touch-icon" href="/pve2/images/apple-touch-icon.png" />|' "$TPL"
 sed -i 's|media="(prefers-color-scheme: dark)"|media="all"|' "$TPL"
 
 # --- pvemanagerlib.js: header product slot + viewport title ---
