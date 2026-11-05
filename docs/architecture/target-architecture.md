@@ -100,11 +100,21 @@ intent on reduced lab resources. See `cops-os/scripts/kvm_lab.py`.
 
 Host conversion is applied to the lab node by the versioned
 `cops-os/installer/branding/apply-branding.sh` patch set: "COPS OS"
-title/version slot, COPS logo/mark, forced dark theme retuned to Mission
-Control Pro tokens, a `/cops/` pveproxy route serving
-`cops-os/host-console/` — a host-level status page backed by the live PVE
-API that stays available while service containers are down. All patches
-are idempotent with `.cops-orig` backups; upstream attribution is kept.
+title/version slot, canonical Brand Kit v1.1 logo/mark/favicon assets
+(vendored by `sync-brandkit.sh`), forced dark theme retuned to kit
+tokens, a `/cops/` pveproxy route serving `cops-os/host-console/` — a
+host-level status page backed by the live PVE API that stays available
+while service containers are down. All patches are idempotent with
+`.cops-orig` backups; upstream attribution is kept.
+`cops-os/firstboot/cops-firstboot.py` converges the host toward the
+allocation intent on every boot (systemd unit; AWAITING_TEMPLATE until
+an LXC template exists), including container destroy/recreate cycles
+with surviving persistent volumes.
+
+Service payload proof: the real COPS Shiny application runs inside
+CT 100 bound to its eth0 address (all library dependencies satisfied via
+Debian + CRAN on the lab NAT provisioning path), fronted by the CT 150
+gateway's nginx TLS listener — the published end-to-end path works.
 These are applied-package lab proofs, not yet a signed/packaged ISO.
 
 ## Physical topology and release gate

@@ -56,7 +56,8 @@ def net_args(svc):
     for i, bridge in enumerate(sorted(svc["network"]["bridges"])):
         prefix = BRIDGE_PREFIX.get(bridge)
         ip = f"{prefix}.{svc['ctid']}/24" if prefix else "dhcp"
-        args += [f"--net{i}", f"name=eth{i},bridge={bridge},ip={ip}"]
+        gw = f",gw={prefix}.1" if prefix and i == 0 else ""
+        args += [f"--net{i}", f"name=eth{i},bridge={bridge},ip={ip}{gw}"]
     return args
 
 
@@ -125,7 +126,15 @@ def main():
     if not template:
         cands = sorted(Path("/var/lib/vz/template/cache").glob("debian-13*"))
         if not cands:
-            sys.exit("no LXC template in /var/lib/vz/template/cache")
+            write_state([
+                {"ctid": s["ctid"], "service": s["service"],
+                 "name": f"cops-{s['service']}", "optional": s["service"] == "ai",
+                 "status": "awaiting-template"}
+                for s in plan["services"]
+            ], "AWAITING_TEMPLATE")
+            print("cops-firstboot: AWAITING_TEMPLATE — no LXC template cached; "
+                  "will converge once one lands")
+            return
         template = str(cands[-1])
 
     services = converge(plan, template, args.storage)

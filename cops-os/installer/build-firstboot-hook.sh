@@ -1,0 +1,88 @@
+#!/bin/sh
+# build-firstboot-hook.sh — emit a /proxmox-first-boot hook that turns a
+# freshly installed PVE host into the COPS OS lab layout:
+#   SSH key, vmbr0 IPv4, private bridges vmbr1-3, forwarding+NAT+publisher
+#   rules, vendored brandkit branding applied to the web shell, the /cops/
+#   host console, and cops-firstboot installed+enabled (converges service
+#   CTs once a template is present; publishes AWAITING_TEMPLATE meanwhile).
+#
+# Usage: build-firstboot-hook.sh PLAN_JSON SSH_PUBKEY OUT
+set -eu
+PLAN=$1; KEYFILE=$2; OUT=$3
+SRC=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$SRC/.." && pwd)
+KEY=$(cat "$KEYFILE")
+
+STAGE=$(mktemp -d)
+mkdir -p "$STAGE/installer/branding" "$STAGE/host-console" "$STAGE/firstboot"
+cp "$SRC/branding/apply-branding.sh" "$SRC/branding/sync-brandkit.sh" "$SRC/branding/cops-brand.css" "$STAGE/installer/branding/"
+cp -r "$SRC/branding/assets" "$STAGE/installer/branding/"
+cp "$ROOT/host-console/index.html" "$STAGE/host-console/"
+cp "$ROOT/firstboot/cops-firstboot.py" "$ROOT/firstboot/cops-firstboot.service" "$STAGE/firstboot/"
+cp "$PLAN" "$STAGE/plan.json"
+PAYLOAD=$STAGE/payload.tgz
+tar czf "$PAYLOAD" -C "$STAGE" installer host-console firstboot plan.json
+
+{
+cat <<'HDR'
+#!/bin/sh
+# COPS OS first-boot provisioning (generated lab fixture)
+mkdir -p /root/.ssh && chmod 700 /root/.ssh
+HDR
+echo "echo \"$KEY\" >> /root/.ssh/authorized_keys"
+cat <<'NET'
+
+cat >> /etc/network/interfaces <<'EON'
+iface vmbr0 inet static
+        address 10.0.2.15/24
+        gateway 10.0.2.2
+        post-up iptables -t nat -C POSTROUTING -s 10.77.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.77.0.0/16 -o vmbr0 -j MASQUERADE
+        post-up iptables -t nat -C PREROUTING -i vmbr0 -p tcp --dport 443 -j DNAT --to-destination 10.77.10.150:443 2>/dev/null || iptables -t nat -A PREROUTING -i vmbr0 -p tcp --dport 443 -j DNAT --to-destination 10.77.10.150:443
+EON
+
+cat > /etc/network/interfaces.d/cops-lab <<'EON'
+auto vmbr1
+iface vmbr1 inet static
+        address 10.77.10.1/24
+        bridge-ports none
+        bridge-stp off
+        bridge-fd 0
+
+auto vmbr2
+iface vmbr2 inet static
+        address 10.77.20.1/24
+        bridge-ports none
+        bridge-stp off
+        bridge-fd 0
+
+auto vmbr3
+iface vmbr3 inet static
+        address 10.77.30.1/24
+        bridge-ports none
+        bridge-stp off
+        bridge-fd 0
+EON
+
+echo net.ipv4.ip_forward=1 > /etc/sysctl.d/90-cops-forward.conf
+sysctl -w net.ipv4.ip_forward=1 || true
+ifreload -a || true
+
+# --- COPS OS conversion payload ---
+mkdir -p /root/cops-os-pkg /etc/cops /usr/local/libexec
+NET
+echo "base64 -d <<'COPS_PKG' | tar xzf - -C /root/cops-os-pkg"
+base64 "$PAYLOAD"
+cat <<'FTR'
+COPS_PKG
+install -m0755 /root/cops-os-pkg/firstboot/cops-firstboot.py /usr/local/libexec/cops-firstboot
+install -m0644 /root/cops-os-pkg/firstboot/cops-firstboot.service /etc/systemd/system/
+install -m0644 /root/cops-os-pkg/plan.json /etc/cops/plan.json
+sh /root/cops-os-pkg/installer/branding/apply-branding.sh --restart-proxy || true
+systemctl daemon-reload
+systemctl enable cops-firstboot.service || true
+/usr/local/libexec/cops-firstboot || true
+FTR
+} > "$OUT"
+rm -rf "$STAGE"
+chmod +x "$OUT"
+echo "hook written: $OUT ($(wc -c < "$OUT") bytes)"

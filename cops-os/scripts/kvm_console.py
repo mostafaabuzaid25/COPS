@@ -16,6 +16,8 @@ import tempfile
 import time
 
 REPOSITORY = Path(__file__).resolve().parents[2]
+# Operator directive: bulk lab scratch lives on /mnt/labdata with no quota.
+LABDATA = Path("/mnt/labdata")
 DISK_BYTES = 64 * 1024 ** 3
 
 
@@ -85,9 +87,9 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None,
     digest = checksum.hexdigest()
     if digest != sha256.lower():
         raise ValueError("ISO checksum mismatch")
-    allowed = (REPOSITORY, Path(tempfile.gettempdir()).resolve())
+    allowed = (REPOSITORY, Path(tempfile.gettempdir()).resolve(), LABDATA)
     if not any(work != root and root in work.parents for root in allowed):
-        raise ValueError("workspace must be beneath the repository or temporary directory")
+        raise ValueError("workspace must be beneath the repository, temporary, or labdata directories")
     if not work.is_dir() or any(work.iterdir()):
         raise ValueError("workspace must be an existing empty directory")
     info = work.stat()
@@ -97,7 +99,8 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None,
         raise ValueError("workspace path is too long for a QMP socket")
     usage = shutil.disk_usage(work)
     firmware_bytes = firmware["vars_template"]["bytes"] if firmware else 0
-    if usage.total - usage.free + DISK_BYTES + firmware_bytes >= usage.total * .60:
+    if LABDATA not in work.parents and \
+            usage.total - usage.free + DISK_BYTES + firmware_bytes >= usage.total * .60:
         raise ValueError("projected 64 GiB disk allocation reaches the 60% quota")
     if type(vnc_port) is not int or not 5900 <= vnc_port <= 65535:
         raise ValueError("VNC port must be between 5900 and 65535")

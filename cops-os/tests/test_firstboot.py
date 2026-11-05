@@ -28,9 +28,11 @@ class NetArgs(unittest.TestCase):
         self.assertEqual(args[0], "--net0")
         self.assertIn("bridge=vmbr1", args[1])          # sorted: vmbr1 first
         self.assertIn("ip=10.77.10.150/24", args[1])
+        self.assertIn("gw=10.77.10.1", args[1])         # provisioning path
         self.assertEqual(args[2], "--net1")
         self.assertIn("bridge=vmbr2", args[3])
         self.assertIn("ip=10.77.20.150/24", args[3])
+        self.assertNotIn("gw=", args[3])                # one default route
 
     def test_unknown_bridge_falls_back_to_dhcp(self):
         svc = {**SVC, "network": {"bridges": ["vmbr9"]}}
