@@ -2059,6 +2059,18 @@ Residual observations: `R/identity_correlation.R` orphaned on prod
 (unreferenced at HEAD, left in place); `www/brand/*` absent on prod
 (pre-existing).  Stage dir `/tmp/cops-deploy-stage` removed.
 
+Standby parity (same session): `cops-mgm2` (first-boot setup in
+progress — no app services running) and `cops-mgm3` (full unit set,
+all inactive) held stale flat copies (~109-file drift).  Synced
+`R/`+`www/`+`app.R` additively (no deletes) with rollback copies at
+`/var/backups/cops/manual-20261104-pre-sync/` on each node.  **Catch:**
+the initial rsync carried the concurrent agent's 9 uncommitted WIP
+files (`api_client.R`, `auth_mode.R`, `network*.R`, `node_ui.R`,
+`recommendations.R`, `rule_engine.R`, `topology*.R`) — corrected by
+extracting `git archive HEAD` over exactly those paths; both nodes now
+show **zero drift** vs HEAD across the R/www/app.R surface.  No
+services restarted on standby nodes.
+
 ### REST auth-policy parity + API hardening (2026-11-04, on e04f55a0, uncommitted)
 
 Multi-agent handoff.  Files owned/changed by this pass — disjoint from
