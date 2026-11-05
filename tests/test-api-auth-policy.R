@@ -79,6 +79,11 @@ set_access <- function(user, state) {
     list(user, state, "test", "test")))
 }
 tok_ops <- mk_session("ops")
+# REST access parity: a sessioned account needs an ALLOWED row — no row
+# resolves the configured default (PENDING) and is denied, exactly like
+# the browser restore path.
+set_access("ops", "ALLOWED")
+tok_ghost <- mk_session("ghost")   # session but NO user_access row
 
 api <- function(path, token = tok_ops, qs = "", method = "GET") {
   req <- list(PATH_INFO = path, REQUEST_METHOD = method,
@@ -137,6 +142,12 @@ r <- api("/api/v1/metrics", token = "not-a-session")
 expect_equal(r$status, 401L, "unknown token -> 401")
 
 # --- 4. Access-state revalidation per request --------------------------
+r <- api("/api/v1/metrics", token = tok_ghost)
+expect_equal(r$status, 403L, "session with no access row is denied")
+expect_equal(body_of(r)$error$code, "access_denied", "no-row -> access_denied")
+expect(grepl("PENDING", body_of(r)$error$message),
+       "no-row resolves the configured default state")
+
 set_access("ops", "PENDING")
 r <- api("/api/v1/metrics")
 expect_equal(r$status, 403L, "PENDING access row denies an ACTIVE session")

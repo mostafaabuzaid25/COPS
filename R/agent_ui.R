@@ -375,26 +375,27 @@ cops_agent_ui <- function(id) {
                   placeholder = "Hostname, alias, BMC IP, Slurm name, asset ID…")),
               shiny::tags$details(class = "cops-agent-filters-adv",
                 shiny::tags$summary("Filters"),
-                shiny::div(class = "cops-agent-fleet-filter",
-                  shiny::selectInput(
-                    ns("fleet_state"), "Status",
-                    choices = c("All", "Healthy", "Offline", "Stale",
-                                "Update Available", "Updating",
-                                "Update Failed", "Certificate Expiring",
-                                "Enrollment Pending"))),
-                shiny::div(class = "cops-agent-fleet-filter",
-                  shiny::selectInput(
-                    ns("fleet_profile"), "Profile",
-                    # Values are the raw profile keys the API filters on;
-                    # labels stay human-facing.
-                    choices = stats::setNames(
-                      c("", COPS_AGENT_PROFILES),
-                      c("All", vapply(COPS_AGENT_PROFILES,
-                                      cops_agent_profile_label,
-                                      character(1)))))),
-                shiny::div(class = "cops-agent-fleet-filter",
-                  shiny::selectInput(
-                    ns("fleet_cluster"), "Cluster", choices = "All")))),
+                shiny::div(class = "cops-agent-filters-fields",
+                  shiny::div(class = "cops-agent-fleet-filter",
+                    shiny::selectInput(
+                      ns("fleet_state"), "Status",
+                      choices = c("All", "Healthy", "Offline", "Stale",
+                                  "Update Available", "Updating",
+                                  "Update Failed", "Certificate Expiring",
+                                  "Enrollment Pending"))),
+                  shiny::div(class = "cops-agent-fleet-filter",
+                    shiny::selectInput(
+                      ns("fleet_profile"), "Profile",
+                      # Values are the raw profile keys the API filters on;
+                      # labels stay human-facing.
+                      choices = stats::setNames(
+                        c("", COPS_AGENT_PROFILES),
+                        c("All", vapply(COPS_AGENT_PROFILES,
+                                        cops_agent_profile_label,
+                                        character(1)))))),
+                  shiny::div(class = "cops-agent-fleet-filter",
+                    shiny::selectInput(
+                      ns("fleet_cluster"), "Cluster", choices = "All"))))),
             shiny::uiOutput(ns("fleet_health")),
             shiny::uiOutput(ns("fleet_summary")),
             shiny::tags$details(class = "cops-ga-assign",

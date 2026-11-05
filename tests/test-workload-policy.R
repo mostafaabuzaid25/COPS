@@ -157,6 +157,35 @@ sc2 <- cops_workload_scope(mk_cfg(scope = list(
 expect_equal(sort(sc2$hostname), c("comp001", "login01"),
              "protected_nodes additive, excluded_nodes subtractive")
 
+# Duplicate fleet rows resolving to one host must collapse — a tied pair
+# writes split samples under one node key and MAX() joins return both.
+dup_fleet <- rbind(fleet,
+  data.frame(asset_id = "a-login1-dup", os_hostname = "login01",
+             profile = "cluster-login", stringsAsFactors = FALSE),
+  data.frame(asset_id = "a-idonly", os_hostname = "",
+             profile = "cluster-login", stringsAsFactors = FALSE))
+scd <- cops_workload_scope(mk_cfg(), dup_fleet)
+expect_equal(scd$hostname, c("login01", "login02", "a-idonly"),
+             "scope keeps one row per resolved host; asset_id is the last fallback")
+expect_equal(scd$asset_id[scd$hostname == "login01"], "a-login1",
+             "first fleet row wins on a resolved-hostname tie")
+
+# Tied latest samples (same node+collected_at, pre-dedupe data) collapse
+# to one row per node — newest sample_id wins, output node-sorted.
+tie <- data.frame(
+  sample_id = c(11L, 9L, 10L, 5L),
+  node = c("hpc6", "hpc8", "hpc6", "hpc5"),
+  collected_at = c("2025-01-06T12:00:00Z", "2025-01-06T12:00:00Z",
+                   "2025-01-06T12:00:00Z", "2025-01-06T12:00:00Z"),
+  stringsAsFactors = FALSE)
+dd <- cops_workload_latest_dedupe(tie)
+expect_equal(dd$node, c("hpc5", "hpc6", "hpc8"),
+             "dedupe must emit one node-sorted row per host")
+expect_equal(dd$sample_id[dd$node == "hpc6"], 11L,
+             "newest sample_id wins a collected_at tie")
+expect_equal(nrow(cops_workload_latest_dedupe(tie[1:2, ])), 2L,
+             "distinct nodes pass through untouched")
+
 # --- classification --------------------------------------------------------
 cls_cfg <- mk_cfg()
 procs <- mk_procs(

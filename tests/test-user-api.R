@@ -78,6 +78,11 @@ mk_session <- function(user, caps = character(0)) {
         "INSERT OR REPLACE INTO user_capabilities (username, capability, granted_by) VALUES (?,?,?)",
         list(user, cp, "test"))
   }
+  # REST access-state parity: every sessioned fixture account needs an
+  # ALLOWED user_access row — no row resolves the default (PENDING).
+  DBI::dbExecute(acon2,
+    "INSERT OR REPLACE INTO user_access (username, state, created_by, updated_by, previous_state) VALUES (?,?,?,?,?)",
+    list(user, "ALLOWED", "test", "test", ""))
   cops_auth_db_close(acon); cops_auth_db_close(acon2)
   tok
 }

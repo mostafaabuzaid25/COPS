@@ -2047,37 +2047,89 @@ the concurrent agent-side profile-detection/group-assignment work
 
 - `R/http_api.R` — `/api/v1` now applies the browser restore policy per
   request: auth-mode control file `NORMAL` (else `503 auth_unavailable`
-  + `Retry-After`), live session (`401`), explicit non-`ALLOWED`
-  `user_access` row (`403 access_denied`, names the state), then route
-  capability.  `cops_api_authenticate()` is the resolver;
-  `cops_api_actor()` is a thin wrapper.  Also: per-route metrics keyed on
-  the route template (unbounded per-id/404 growth fixed), duration ring
-  via `utils::tail` (NA placeholder fixed), `X-Content-Type-Options:
-  nosniff` on every response, malformed percent-encoding →
-  `400 invalid_query`.
+  + `Retry-After`), live session (`401`), `user_access` state resolved
+  through the canonical `cops_user_access_state_read` — explicit
+  non-`ALLOWED` row OR **no row at all** (falls back to the configured
+  `access_policy.default_state`, i.e. `PENDING`) answers
+  `403 access_denied`; only then the route capability.  No-row→default
+  is the parity fix: previously a sessioned account whose access row was
+  deleted kept REST access while the 15 s browser timer logged it out.
+  Documented residual (in `docs/security.md` + the function comment):
+  REST skips per-request getent/password-state reads; managed revocation
+  paths revoke the shared session row so REST dies with the browser.
+  `cops_api_authenticate()` is the resolver; `cops_api_actor()` is a
+  thin wrapper.  Also: per-route metrics keyed on the route template
+  (unbounded per-id/404 growth fixed), duration ring via `utils::tail`
+  (NA placeholder fixed), `X-Content-Type-Options: nosniff` on every
+  response, malformed percent-encoding → `400 invalid_query`.
 - `R/api/routes_workloads.R` — finding `ack`/`suppress` POSTs read the
   JSON body (`note`/`until`; query params remain a fallback); malformed
   JSON is `400`.
 - `R/workload_policy.R` — `cops_workload_finding_suppress()` no longer
   500s on a missing/empty/free-text `until` (returns FALSE → `400`).
 - `www/cops-paged-table.js` — failure banner copy by structured code
-  (`access_denied`, `auth_unavailable`/503, 429) with next-step text.
+  (`access_denied`, `auth_unavailable`/503, 429) with next-step text;
+  **and a successful fetch now re-hides the status banner** — previously
+  only the Retry button cleared it, so a server push/poll/page change
+  that recovered the table left a stale "paused for maintenance" banner
+  over fresh rows.
+- `bin/cops-ui-verify` — `COPS_UI_RESULTS` relocates the evidence bundle
+  (needed while `/` is over the 60 % quota; artifacts went to
+  `/tmp/cops-ui-results`).  `COPS_UI_NODE_PATH`/`COPS_UI_BROWSER` were
+  already supported; this pass used a `/tmp` Playwright+Chromium
+  install because the repo root FS is at ~79 %.
+- New browser driver `tests/ui/api-auth-policy.js` — drives the REAL
+  fixture stack: REST policy flips (MAINTENANCE/missing/corrupt mode
+  file, PENDING access row, invalid_query, dead token) plus the Fleet
+  paged-table 503 banner + Retry recovery in light AND dark themes.
+  Latest run: 27/27 checks, 4 screenshots under
+  `/tmp/cops-ui-results/api-auth-policy/` (light+dark banner/recovered).
+  Harness: `COPS_UI_NODE_PATH=/tmp/cops-ui-harness/node_modules
+  COPS_UI_BROWSER=/tmp/cops-ui-harness/browsers/chromium-1248/chrome-linux64/chrome
+  COPS_UI_RESULTS=/tmp/cops-ui-results COPS_UI_DRIVER=api-auth-policy.js
+  bash bin/cops-ui-verify`.
 - Fixtures: `tests/test-http-api.R`, `test-api-hardening.R`,
-  `test-user-api.R`, `test-p3-scale.R`, `bench-scale.R` now write an
-  explicit `NORMAL` auth-mode file (`COPS_AUTH_MODE_FILE`) and call
-  `cops_auth_init_db()`.  New: `tests/test-api-auth-policy.R`,
+  `test-user-api.R`, `test-p3-scale.R`, `bench-scale.R`,
+  `test-workload-api-actions.R` now write an explicit `NORMAL`
+  auth-mode file (`COPS_AUTH_MODE_FILE`), call `cops_auth_init_db()`,
+  and seed an `ALLOWED` `user_access` row per sessioned fixture account
+  (no-row now denies — see `R/http_api.R` above).
+  New: `tests/test-api-auth-policy.R` (incl. no-row→PENDING case),
   `tests/test-workload-api-actions.R`.  Docs: `docs/security.md`,
   `AGENTS.md` verification list.
-- **Outstanding (other agent's file):** `tests/test-workload-api.R` has
-  no auth-mode fixture and now fails fast with `503` (`no-capability
-  actor must get 403: got 503L`).  Required addition next to its
-  `Sys.setenv(...)` block — two lines, no other change:
-  `COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json")` in the setenv
-  call, then
-  `writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))`.
-- Browser fixture stage NOT RUN this pass: `bin/cops-ui-verify` pins
-  results to `tests/ui/results` on `/`, which was already at 79 %
-  (above the 60 % quota) on the lab4t dev host.
+- Workload overview duplicate-node anomaly (production screenshot —
+  `hpc6`/`hpc7`/`hpc8` rendered twice as identical STALE chips):
+  `cops_workload_scope()` matched rows, not hosts — two asset rows
+  resolving to one hostname (duplicate enrollment/alias collision;
+  this box's registry has none — production data) were swept twice in
+  one pass, writing two samples with the same `node`+`collected_at`,
+  and `cops_workload_latest_nodes`' `MAX(collected_at)` join returns
+  both tied rows (double fetch, double evaluate, double chip).
+  `R/workload_policy.R` now keeps the first fleet row per resolved
+  hostname and drops identity-less rows, and exports
+  `cops_workload_latest_dedupe()` — the shared collapse (newest
+  `sample_id` wins, node-sorted output) applied at every
+  `cops_workload_latest_nodes` call site: `cops_svc_workload_nodes`
+  (Shiny + REST `/api/v1/workloads/nodes`),
+  `cops_svc_workload_overview` (monitored/unreachable counts), the
+  evaluator, and `nodes_react()` as belt.  Existing tied samples
+  collapse on read until retention prunes them.  Regressions in
+  `tests/test-workload-policy.R` (scope collapse + dedupe helper).
+  **Residual for `R/workload_store.R` owner:** a `MAX(sample_id)`
+  secondary key inside `cops_workload_latest_nodes` itself remains
+  the canonical fix for any future direct caller of the raw query.
+- **Outstanding (other agent's file):** `tests/test-workload-api.R`
+  needs TWO fixture additions — it has no auth-mode file AND no
+  `user_access` rows, so it now fails fast.  Required additions:
+  1. `COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json")` in its
+     `Sys.setenv(...)` call, then
+     `writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))`.
+  2. An `ALLOWED` `user_access` row per `mk_session` user
+     (`viewonly`, `wviewer`, `revealr`, `wmanager`) — its `mk_session`
+     already opens `cops_auth_db()` as `acon2`, so inside the
+     `if (length(caps))` block's parent scope add:
+     `DBI::dbExecute(acon2, "INSERT OR REPLACE INTO user_access (username, state, created_by, updated_by, previous_state) VALUES (?,?,?,?,?)", list(user, "ALLOWED", "test", "test", ""))`
+     before `cops_auth_db_close(acon2)`.
 
 ## Current documentation order
 

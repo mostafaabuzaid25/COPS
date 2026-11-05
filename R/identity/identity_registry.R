@@ -1973,6 +1973,22 @@ cops_placement_conflicts <- function(con, rack, ru, height,
   unique(hit)
 }
 
+#' Display labels for placement-conflict asset_ids — the conflict API
+#' keys on asset_id but operators see hostname; fall back to the id.
+cops_placement_conflict_labels <- function(con, ids) {
+  ids <- unique(c(ids %||% character(0)))
+  if (!length(ids)) return(character(0))
+  df <- tryCatch(cops_registry_query(con, sprintf(paste0(
+      "SELECT asset_id, COALESCE(NULLIF(inventory_name,''), ",
+      "NULLIF(canonical_hostname,''), NULLIF(os_hostname,''), ",
+      "asset_id) AS nm FROM assets WHERE asset_id IN (%s)"),
+      paste(rep("?", length(ids)), collapse = ",")),
+      as.list(ids)), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(ids)
+  lbl <- stats::setNames(as.character(df$nm), as.character(df$asset_id))
+  vapply(ids, function(i) cops_or_dash(lbl[[i]], i), character(1))
+}
+
 #' Upsert/delete one asset's placement inside the caller's transaction.
 #' `queue_event` (default TRUE for direct callers) records the durable
 #' racks.csv outbox event when the row actually changed; transaction
@@ -2399,7 +2415,8 @@ cops_registry_migrate_v15 <- function(con) {
         report$details[[length(report$details) + 1L]] <- list(
           hostname = hn, action = "skipped",
           reason = sprintf("RU span overlaps %s at %s U%d",
-                           paste(conflict, collapse = ","), rack, ru))
+                           paste(cops_placement_conflict_labels(con, conflict),
+                                 collapse = ","), rack, ru))
         counts$conflicts <- counts$conflicts + 1L
         next
       }

@@ -504,6 +504,9 @@
         }
       }
       self.error = null;
+      // A successful fetch retires any earlier error banner — pagination,
+      // poll refreshes and server pushes recover without a manual Retry.
+      self.statusEl.hidden = true;
       self.rows = rows;
       self.nextCursor = page.next_cursor || null;
       self.hasMore = !!page.has_more;

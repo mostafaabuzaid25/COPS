@@ -471,7 +471,9 @@
 }
 .cops-agent-fleet-filters .form-group { margin-bottom: 0; }
 .cops-agent-fleet-filter { width: 170px; flex: 0 0 auto; }
-.cops-agent-fleet-search { flex: 1 1 320px; min-width: 260px; }
+.cops-agent-fleet-search { flex: 1 1 320px; min-width: 0; }
+.cops-agent-fleet-search .shiny-input-container,
+.cops-agent-fleet-filter .shiny-input-container { width: 100%; }
 .cops-agent-fleet-search .form-group > label {
   font-size: var(--cops-ds-text-xs); font-weight: 600;
   color: var(--cops-ds-text-dim);
@@ -509,14 +511,39 @@
 .cops-agent-filters-adv[open] > summary {
   border-color: var(--cops-ds-info); color: var(--cops-ds-info);
 }
-/* Open state: the disclosure takes a full second row — summary pill
-   first, the three selects laid out beside it. */
+/* Native details lays out its non-summary children in a separate content
+   box. Put the layout on an explicit field container, not on details. */
 .cops-agent-filters-adv[open] {
   flex-basis: 100%; order: 9;
+}
+.cops-agent-filters-fields {
   display: flex; flex-wrap: wrap; align-items: flex-end;
   gap: var(--cops-ds-space-3);
   margin-top: var(--cops-ds-space-3);
 }
+.cops-agent-filters-fields > .cops-agent-fleet-filter {
+  flex: 1 1 170px; min-width: 0;
+}
+
+/* Shared group assignment disclosures in Fleet and Hardware groups. */
+.cops-ga-assign {
+  margin-block: var(--cops-ds-space-3);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-md);
+  background: var(--cops-ds-surface);
+}
+.cops-ga-assign > summary {
+  display: flex; align-items: center; gap: var(--cops-ds-space-2);
+  list-style: none; cursor: pointer;
+  padding: var(--cops-ds-space-3) var(--cops-ds-space-4);
+  font-size: var(--cops-ds-text-sm); font-weight: 600;
+  color: var(--cops-ds-text-dim);
+}
+.cops-ga-assign > summary::-webkit-details-marker { display: none; }
+.cops-ga-assign > summary::before { content: "\25B8"; }
+.cops-ga-assign[open] > summary::before { content: "\25BE"; }
+.cops-ga-assign > summary:hover { color: var(--cops-ds-text); }
+.cops-ga-assign > :not(summary) { margin: var(--cops-ds-space-3); }
 
 @media (max-width: 1100px) {
   .cops-agent-upd-grid { grid-template-columns: 1fr; }

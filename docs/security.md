@@ -238,18 +238,32 @@ no data-view grant receive an empty operational snapshot.
   `503 auth_unavailable` + `Retry-After` (the API pauses with the login
   page, and resumes without a restart when the file says `NORMAL`
   again); the `X-COPS-Session` token must resolve to a live session row
-  (`401 unauthenticated`); an explicit non-`ALLOWED` `user_access` row
-  (an operator demoting the account to `PENDING`, or a ban) answers
-  `403 access_denied` naming the state — a session row stays `ACTIVE`
-  through a demotion, so this check is what stops a demoted account's
-  tokens from still reading or mutating through REST; only then is the
-  route capability evaluated (`403 forbidden`).  Service principals carry
-  no access row and are never denied by it; an unreadable auth store
-  fails closed.  Malformed percent-encoding in a query string is
-  `400 invalid_query`, never a 500.  Per-route metrics are keyed on the
-  route **template** (`GET /api/v1/assets/{id}`) and unmatched paths
-  share one bucket, so distinct ids or 404 probes cannot grow the
-  in-process metrics table.  Regression: `tests/test-api-auth-policy.R`.
+  (`401 unauthenticated`); the `user_access` row is then resolved with
+  the canonical reader (`cops_user_access_state_read`) — an explicit
+  non-`ALLOWED` state (an operator demoting the account to `PENDING`, or
+  a ban) answers `403 access_denied` naming the state, and **no row at
+  all resolves the configured default state** (`PENDING` unless
+  `access_policy.default_state` says otherwise) — identical to the
+  browser restore path, so a sessioned account whose access row was
+  removed is denied here exactly as the 15 s timer would log it out.  A
+  session row stays `ACTIVE` through a demotion, so this check is what
+  stops a demoted account's tokens from still reading or mutating
+  through REST; only then is the route capability evaluated
+  (`403 forbidden`).  Service principals carry no access row and are
+  never denied by it; an unreadable auth store fails closed.  One
+  documented residual vs the browser timer: the timer additionally
+  re-checks Linux-account existence and ACTIVE password state every 15 s;
+  REST deliberately skips the per-request `getent`/credential reads —
+  every managed revocation path (ban, removal, password change) revokes
+  the shared session row itself, so REST dies with the browser session;
+  only an OS-level account deletion while no browser is open can
+  outlive the row until session expiry.  Malformed percent-encoding in a
+  query string is `400 invalid_query`, never a 500.  Per-route metrics
+  are keyed on the route **template** (`GET /api/v1/assets/{id}`) and
+  unmatched paths share one bucket, so distinct ids or 404 probes cannot
+  grow the in-process metrics table.  Regression: `tests/test-api-auth-policy.R`
+  plus the live-fixture browser driver `tests/ui/api-auth-policy.js`
+  (run via `bin/cops-ui-verify --driver api-auth-policy.js`).
 - SNMP credentials are reference-resolved: `snmp_assets.csv` carries only
   a `snmp_credential_ref`; community/SNMPv3 material lives solely in
   `site$snmp_creds_file` (root-owned `0600`) and reaches Net-SNMP through

@@ -121,7 +121,10 @@ cops_workload_server <- function(id, authenticated, session_user,
     nodes_react <- shiny::reactive({
       res <- tryCatch(cops_svc_workload_nodes(who()),
                       error = function(e) NULL)
-      if (isTRUE(res$ok)) res$data$nodes else data.frame()
+      df <- if (isTRUE(res$ok)) res$data$nodes else data.frame()
+      # Belt: the service already dedupes tied latest samples — repeat the
+      # collapse so chips/KPIs count each host once no matter the caller.
+      cops_workload_latest_dedupe(df)
     })
     nodes_for <- function() nodes_react()
     node_choices <- function() {

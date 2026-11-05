@@ -233,9 +233,20 @@ cops_api_auth_mode <- function() {
 #' grant) leaves the session row ACTIVE.  The Shiny side re-checks policy
 #' on its revalidation timer (cops_auth_session_context) — the REST
 #' surface must apply the same decision per request.  An explicit
-#' non-ALLOWED user_access row denies; no row keeps the login-time decision
-#' (login creates the row, removal revokes sessions).  Service principals
-#' carry no access row.  Fails closed when the auth store is unreadable.
+#' non-ALLOWED user_access row denies; NO row resolves the configured
+#' default state (PENDING unless access_policy.default_state says
+#' otherwise) — identical to cops_user_access_state_read on the browser
+#' path, so a sessioned account with no access row is denied here exactly
+#' as the 15 s timer would log it out.  Service principals carry no
+#' access row.  Fails closed when the auth store is unreadable.
+#'
+#' Residual vs the browser timer (documented, not silently dropped): the
+#' timer also re-checks Linux-account existence and ACTIVE password
+#' state per 15 s.  REST skips the per-request getent/password reads —
+#' managed revocation paths (ban, remove, password change) revoke the
+#' shared session row itself, so REST dies with the browser; only an
+#' OS-level account deletion with no browser open can outlive the row
+#' until session expiry.
 cops_api_access_state <- function(user) {
   if (exists("cops_is_service_principal", mode = "function") &&
       isTRUE(cops_is_service_principal(user))) return("ALLOWED")
@@ -243,10 +254,23 @@ cops_api_access_state <- function(user) {
   tryCatch({
     con <- cops_auth_db()
     on.exit(cops_auth_db_close(con))
+    if (exists("cops_user_access_state_read", mode = "function")) {
+      # Canonical reader on the caller-owned connection.  linux_exists =
+      # TRUE skips the getent — see the residual note above.
+      return(toupper(cops_user_access_state_read(user, con,
+                                               linux_exists = TRUE)))
+    }
+    # Minimal-harness fallback (auth_access.R not sourced): same row
+    # semantics — an explicit state wins, no row falls back to the
+    # configured default.
     r <- DBI::dbGetQuery(con,
       "SELECT state FROM user_access WHERE username = :u LIMIT 1",
       list(u = user))
-    if (!nrow(r)) "ALLOWED" else toupper(cops_registry_str(r$state[1L]))
+    if (nrow(r)) return(toupper(cops_registry_str(r$state[1L])))
+    if (exists("cops_auth_cfg", mode = "function"))
+      return(toupper(cops_auth_cfg("access_policy", "default_state") %||%
+                       "PENDING"))
+    "PENDING"
   }, error = function(e) "UNAVAILABLE")
 }
 

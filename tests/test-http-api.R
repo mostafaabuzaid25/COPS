@@ -64,6 +64,13 @@ DBI::dbExecute(acon,
    VALUES (?,?,?,?,?,?,'ACTIVE')",
   list(as.character(openssl::sha256(tok)), "ops", "cas", ts, ts, exp))
 cops_auth_db_close(acon)
+# REST access-state parity: the sessioned account needs an ALLOWED
+# user_access row — no row resolves the configured default (PENDING).
+acon <- cops_auth_db()
+DBI::dbExecute(acon,
+  "INSERT INTO user_access (username, state, created_by, updated_by, previous_state) VALUES (?,?,?,?,?)",
+  list("ops", "ALLOWED", "test", "test", ""))
+cops_auth_db_close(acon)
 
 api <- function(path, qs = "", method = "GET", token = tok, inm = "",
                 body = NULL, idem_key = "") {

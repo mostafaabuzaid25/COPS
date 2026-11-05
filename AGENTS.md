@@ -338,6 +338,7 @@ Rscript --vanilla tests/test-mission-control-collection-process.R # actual boots
 ./bin/cops-ui-verify --driver mission-control-admin-resources.js # driver prepares guarded all-bound metadata fixture, then exact fields/worker cleanup
 python3.12 tests/ui/cache-preview-assets.py       # cache exact source-referenced public PNG with provenance/hash before sealed fixture
 COPS_TEMPLATE_PROOF_PHASE=after ./bin/cops-ui-verify --driver mission-control-templates.js # selection/HTML/text/sandbox, four widths, zoom and native scrolling; no mail sent
+COPS_UI_RESULTS=<scratch> ./bin/cops-ui-verify --driver api-auth-policy.js # /api/v1 auth-mode/access-state policy parity + Fleet 503 banner/Retry in both themes; COPS_UI_RESULTS relocates evidence off a full /
 ```
 
 The Collection resources driver invokes `tests/ui/mission-control-collection-seed.R`

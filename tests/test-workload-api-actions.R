@@ -63,6 +63,12 @@ invisible(DBI::dbExecute(acon, paste0(
   "last_activity_at, expires_at, status) VALUES (?,?,?,?,?,?,'ACTIVE')"),
   list(as.character(openssl::sha256(tok)), "ops", "cas", ts, ts, exp)))
 cops_auth_db_close(acon)
+# REST access-state parity: ALLOWED user_access row required.
+acon <- cops_auth_db()
+DBI::dbExecute(acon,
+  "INSERT INTO user_access (username, state, created_by, updated_by, previous_state) VALUES (?,?,?,?,?)",
+  list("ops", "ALLOWED", "test", "test", ""))
+cops_auth_db_close(acon)
 
 api <- function(path, qs = "", method = "GET", body = NULL, raw_body = NULL) {
   req <- list(PATH_INFO = path, REQUEST_METHOD = method,

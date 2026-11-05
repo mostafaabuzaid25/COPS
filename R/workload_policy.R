@@ -305,13 +305,36 @@ cops_workload_scope <- function(cfg, fleet = NULL) {
   } else as.character(fleet$profile %||% rep("", nrow(fleet)))
   in_scope <- (canon %in% profs) | (host %in% extra)
   in_scope <- in_scope & !(host %in% drop)
+  # A sample needs a node identity — a fleet row that resolves to no
+  # hostname would record samples under node "" and can never be shown.
+  in_scope <- in_scope & nzchar(host)
   # Full fleet rows — never a thin projection.  cops_agent_url() needs the
   # route/TLS fields to reach the agent; stripping them turns every
   # scheduled sweep into no_route.
   out <- fleet[in_scope, , drop = FALSE]
   out$hostname <- host[in_scope]
   out$profile <- canon[in_scope]
-  out
+  # One sample stream per resolved host: two asset rows collapsing to the
+  # same hostname (duplicate enrollment, alias collision) write split
+  # samples under one node key in a single sweep — the same collected_at
+  # on both then makes every MAX(collected_at) join return a tied pair.
+  # Keep the first fleet row (stable fleet order) — never both.
+  out[!duplicated(tolower(out$hostname)), , drop = FALSE]
+}
+
+#' One row per node from a latest-samples frame.  Samples written before
+#' scope dedupe can tie on (node, collected_at), and every consumer of
+#' cops_workload_latest_nodes() must collapse them the same way: newest
+#' sample_id wins, output node-sorted like the GROUP BY order callers
+#' historically saw.  Idempotent — safe on already-clean frames.
+cops_workload_latest_dedupe <- function(df) {
+  if (!is.data.frame(df) || nrow(df) < 2L) return(df)
+  pick <- df
+  if ("sample_id" %in% names(df))
+    pick <- df[order(-suppressWarnings(as.numeric(df$sample_id))), ,
+               drop = FALSE]
+  out <- pick[!duplicated(pick$node), , drop = FALSE]
+  out[order(tolower(out$node)), , drop = FALSE]
 }
 
 #' Classify one data.frame of process rows against exemptions/signatures.
@@ -542,8 +565,8 @@ cops_workload_evaluate <- function(cfg, now = NULL, con = NULL,
   }
   cops_workload_init_db(con_w)
   scope <- cops_workload_scope(cfg, fleet)
-  latest <- cops_workload_latest_nodes(con = con_w,
-                                     nodes = scope$hostname)
+  latest <- cops_workload_latest_dedupe(
+    cops_workload_latest_nodes(con = con_w, nodes = scope$hostname))
   pols <- Filter(function(p) isTRUE(p$enabled), cfg$policies %||% list())
   stale_s <- 3 * suppressWarnings(as.numeric(cfg$poll_interval_s %||% 120))
   transitions <- list(); evaluated <- 0L; skipped_stale <- 0L

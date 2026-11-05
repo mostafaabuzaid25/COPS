@@ -789,7 +789,9 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
           if (!isTRUE(ps$ok)) {
             errors <- c(errors, sprintf(
               "%s: RU span %s U%d-%d overlaps %s", hn, rack,
-              ru_i - h_i + 1L, ru_i, paste(ps$conflict, collapse = ",")))
+              ru_i - h_i + 1L, ru_i,
+              paste(cops_placement_conflict_labels(con, ps$conflict),
+                    collapse = ",")))
             next
           }
           changes$placed <- changes$placed + 1L
@@ -1336,7 +1338,8 @@ cops_inventory_mutate_asset <- function(path,
         if (!isTRUE(ps$ok))
           stop(sprintf("%s: RU span %s U%d-%d overlaps %s", hn, rack,
                        ru_i - h_i + 1L, ru_i,
-                       paste(ps$conflict, collapse = ",")))
+                       paste(cops_placement_conflict_labels(con, ps$conflict),
+                             collapse = ",")))
         report$placed <- report$placed + 1L
         # Only a real placement delta queues the export — and only a
         # real delta writes history (no redundant audit for re-asserts).

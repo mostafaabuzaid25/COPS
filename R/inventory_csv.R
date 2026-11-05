@@ -362,7 +362,8 @@ cops_racks_csv_import <- function(path, actor = "operator",
       rep$conflicts <- rbind(rep$conflicts, data.frame(
         row = i, hostname = hn,
         detail = sprintf("RU range overlaps existing placement of %s",
-                         paste(conflict, collapse = ",")),
+                         paste(cops_placement_conflict_labels(con, conflict),
+                               collapse = ",")),
         stringsAsFactors = FALSE))
       valid[i] <- FALSE; next
     }
