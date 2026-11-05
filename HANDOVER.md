@@ -2361,3 +2361,11 @@ Historical changelog/review documents can describe older SSH-era designs and sho
 - markov01 (node-595c9fac): inventory_only — NO registered agent; no
   dispatch possible. Markov's script fetches will hit the same
   endpoint gap until markov01 gets an enrolled agent on >=1.3.4.
+
+## 2026-11-05 — markov01 enrollment kit issued (manual install pending)
+
+- Issued single-use cluster-head enrollment token + repo key for
+  markov01 (no agent; requires operator-run installer — no SSH/agent
+  path exists by design). Token TTL 24h, repo key no-expiry.
+- Handed bootstrap command + CA out-of-band copy step to operator.
+- hpc11 1.3.4 update remains DISPATCHED pending its updater poll.
