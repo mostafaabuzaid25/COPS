@@ -2348,3 +2348,16 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   functional for pioneer jobs.
 - markov01/hpc11 still on 1.3.3 — same latent script-endpoint gap;
   update when their script fetches matter or on next fleet cycle.
+
+## 2026-11-05 — 1.3.4 rollout follow-up (hpc11 dispatched, markov01 N/A)
+
+- hpcmaster1: 1.3.4 verified (job upd-20261105-005935-1293 COMPLETED;
+  mTLS script fetch returns ok:true). Pioneer drawer fully functional.
+- hpc11 (node-3a6ad274): dispatched upd-20261105-010217-3501, still
+  DISPATCHED after several minutes — hpc11's updater poll/outbound
+  comms are the known-flaky direction (empty last_seen, FQDN
+  intermittently unresolvable). Job reconciles when its updater polls;
+  not a code fault.
+- markov01 (node-595c9fac): inventory_only — NO registered agent; no
+  dispatch possible. Markov's script fetches will hit the same
+  endpoint gap until markov01 gets an enrolled agent on >=1.3.4.
