@@ -15,6 +15,7 @@ must not import the possibly-broken patient package to diagnose it.
 Python 3.6 compatible (no importlib.metadata, no dataclasses).
 """
 
+import ast
 import base64
 import glob
 import hashlib
@@ -25,9 +26,20 @@ import shutil
 import subprocess
 import sys
 
-# Modules every cops-agent/cops-updater build must ship.  The wheel
-# publisher validates the same list; node-side verification re-checks it
-# after install so a truncated wheel can never read as success.
+# Modules the agent cannot START without — the minimum the stager's
+# post-download integrity check may demand.  CONTRACT:
+#  * Entries must be startup-critical, not merely "shipped".  Payload
+#   completeness is already covered by RECORD hash verification and the
+#   wheel_imports_ok() isolated-import check, so listing optional modules
+#   here adds nothing but fragility.
+#  * NEVER remove entries once a release shipping this list is in the
+#   field: an older updater verifies NEW wheels against ITS OWN frozen
+#   copy of this list, so a module deleted from the package while it is
+#   still listed here makes self-update fail with
+#   "critical_modules_missing" on every node running that updater —
+#   exactly the 1.3.0 profile_detect.py incident.  Module removal from
+#   cops_agent must wait until the fleet's minimum updater no longer
+#   requires it, or ship an inert stub for one transition release.
 REQUIRED_MODULES = (
     "cops_agent/__init__.py",
     "cops_agent/cli.py",
@@ -39,6 +51,37 @@ REQUIRED_MODULES = (
 )
 
 DIST_PACKAGES = {"cops-agent": "cops_agent", "cops-updater": "cops_updater"}
+
+
+def wheel_startup_modules(path, package="cops_agent",
+                          fallback=REQUIRED_MODULES):
+    """Read the payload's self-declared startup-module contract
+    (``<pkg>/required_modules.py`` -> ``STARTUP_MODULES``).  When the
+    wheel ships it, that list wins over this verifier's frozen
+    REQUIRED_MODULES — a future release that removes a module declares
+    it gone instead of tripping ``critical_modules_missing`` on every
+    node running this updater.  AST-literal parse only; anything
+    unreadable falls back to the frozen list."""
+    rel = "%s/required_modules.py" % package
+    try:
+        import zipfile
+        with zipfile.ZipFile(path) as zf:
+            if rel not in zf.namelist():
+                return fallback
+            src = zf.read(rel).decode("utf-8", "replace")
+        for node in ast.parse(src).body:
+            if not isinstance(node, ast.Assign):
+                continue
+            if not any(getattr(t, "id", "") == "STARTUP_MODULES"
+                       for t in node.targets):
+                continue
+            val = ast.literal_eval(node.value)
+            if isinstance(val, (list, tuple)) and \
+                    all(isinstance(v, str) for v in val):
+                return tuple(val)
+    except Exception:
+        pass
+    return fallback
 
 
 def _norm_pkg(dist):

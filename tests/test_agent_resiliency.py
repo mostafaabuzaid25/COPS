@@ -427,6 +427,42 @@ class TestWheelValidation(unittest.TestCase):
         self.assertFalse(r["ok"], r)
         self.assertIn("wheel_not_zip", r["error"])
 
+    def test_startup_modules_fallback_no_manifest(self):
+        # No required_modules.py in the payload -> the verifier's frozen
+        # REQUIRED_MODULES applies (1.2.x-era wheels unchanged).
+        w = make_wheel(os.path.join(self.tmp, "plain.whl"), "1.0")
+        self.assertEqual(pi.wheel_startup_modules(w),
+                         pi.REQUIRED_MODULES)
+
+    def test_startup_modules_payload_contract(self):
+        # A payload that ships required_modules.py self-describes its
+        # startup set — the next profile_detect.py-style removal must not
+        # trip critical_modules_missing on a verifier that reads it.
+        reduced = ("cops_agent/__init__.py", "cops_agent/cli.py",
+                   "cops_agent/config.py", "cops_agent/server.py")
+        files = {f: b"# %s\n" % f.encode() for f in reduced}
+        files["cops_agent/required_modules.py"] = (
+            "STARTUP_MODULES = %s\n" % (reduced,)).encode()
+        w = make_wheel(os.path.join(self.tmp, "declared.whl"), "1.0",
+                       files=files)
+        self.assertEqual(pi.wheel_startup_modules(w), reduced)
+        r = pi.inspect_wheel(
+            w, required=pi.wheel_startup_modules(w))
+        self.assertTrue(r["ok"], r)
+        # The frozen list still fails the same wheel — proof the payload
+        # contract is what carried it.
+        r2 = pi.inspect_wheel(w)
+        self.assertFalse(r2["ok"], r2)
+        self.assertIn("critical_modules_missing", r2["error"])
+
+    def test_startup_modules_malformed_manifest_falls_back(self):
+        files = {f: b"# %s\n" % f.encode() for f in AGENT_FILES}
+        files["cops_agent/required_modules.py"] = b"import os\nos.system('x')\n"
+        w = make_wheel(os.path.join(self.tmp, "badman.whl"), "1.0",
+                       files=files)
+        self.assertEqual(pi.wheel_startup_modules(w),
+                         pi.REQUIRED_MODULES)
+
     def test_wheel_unreadable_fails(self):
         r = pi.inspect_wheel(os.path.join(self.tmp, "ghost.whl"))
         self.assertFalse(r["ok"], r)

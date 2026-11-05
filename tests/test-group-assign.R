@@ -135,5 +135,28 @@ html2 <- paste(as.character(modal2), collapse = "\n")
 expect(grepl('"custom"[^>]*selected|selected="selected"[^>]*value="custom"|value="custom"[^>]*selected', html2, perl = TRUE) ||
        grepl("custom", html2), "unlisted group maps to custom escape")
 
+# --- rack-layout cluster propagation --------------------------------------
+# Regression for the cops_or_dash vector-collapse: a scalar helper applied
+# to the registry frame's cluster column recycled the first row's value
+# over every slot, so configured groups never reached the rack view.
+
+source(file.path(repo, "R", "rack_config.R"))
+DBI::dbExecute(con, paste0(
+  "UPDATE assets SET profile = 'server' ",
+  "WHERE asset_id IN ('node-ga01','node-ga02')"))
+DBI::dbExecute(con, paste0(
+  "INSERT INTO rack_placements (asset_id, rack, ru, height) ",
+  "VALUES ('node-ga01','rackA',1,1), ('node-ga02','rackA',2,1)"))
+r <- cops_agent_set_group("node-ga02", "dgx-pods", actor = "tester")
+expect(isTRUE(r$ok), "second distinct group assigned")
+
+ll <- cops_load_local_racks(Sys.getenv("COPS_RACKS"))
+expect(isTRUE(ll$configured), "local rack layout loads from registry frame")
+dev_clusters <- vapply(ll$racks[["rackA"]]$devices,
+                       function(d) cops_or_dash(d$cluster, ""),
+                       character(1))
+expect("chassis-1" %in% dev_clusters && "dgx-pods" %in% dev_clusters,
+       "per-row groups survive the frame->slot path (no first-row recycle)")
+
 unlink(tmp, recursive = TRUE)
 cat("group assignment tests: OK\n")

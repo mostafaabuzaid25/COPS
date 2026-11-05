@@ -28,7 +28,12 @@ cops_sanitize_recipient <- function(x) {
   trimws(x)
 }
 
-#' Coerce x to string with a fallback for NULL/NA/empty values.
+#' Coerce a SCALAR x to string with a fallback for NULL/NA/empty values.
+#' Takes x[1] only — NEVER apply to a data.frame column or other vector:
+#' the result is a single string and will be recycled over every row,
+#' silently collapsing the whole column to the first element's value
+#' (see the rack-layout cluster regression).  For element-wise
+#' normalisation use cops_rack_text_vec / vapply instead.
 cops_or_dash <- function(x, dash = "") {
   if (is.null(x) || length(x) == 0) return(as.character(dash))
   v <- as.character(x[1L])

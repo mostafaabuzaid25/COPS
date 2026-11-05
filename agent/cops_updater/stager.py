@@ -429,7 +429,7 @@ def run_staged(request_id, package, desired_version, server,
     job.stage("PACKAGE_VALIDATING")
     wc = pkg_integrity.inspect_wheel(
         wheel, package=pkg_name,
-        required=(pkg_integrity.REQUIRED_MODULES
+        required=(pkg_integrity.wheel_startup_modules(wheel, pkg_name)
                   if dist == "cops-agent" else ()))
     if not wc["ok"]:
         return job.save(state="failed", stage="FAILED",
