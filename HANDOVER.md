@@ -2055,9 +2055,26 @@ Smoke: login 200; served `cops-paged-table.js` hash == deployed;
 anonymous `/api/v1/assets`+`/api/v1/metrics` → 401 with `X-Request-Id`/
 `no-store`/`nosniff`; deployed source contains `scoped_latest` +
 `not_implemented`; tunnel + edge (python3 :443 → 200) healthy.
-Residual observations: `R/identity_correlation.R` orphaned on prod
-(unreferenced at HEAD, left in place); `www/brand/*` absent on prod
-(pre-existing).  Stage dir `/tmp/cops-deploy-stage` removed.
+Residual observations — resolved 2026-11-05: `www/brand/*` synced to
+mgm1 (rsync `-a`, backup-dir same path; `www/favicon.ico` sha256
+`0eda1a79` == HEAD).  `R/identity_correlation.R` removed — it was a
+pre-move top-level leftover absent from HEAD; the live referenced
+module `R/identity/identity_correlation.R` verified intact +
+sha256-matched (`a542820b`) before removal, backup kept at
+`identity_correlation.R.bak`.  Post-hygiene full-surface recount:
+**0 drift** vs HEAD.  Stage dir `/tmp/cops-deploy-stage` removed.
+
+Registry truth check (read-only, same session): `hpc5`–`hpc8` each
+carry a dead `merged` row (agent 1.2.1, `last_seen` NULL) beside the
+live `registered` row (1.3.3, heartbeating).  Latest
+`workload_samples` for all four: `ok=1`, ~2 min old — the sweep
+reaches live agents and the earlier STALE chips predated the fix.
+`compt390`–`compt394` show `registered`+`inventory_only` pairs; one
+hostname-less `slurm_only` pair exists.  Retiring the `merged`
+tombstones is an operator data decision — code dedupes correctly
+either way; rows left untouched.  `cops-serve` showing `activating`
+on mgm3 is **by design**: the single-writer lease is held by
+cops-mgmt1 and the unit parks until failover — not a fault.
 
 Standby parity (same session): `cops-mgm2` (first-boot setup in
 progress — no app services running) and `cops-mgm3` (full unit set,
