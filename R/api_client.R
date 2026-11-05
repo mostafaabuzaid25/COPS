@@ -204,14 +204,15 @@ cops_cluster_display <- function(name) {
   if (is.na(nm) || !nzchar(nm)) return("")
   clusters <- cops_load_clusters()$clusters
   if (is.null(clusters) || !length(clusters)) return(nm)
+  nm <- unname(nm)
   for (cl in clusters) {
-    if (identical(as.character(cl$name %||% "")[1], nm)) {
+    if (as.character(cl$name %||% "")[1] == nm) {
       return(cops_or_dash(cl$public_name, nm))
     }
   }
   id <- tolower(nm)
   for (cl in clusters) {
-    if (identical(tolower(as.character(cl$name %||% "")[1]), id)) {
+    if (tolower(as.character(cl$name %||% "")[1]) == id) {
       return(cops_or_dash(cl$public_name, nm))
     }
   }
@@ -507,8 +508,12 @@ cops_cluster_exporter <- function(cluster) {
   cfg <- if (exists("COPS_CLUSTERS_CFG") && !is.null(COPS_CLUSTERS_CFG)) COPS_CLUSTERS_CFG
          else cops_load_clusters()
   cl <- NULL
+  # Cluster args arrive from snapshot data (e.g. data$nodes[[n]]$cluster)
+  # and can carry a names attribute — identical() would reject a named
+  # "pioneer" while printing identically.  == ignores attributes.
+  cname <- unname(as.character(cluster %||% "")[1])
   for (c in (cfg$clusters %||% list())) {
-    if (identical(c$name, cluster)) { cl <- c; break }
+    if (cname == as.character(c$name %||% "")[1]) { cl <- c; break }
   }
   host <- if (!is.null(cl)) (cl$exporter_host %||% cl$login_node %||% cl$head_node) else NULL
   raw_port <- if (!is.null(cl)) cl$exporter_port else NULL

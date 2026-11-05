@@ -442,6 +442,25 @@ expect_equal(length(slurm_groups), 2L, "scheduler fan-out excludes bare-metal gr
 expect_equal(vapply(slurm_groups, function(x) x$name, character(1)), c("alpha", "legacy"),
              "scheduler fan-out preserves configured scheduler groups")
 
+# Exporter/display resolution must ignore the names attribute that snapshot
+# data (e.g. data$nodes[[n]]$cluster) can carry — a named "alpha" compared
+# via identical() missed the configured cluster and surfaced as the
+# "Cluster 'x' has no exporter host" drawer banner.
+old_cfg <- if (exists("COPS_CLUSTERS_CFG")) COPS_CLUSTERS_CFG else NULL
+assign("COPS_CLUSTERS_CFG", list(clusters = list(
+  list(name = "alpha", login_node = "alpha-head"),
+  list(name = "legacy", head_node = "legacy-head"))), envir = .GlobalEnv)
+ep <- cops_cluster_exporter(c(cluster = "alpha"))
+expect_equal(ep$host, "alpha-head", "named cluster arg must resolve its login node")
+ep <- cops_cluster_exporter("legacy")
+expect_equal(ep$host, "legacy-head", "plain cluster arg still resolves")
+ep <- cops_cluster_exporter(c(x = "nope"))
+expect(!nzchar(ep$host), "unknown cluster resolves empty, not misattributed")
+expect_equal(cops_cluster_display(c(cluster = "alpha")), "alpha",
+             "named cluster arg resolves its display name")
+if (is.null(old_cfg)) rm(COPS_CLUSTERS_CFG, envir = .GlobalEnv) else
+  assign("COPS_CLUSTERS_CFG", old_cfg, envir = .GlobalEnv)
+
 # The managed-node collector is bin/cops-collect-http — a pure Agent API
 # fan-out.  The legacy SSH/pdsh workers are deleted, and the collector must
 # never open an SSH, BMC, or network-IPMI connection itself.
