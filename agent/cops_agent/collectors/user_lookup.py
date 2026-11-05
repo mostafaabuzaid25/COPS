@@ -31,7 +31,6 @@ _URI_RE = re.compile(
 # base DN — attribute=value pairs only, comma separated.
 _BASE_RE = re.compile(
     r"^[a-zA-Z]+=[^,=]+(,[a-zA-Z]+=[^,=]+)*$")
-_ATTR_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9;.-]{0,63}$")
 # Fixed directory allowlist — the endpoint never returns attributes
 # outside this set regardless of what the caller asks for.
 _DIRECTORY_ATTRS = (
