@@ -13,7 +13,6 @@ generic metrics permission is not enough (enforced by the COPS API layer —
 the agent only exposes the endpoint on the login profile).
 """
 
-import re
 import time
 
 from ..util import api, now_iso, run

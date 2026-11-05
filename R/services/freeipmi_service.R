@@ -101,15 +101,6 @@ COPS_FREEIPMI_OPS <- list(
 COPS_FREEIPMI_READ_OPS <- c("bmc_info", "chassis", "sensors", "sdr", "fru",
                             "sel", "sel_info", "dcmi_power", "power_status")
 
-#' Normalized operator-facing failure vocabulary.
-COPS_OOB_FAILURE_CATEGORIES <- c(
-  "bmc_not_mapped", "credential_missing", "unreachable",
-  "connection_timeout", "authentication_failed", "insufficient_privilege",
-  "ipmi_2_0_unavailable", "unsupported_cipher_suite", "bmc_busy",
-  "protocol_error", "unsupported_capability", "partial_response",
-  "parse_failure", "rate_limited", "collection_cancelled",
-  "unknown_failure")
-
 # --- dependency detection -----------------------------------------------------
 
 #' Locate one FreeIPMI tool on PATH or in the standard sbin locations.

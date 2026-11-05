@@ -35,7 +35,6 @@ Request bodies are validated by cops_agent.actions.ActionValidator:
 request_id, target binding, expiry, replay defense.
 """
 
-import hashlib
 import http.server
 import json
 import os
@@ -48,8 +47,8 @@ import urllib.request
 from urllib.parse import urlparse, parse_qs
 
 from . import UPDATER_PORT, JOBS_DIR, __version__
-from .jobs import (OPERATIONS, _canon_profile, job_state, load_job,
-                   save_job, stage_uninstall, stage_update, run_operation)
+from .jobs import (_canon_profile, job_state, load_job,
+                   stage_uninstall, stage_update, run_operation)
 
 _STARTED_AT = time.time()
 

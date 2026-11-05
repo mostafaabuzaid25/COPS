@@ -5,7 +5,6 @@ minimal EL8 python3.6 install exactly like the exporter it replaces.
 """
 
 import base64
-import json
 import os
 import subprocess
 import time

@@ -32,7 +32,6 @@ import ssl
 import sys
 import threading
 import time
-from urllib.parse import urlparse
 
 from . import SCHEMA_VERSION
 from .actions import ActionValidator
@@ -46,7 +45,7 @@ from .collectors import virt as virt_mod
 from .legacy import (TELEMETRY_PROBE, collect_node, collect_slurm)
 from .updater import (call as updater_call, updater_available,
                       UpdaterError)
-from .util import api, b64, now_iso, run
+from .util import api, now_iso, run
 
 
 def _parse_allow(nets):

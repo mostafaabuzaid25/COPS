@@ -8,12 +8,6 @@
 # masked (uid:N) unless the actor holds user:activity:read.
 # =============================================================================
 
-#' Control ids declared in the capability registry for this surface.
-COPS_WORKLOAD_UI_CONTROLS <- c(
-  "workload_overview", "workload_users_reveal", "workload_policies_save",
-  "workload_finding_ack", "workload_finding_suppress",
-  "workload_finding_notify", "workload_finding_profile")
-
 #' Duration choices shared with the rule UI (seconds values).
 cops_workload_duration_choices <- function() {
   c("Immediate" = "0", "30 seconds" = "30", "1 minute" = "60",

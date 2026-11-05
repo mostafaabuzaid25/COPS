@@ -100,9 +100,6 @@ COPS_TYPE_PROFILE <- local({
   m[!duplicated(names(m))]
 })
 
-COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT",
-                            "PROFILE", "BMC IP", "BMC USER", "BMC Check")
-
 #' An agent counts as live for inventory writes only while it is not
 #' offline — mirrors cops_agent_status_label's 3600s cutoff and never
 #' treats enrollment-pending/revoked records as live.  Offline agents are

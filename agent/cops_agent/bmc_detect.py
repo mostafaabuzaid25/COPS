@@ -15,7 +15,6 @@ import json
 import os
 import time
 
-from .util import now_iso
 
 # BMC IP rarely moves; re-detect hourly.  A failed detection retries
 # sooner (60s).  No IPMI probe exists anymore — detection is cache-only.

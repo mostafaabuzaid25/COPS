@@ -27,45 +27,6 @@ cops_telemetry_target <- function(node) {
   target
 }
 
-# ---------------------------------------------------------------------------
-# CPU telemetry: /proc/stat sampling with 1-second delta
-# ---------------------------------------------------------------------------
-
-COPS_TELEMETRY_CPU_SCRIPT <- paste(
-  "export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin",
-  "echo '___COPS_CPUSTAT1___'",
-  "cat /proc/stat",
-  "echo '___COPS_CPUFREQ___'",
-  "for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq; do",
-  "  [ -f \"$f\" ] && echo \"$f $(cat \"$f\" 2>/dev/null)\"",
-  "done",
-  "echo '___COPS_CPUTOPO___'",
-  "for c in /sys/devices/system/cpu/cpu[0-9]*; do",
-  "  [ -d \"$c\" ] || continue",
-  "  id=$(basename \"$c\")",
-  "  core=$(cat \"$c/topology/core_id\" 2>/dev/null)",
-  "  pkg=$(cat \"$c/topology/physical_package_id\" 2>/dev/null)",
-  "  sib=$(cat \"$c/topology/thread_siblings_list\" 2>/dev/null)",
-  "  online=$(cat \"$c/online\" 2>/dev/null)",
-  "  [ -z \"$online\" ] && online=1",
-  "  printf '%s core=%s pkg=%s sib=%s online=%s\\n' \"$id\" \"$core\" \"$pkg\" \"$sib\" \"$online\"",
-  "done",
-  "echo '___COPS_NIC1___'",
-  "for i in $(ls /sys/class/net 2>/dev/null | grep -v '^lo$'); do",
-  "  printf '=== %s ===\\n' \"$i\"",
-  "  ethtool -S \"$i\" 2>/dev/null | grep -E '^[[:space:]]*(rx_packets|rx_bytes|tx_packets|tx_bytes|rx_errors|tx_errors):' || true",
-  "done",
-  "sleep 1",
-  "echo '___COPS_CPUSTAT2___'",
-  "cat /proc/stat",
-  "echo '___COPS_NIC2___'",
-  "for i in $(ls /sys/class/net 2>/dev/null | grep -v '^lo$'); do",
-  "  printf '=== %s ===\\n' \"$i\"",
-  "  ethtool -S \"$i\" 2>/dev/null | grep -E '^[[:space:]]*(rx_packets|rx_bytes|tx_packets|tx_bytes|rx_errors|tx_errors):' || true",
-  "done",
-  sep = "\n"
-)
-
 #' Fetch live CPU telemetry from a node via the verified-HTTPS Target Agent
 #' API.
 #'

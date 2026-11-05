@@ -1,7 +1,6 @@
 """cops-updater CLI entry point."""
 
 import argparse
-import sys
 
 from . import __version__
 

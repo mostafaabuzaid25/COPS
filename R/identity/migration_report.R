@@ -13,30 +13,6 @@
 # certificate fingerprint, machine-id hash, product UUID, serial) — never
 # by name similarity or naming-convention transforms.
 
-# Migration lifecycle states (the assets.migration_state column records an
-# operator's triage decision; the report computes these live).
-COPS_MIGRATION_STATES <- c(
-  "current",          # migration converged — nothing to do
-  "not_installed",    # no agent record yet (inventory/slurm only)
-  "pending",          # install/enrollment started, never completed
-  "interrupted",      # evidence of a mid-flight stop
-  "failed",           # a terminal failure state was recorded
-  "retired",          # lifecycle retired — excluded from migration work
-  "unknown")          # insufficient evidence to classify
-
-# Report classifications (one per asset row).
-COPS_MIGRATION_CLASSES <- c(
-  "CLEAN",
-  "RETIRED",
-  "AGENT_NOT_INSTALLED",
-  "LEGACY_NAME_ONLY",
-  "AGENT_PARTIALLY_MIGRATED",
-  "DUPLICATE_RECORD_SUSPECTED",
-  "CERTIFICATE_MISMATCH",
-  "AGENT_NOT_HEARTBEATING",
-  "STRONG_MATCH_RENAME_AVAILABLE",
-  "REQUIRES_OPERATOR_REVIEW")
-
 # Heartbeats older than this many seconds mean the agent is not live.
 COPS_MIGRATION_HEARTBEAT_TTL <- 900L
 

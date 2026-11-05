@@ -7,14 +7,13 @@
 # feeds the save-preview confirm overlay, and the open-time snapshot /
 # in-mutate conflict contract.  Nothing here writes — every inventory
 # persistence still funnels through cops_inventory_mutate().
-
+#
 # Ownership split (.agents/skills/cops-inventory-live-truth):
 #   identity  (hostname, profile, bmc_ip) — agent-owned on live-bound
 #             rows; the modal hides those inputs and the save path
 #             re-reads the canonical row for them.
 #   operator  (rack, ru, height, bmc_user, bmc_check) — operator-owned
 #             always; heartbeats never overwrite them.
-COPS_INVENTORY_IDENTITY_FIELDS <- c("hostname", "profile", "bmc_ip")
 COPS_INVENTORY_OPERATOR_FIELDS <- c("rack", "ru", "height",
                                     "bmc_user", "bmc_check")
 

@@ -462,9 +462,6 @@ cops_job_active_for <- function(type, target, jobs = NULL) {
 }
 
 
-#' Bound on retained history: once past MAX rows, drop the oldest TERMINAL
-#' jobs until only KEEP remain.  Active jobs are never compacted away.
-COPS_JOBS_JOURNAL_MAX_LINES <- 4000L
 COPS_JOBS_JOURNAL_KEEP      <- 500L
 COPS_JOBS_JOURNAL_MAX_AGE_DAYS <- 30L
 

@@ -73,7 +73,6 @@ COPS_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$
 COPS_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("COPS_COLLECTION_MAX_AGE_SECONDS", "300")))
 if (is.na(COPS_MAX_AGE_SECONDS) || COPS_MAX_AGE_SECONDS < 1) COPS_MAX_AGE_SECONDS <- 300
 
-COPS_SOURCE_STATES <- c("collected", "partial", "missing", "failed", "not_configured")
 # Power readings plus normalized BMC availability states.  Historical
 # records may still carry "bmc_unreachable"/"redfish_unavailable" — the
 # validators accept them, but no current producer emits them.
@@ -82,11 +81,6 @@ COPS_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable",
                       "tool_missing", "device_missing", "permission_denied",
                       "timeout", "command_failed", "agent_offline",
                       "oob_not_configured", "hardware_unavailable")
-COPS_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
-                    "timeout", "connection_refused", "network_unreachable",
-                    "dns_failure", "service_error", "unreachable",
-                    "not_attempted_powered_off", "not_attempted_power_unknown")
-
 cops_source_max_age <- function(source) {
   # The agent sweep runs on the slower node cadence; its freshness window must
   # exceed that interval or healthy live records appear STALE between runs.

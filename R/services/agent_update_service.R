@@ -16,11 +16,6 @@
 # heartbeat can still prove the outcome; a silent agent waits to the
 # offline threshold before UNCONFIRMED.
 
-AGENT_UPDATE_STATES <- c("QUEUED", "PREFLIGHT", "DISPATCHED", "ACCEPTED",
-                         "DOWNLOADING", "INSTALLING", "RESTARTING",
-                         "VERIFYING", "HEARTBEAT_WAITING", "COMPLETED",
-                         "SUCCESS", "FAILED", "UNCONFIRMED",
-                         "ROLLED_BACK")
 # COMPLETED is the canonical terminal-success name (rollout lifecycle);
 # SUCCESS rows are the identical terminal state from before the rename
 # and are accepted everywhere COMPLETED is.
@@ -45,32 +40,6 @@ cops_agent_probe_cooling <- function(asset_id) {
     as.numeric(difftime(Sys.time(), stamp, units = "secs"))
   is.finite(left) && left > 0
 }
-
-#' Stable error codes — every stage failure maps to exactly one code so
-#' Jobs can show a concise classified message instead of raw curl text.
-AGENT_UPDATE_ERROR_CODES <- c(
-  "UPDATE_REPLAY",              # request_id already consumed by the updater
-  "UPDATE_TARGET_MISMATCH",     # updater target does not match the agent
-  "TLS_NAME_MISMATCH",          # cert SAN does not cover the selected name
-  "TLS_UNKNOWN_CA",             # agent cert chain not verifiable
-  "TRUST_MIGRATION_REQUIRED",   # node does not trust the management CA
-  "TLS_HANDSHAKE_FAILED",       # other TLS failure (kept distinct from CA)
-  "UPDATER_UNREACHABLE",        # no route/TLS candidate answered :3837
-  "UPDATER_API_ERROR",          # updater refused the request
-  "UPDATER_API_INCOMPATIBLE",   # updater API too old for this flow
-  "PACKAGE_RELEASE_UNAVAILABLE",# exact version not published/deployable
-  "PACKAGE_DOWNLOAD_FAILED",    # pip could not fetch the wheel
-  "PACKAGE_INSTALL_FAILED",     # pip install failed
-  "SERVICE_RESTART_FAILED",     # unit did not come back after restart
-  "VERSION_VERIFY_FAILED",      # running version != desired version
-  "HEALTH_VERIFY_FAILED",       # agent health never returned ok
-  "HEARTBEAT_VERIFY_FAILED",    # no fresh heartbeat carrying desired version
-  "AGENT_UNAVAILABLE",          # agent dark/unreachable
-  "UPDATER_JOB_FAILED",         # updater-side job record reported failed
-  "INVALID_VERSION",            # no exact version (or unresolved "latest")
-  "PROFILE_RECONCILIATION_FAILED", # auto mode: detected != effective
-  "PROFILE_SCHEMA_STALE"        # detector_schema behind installed detector
-)
 
 #' Resolve the deployable exact version: "latest"/"" maps to the newest
 #' registered AVAILABLE release whose wheel is published — never

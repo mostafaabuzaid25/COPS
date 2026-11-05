@@ -9,9 +9,7 @@ out-of-band collector; this agent's payload keeps the ``ipmi`` record shape
 populated with an honest retired marker so old consumers degrade cleanly.
 """
 
-import glob
 import os
-import socket
 import stat
 from concurrent.futures import ThreadPoolExecutor
 

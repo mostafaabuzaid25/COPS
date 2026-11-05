@@ -12,7 +12,6 @@
 
 # --- constants ---------------------------------------------------------------
 
-COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC IP,BMC USER,BMC CHECK"
 COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
 # v16 export/import contract (derived artifact of the registry's
 # rack_placements) — four columns, case-sensitive header.  The retired

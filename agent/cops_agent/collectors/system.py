@@ -11,7 +11,7 @@ import re
 import socket
 import time
 
-from ..util import api, b64, have, now_iso, run, to_int
+from ..util import api, have, now_iso, run
 
 USER_RE = re.compile(r"([^\s:]+)\s+([^\s]+)\s+(\d{4}-\d{2}-\d{2})\s+"
                      r"(\d{2}:\d{2})(?:\s+\(([^)]*)\))?")

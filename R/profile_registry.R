@@ -308,9 +308,3 @@ COPS_PROFILE_DEFAULTS <- c(
   vapply(COPS_PROFILE_KEYS, function(k) COPS_PROFILES[[k]]$color,
          character(1)),
   c(custom = "#999999", unknown = COPS_PROFILE_UNKNOWN_COLOR))
-
-# --- Backward-compatibility aliases (deprecated — new code uses the
-#     canonical names above) -------------------------------------------------
-
-#' @deprecated Use COPS_PROFILE_DEFAULTS.
-COPS_TYPE_DEFAULTS <- COPS_PROFILE_DEFAULTS

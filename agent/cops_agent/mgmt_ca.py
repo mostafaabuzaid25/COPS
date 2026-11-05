@@ -20,7 +20,6 @@ import hashlib
 import os
 import ssl
 import sys
-import urllib.request
 
 MGMT_CA_FILE = os.environ.get("COPS_MGMT_CA_FILE",
                               "/etc/cops-agent/mgmt-ca.crt")

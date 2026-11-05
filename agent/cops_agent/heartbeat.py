@@ -22,9 +22,7 @@ import ssl
 import sys
 import threading
 import time
-import urllib.request
 
-from . import __version__
 from . import edgeconn
 
 REPO_FILE = "/etc/cops-agent/pip-repo.conf"

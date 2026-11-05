@@ -10,7 +10,6 @@ Actions are fixed operations only (``vm.start``, ``vm.shutdown``,
 """
 
 import re
-import xml.etree.ElementTree as ET
 
 from ..util import api, have, now_iso, run, to_int
 

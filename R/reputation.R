@@ -10,8 +10,6 @@
 COPS_CREDIT_MIN <- 0L
 COPS_CREDIT_MAX <- 100L
 COPS_CREDIT_START <- 100L
-COPS_CREDIT_MAX_DEDUCTION_PER_INCIDENT <- 25L
-
 # Default severity schedule; a reviewed incident may carry an approved
 # override, always clamped to the per-incident cap.
 COPS_CREDIT_SEVERITY_DEDUCTION <- list(

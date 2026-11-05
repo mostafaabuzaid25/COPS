@@ -62,23 +62,6 @@ COPS_PDF_THEME_BW <- list(
   badge_text  = '#000000'
 )
 
-# Slurm state colors (from rack_ui.R COPS_SLURM_COLOURS)
-COPS_PDF_SLURM_COLORS <- list(
-  IDLE       = "#2E7D4F",
-  MIXED      = "#2F6E8F",
-  "MIXED-"   = "#2F6E8F",
-  ALLOCATED  = "#3A5FA8",
-  DRAIN      = "#8A6D1F",
-  DRAINING   = "#A5741B",
-  DRAINED    = "#8A6D1F",
-  DOWN       = "#B23434",
-  FAIL       = "#8E2020",
-  FAILING    = "#8E2020",
-  RESERVED   = "#6A5A9A",
-  COMPLETING = "#5A7A8A",
-  UNKNOWN    = "#4A5160"
-)
-
 COPS_PDF_RACKS_PER_PAGE <- 8L
 COPS_PDF_GRID_COLS <- 4L
 COPS_PDF_GRID_ROWS <- 2L
