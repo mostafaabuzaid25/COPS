@@ -441,23 +441,6 @@ cops_rule_eval_condition <- function(value, operator, threshold, threshold2 = NU
 # -----------------------------------------------------------------------------
 
 
-cops_rule_grouped_df <- function(rows, rule) {
-  if (length(rows) == 0) {
-    return(data.frame(Hostname = character(), Value = character(),
-      Threshold = character(), Cluster = character(), Rack = character(),
-      stringsAsFactors = FALSE))
-  }
-  data.frame(
-    Hostname = vapply(rows, function(x) as.character(x$hostname), ""),
-    Value    = vapply(rows, function(x) paste0(as.character(x$raw), " ", as.character(x$unit)), ""),
-    Threshold= vapply(rows, function(x) paste0(as.character(cops_or_dash(rule$threshold, "")), " ", as.character(x$unit)), ""),
-    Cluster  = vapply(rows, function(x) as.character(cops_or_dash(x$node$cluster, "-")), ""),
-    Rack     = vapply(rows, function(x) as.character(cops_or_dash(x$node$rack, "-")), ""),
-    stringsAsFactors = FALSE
-  )
-}
-
-
 # -----------------------------------------------------------------------------
 # Optional incident transition aggregation
 # -----------------------------------------------------------------------------
