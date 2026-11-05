@@ -2334,3 +2334,17 @@ Historical changelog/review documents can describe older SSH-era designs and sho
 - Patched to `action_authenticated` (server.py). 59 agent tests pass.
 - PENDING: agent package rollout to hpcmaster1 (and other slurm heads)
   via the update path — needs named-node operator approval.
+
+## 2026-11-05 — agent 1.3.4 rolled to hpcmaster1 (operator-approved)
+
+- Published cops_agent/cops_updater 1.3.4 via cops-repo-publish on
+  mgm1 (pyproject bumped; wheel verified to carry the
+  action_authenticated script guard at server.py:518).
+- Dispatched `cops_svc_agent_update("node-14864fca", "1.3.4")` —
+  job upd-20261105-005935-1293 COMPLETED, "heartbeat verified
+  version=1.3.4".
+- Verified: management mTLS GET /api/v1/slurm/jobs/1/script now
+  returns ok:true (was permanent 403).  Job drawer sbatch section
+  functional for pioneer jobs.
+- markov01/hpc11 still on 1.3.3 — same latent script-endpoint gap;
+  update when their script fetches matter or on next fleet cycle.
