@@ -58,10 +58,14 @@ def firmware_reference(value):
 
 
 def prepare(iso, sha256, workspace, vnc_port, qemu=None,
-            firmware_code=None, firmware_vars_template=None):
+            firmware_code=None, firmware_vars_template=None, answer_image=None):
     """Validate all launch inputs without creating files or starting a VM."""
     image = safe_path(iso)
     work = safe_path(workspace)
+    if answer_image is not None:
+        answer_image = safe_path(answer_image)
+        if not answer_image.is_file():
+            raise ValueError("answer image must be a regular file")
     if bool(firmware_code) != bool(firmware_vars_template):
         raise ValueError("firmware code and variable template must be supplied together")
     firmware = None
@@ -113,10 +117,16 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None,
     if firmware:
         argv.extend(["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware['code']['path']}",
                      "-drive", f"if=pflash,format=raw,unit=1,file={work / 'firmware-vars.fd'}"])
+    if answer_image is not None:
+        # USB-attached answer volume: the upstream auto-installer's 'partition'
+        # fetch mode scans removable media for the proxmox-ais filesystem label.
+        argv.extend(["-device", "qemu-xhci,id=xhci",
+                     "-drive", f"if=none,id=answer0,format=raw,readonly=on,file={answer_image}",
+                     "-device", "usb-storage,bus=xhci.0,drive=answer0"])
     return {"schema": 1, "purpose": "upstream ISO console; not COPS OS acceptance",
             "iso": str(image), "iso_sha256": digest, "workspace": str(work),
             "vnc_port": vnc_port, "argv": argv, "disk_bytes": DISK_BYTES,
-            "firmware": firmware}
+            "firmware": firmware, "answer_image": str(answer_image) if answer_image else None}
 
 
 class QMP:
@@ -204,7 +214,7 @@ def start(plan):
                 time.sleep(.1)
         if connection is None:
             raise ValueError("QMP readiness deadline exceeded; fixture may remain paused")
-        connection.command("set_password", {"protocol": "vnc", "password": password, "connected": "fail"})
+        connection.command("set_password", {"protocol": "vnc", "password": password, "connected": "keep"})
         connection.command("cont")
         plan["console_ready"] = True
         # Preserve startup metadata; readiness is returned as observed evidence.
@@ -246,6 +256,8 @@ def main():
     parser.add_argument("--qemu")
     parser.add_argument("--firmware-code")
     parser.add_argument("--firmware-vars-template")
+    parser.add_argument("--answer-image",
+                        help="raw image (e.g. FAT32 labeled proxmox-ais with answer.toml) attached read-only via USB storage")
     parser.add_argument("--vnc-port", type=int)
     parser.add_argument("--inspect", action="store_true")
     parser.add_argument("--screenshot", action="store_true")
@@ -257,7 +269,8 @@ def main():
             if not args.iso or not args.sha256 or args.vnc_port is None or args.screenshot:
                 parser.error("start requires --iso --sha256 --vnc-port; --screenshot requires --inspect")
             result = start(prepare(args.iso, args.sha256, args.workspace, args.vnc_port, args.qemu,
-                                   args.firmware_code, args.firmware_vars_template))
+                                   args.firmware_code, args.firmware_vars_template,
+                                   answer_image=args.answer_image))
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

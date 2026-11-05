@@ -148,6 +148,23 @@ class ConsoleTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "occupied"):
             self.plan()
 
+    def test_answer_image_attached_readonly_usb_and_validated(self):
+        answer = self.root / "answer.img"
+        answer.write_bytes(b"synthetic proxmox-ais volume")
+        plan = self.plan(answer_image=answer)
+        argv = plan["argv"]
+        self.assertIn("qemu-xhci,id=xhci", argv)
+        self.assertIn(f"if=none,id=answer0,format=raw,readonly=on,file={answer}", argv)
+        self.assertIn("usb-storage,bus=xhci.0,drive=answer0", argv)
+        self.assertEqual(plan["answer_image"], str(answer))
+        self.assertEqual(list(self.work.iterdir()), [])
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            self.plan(answer_image=self.root / "missing.img")
+        alias = self.root / "answer-alias.img"
+        alias.symlink_to(answer)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.plan(answer_image=alias)
+
     def test_launch_argv_password_not_exposed_and_qmp_before_cont(self):
         plan = self.plan()
         process = MagicMock(pid=123)
