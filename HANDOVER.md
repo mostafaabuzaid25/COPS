@@ -2299,3 +2299,16 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   userdir opens.
 - Both deployed to mgm1/2/3 (hash-verified), shiny restarted clean —
   login 200, zero errors on new PID.
+
+## 2026-11-05 — cluster alias resolution (`ef96000b`)
+
+- Real root cause found via operator: Slurm `ClusterName` is `smaster2`;
+  `pioneer` is only the COPS display/config name. Job records carry
+  `smaster2`, which matched nothing.
+- `cops_cluster_internal` now matches a per-cluster `aliases` list
+  (exact + case-insensitive); `cops_cluster_exporter` routes through it
+  after unname+trimws normalization.
+- `/etc/cops-hpc-ops/clusters/clusters.json` on all 3 mgmt nodes:
+  pioneer gains `"aliases": ["smaster2"]` (backups `*.bak-20261105`).
+- Verified live: smaster2 / pioneer / PIONEER -> hpcmaster1:3835;
+  unknown stays empty. Restart clean, 0 errors.
