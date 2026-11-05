@@ -89,6 +89,24 @@ do not establish cross-store backup consistency, firewall isolation, database
 container replacement, or application integration. The client timeout bounds
 individual blocking I/O, not total request wall-clock time.
 
+## KVM lab evidence (in-progress conversion proof)
+
+Isolated QEMU fixtures on the fixture host prove the unattended flow:
+Proxmox VE 9.2.2 installs hands-free (answer volume + embedded
+`auto-installer-mode.toml` + `proxmox-first-boot` hook), first boot
+configures SSH/vmbr0 plus private bridges vmbr1-3, and the five mandatory
+service containers (CT 100/110/120/130/150) run per `containers/plan.py`
+intent on reduced lab resources. See `cops-os/scripts/kvm_lab.py`.
+
+Host conversion is applied to the lab node by the versioned
+`cops-os/installer/branding/apply-branding.sh` patch set: "COPS OS"
+title/version slot, COPS logo/mark, forced dark theme retuned to Mission
+Control Pro tokens, a `/cops/` pveproxy route serving
+`cops-os/host-console/` — a host-level status page backed by the live PVE
+API that stays available while service containers are down. All patches
+are idempotent with `.cops-orig` backups; upstream attribution is kept.
+These are applied-package lab proofs, not yet a signed/packaged ISO.
+
 ## Physical topology and release gate
 
 Planning targets remain cops-mgm2 for installation validation and cops-mgm1 for

@@ -10,10 +10,39 @@
   --cops-brand-text: #e8edf5;
   --cops-brand-text-dim: #a9b3c4;
   --cops-brand-accent: #5ab0e8;
+
+  /* Retune the proxmox-dark theme variables to the COPS palette —
+     theme-proxmox-dark.css is force-loaded (media=all) so these drive
+     the whole shell regardless of client OS preference. */
+  --pwt-panel-background: var(--cops-brand-surface);
+  --pwt-text-color: var(--cops-brand-text);
+  --pwt-gauge-default: var(--cops-brand-accent);
+  --pwt-gauge-back: var(--cops-brand-surface-2);
+  --pwt-gauge-warn: #e0b34c;
+  --pwt-gauge-crit: #e86a5a;
+  --pwt-chart-primary: var(--cops-brand-accent);
+  --pwt-chart-grid-stroke: var(--cops-brand-border);
 }
 
 body {
   background: radial-gradient(1200px 600px at 20% -10%, #16202e 0%, var(--cops-brand-bg) 55%) !important;
+}
+
+/* Header product slot */
+#versioninfo {
+  color: var(--cops-brand-accent) !important;
+  font-weight: 600 !important;
+  letter-spacing: .5px;
+}
+
+a, a:visited { color: var(--cops-brand-accent); }
+
+/* Charts/legend surfaces that the dark theme hardcodes */
+.x-legend-container,
+.x-legend-horizontal .x-legend-item {
+  background: var(--cops-brand-surface-2) !important;
+  color: var(--cops-brand-text) !important;
+  border-color: var(--cops-brand-border) !important;
 }
 
 /* Login window */
