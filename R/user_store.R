@@ -526,15 +526,6 @@ cops_incident_get <- function(incident_id) {
   as.list(row[1, , drop = FALSE])
 }
 
-cops_incident_get_by_finding <- function(finding_id) {
-  cops_users_init()
-  con <- cops_users_db()
-  on.exit(DBI::dbDisconnect(con), add = TRUE)
-  row <- DBI::dbGetQuery(con,
-    "SELECT * FROM incidents WHERE finding_id = ?", list(finding_id))
-  if (nrow(row) == 0) return(NULL)
-  as.list(row[1, , drop = FALSE])
-}
 
 cops_incident_list <- function(canonical_user_id = NULL, status = NULL,
                                limit = 200) {

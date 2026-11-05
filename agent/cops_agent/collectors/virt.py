@@ -154,12 +154,3 @@ def api_vm_action(cfg, vm_name, operation):
                message="" if ok else msg)
 
 
-def collect_guest(cfg):
-    """VM-guest facts — never includes a self hard-reset capability."""
-    from .identity import _virtualization
-    virt = _virtualization()
-    return {
-        "virtualization": virt,
-        "is_guest": virt["type"] not in ("baremetal", None),
-        "note": "guest agents never perform hard reset of themselves",
-    }

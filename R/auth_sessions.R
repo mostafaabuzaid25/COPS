@@ -154,16 +154,6 @@ cops_session_revoke_all_user <- function(username, reason = "revoke") {
   TRUE
 }
 
-#' Return active sessions for a user.
-cops_sessions_for_user <- function(username) {
-  con <- cops_auth_runtime_db()
-  on.exit(cops_auth_db_close(con))
-  u <- cops_validate_username(username)
-  if (is.null(u)) return(data.frame())
-  dbGetQuery(con,
-    "SELECT session_id_hash, auth_method, created_at, last_activity_at, expires_at, source_ip, status FROM auth_sessions WHERE username = :u ORDER BY created_at DESC",
-    list(u = u))
-}
 
 #' Return count of active sessions for a user.
 cops_session_count <- function(username) {

@@ -8,16 +8,6 @@
 
 if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
 
-#' Fetch an agent's identity document.
-cops_agent_fetch_identity <- function(host, port = 3835L, token = "",
-                                      timeout = 15L) {
-  url <- cops_agent_url_for_host(host, "/api/v1/agent/identity", port)
-  tls <- cops_agent_tls()
-  res <- cops_curl_get_json(url, token = token, timeout = timeout,
-                            ca = tls$ca, cert = tls$cert, key = tls$key)
-  if (!isTRUE(res$ok)) return(NULL)
-  res$output$data %||% res$output
-}
 
 #' Fetch one JSON path over every registered route endpoint for an asset.
 #'
@@ -62,16 +52,6 @@ cops_agent_fetch_slurm_map <- function(host, port = 3835L, token = "",
   res$output$data %||% res$output
 }
 
-#' Fetch a controller agent's Slurm identity (cluster name/controller).
-cops_agent_fetch_slurm_identity <- function(host, port = 3835L,
-                                            token = "", timeout = 15L) {
-  url <- cops_agent_url_for_host(host, "/api/v1/slurm/identity", port)
-  tls <- cops_agent_tls()
-  res <- cops_curl_get_json(url, token = token, timeout = timeout,
-                            ca = tls$ca, cert = tls$cert, key = tls$key)
-  if (!isTRUE(res$ok)) return(NULL)
-  res$output$data %||% res$output
-}
 
 #' Verify SSH reachability for a candidate endpoint from the management host.
 #'
@@ -114,19 +94,6 @@ cops_identity_select_ssh_route <- function(asset_id, identity, con = NULL) {
   NULL
 }
 
-#' Refresh the registry from one agent identity document.
-#'
-#' Correlates the identity to an asset, merges discovered fields with
-#' provenance, records aliases, and surfaces conflicts.  Returns asset_id.
-cops_identity_refresh_agent <- function(identity, source_host = "",
-                                        con = NULL) {
-  if (is.null(identity)) return(NULL)
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  cops_correlate_agent_identity(identity, source_host = source_host,
-                                con = con)
-}
 
 #' Refresh identities for every registered agent route (daemon entry point).
 #'

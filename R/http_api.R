@@ -305,8 +305,6 @@ cops_api_authenticate <- function(req) {
   list(actor = user)
 }
 
-cops_api_actor <- function(req) cops_api_authenticate(req)$actor
-
 cops_actor_can <- function(actor, cap) {
   if (!nzchar(actor %||% "")) return(FALSE)
   caps <- tryCatch(cops_user_capabilities(actor), error = function(e) NULL)

@@ -12,33 +12,6 @@ cops_svc_slurm_status <- function(cluster) {
   cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
 }
 
-cops_svc_slurm_nodes <- function(cluster) {
-  ep <- cops_cluster_exporter(cluster)
-  if (!nzchar(ep$host)) return(cops_error("not_configured", "Cluster has no exporter host"))
-  url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/nodes", ep$port)
-  tls <- cops_agent_tls()
-  cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
-}
-
-cops_svc_slurm_partitions <- function(cluster) {
-  ep <- cops_cluster_exporter(cluster)
-  if (!nzchar(ep$host)) return(cops_error("not_configured", "Cluster has no exporter host"))
-  url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/partitions", ep$port)
-  tls <- cops_agent_tls()
-  cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
-}
-
-cops_svc_slurm_jobs <- function(cluster) {
-  ep <- cops_cluster_exporter(cluster)
-  if (!nzchar(ep$host)) return(cops_error("not_configured", "Cluster has no exporter host"))
-  url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/jobs", ep$port)
-  tls <- cops_agent_tls()
-  cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
-}
-
-cops_svc_slurm_job <- function(cluster, jobid) {
-  cops_exporter_slurm_job_detail(cluster, jobid)
-}
 
 #' Shared permission gate for Slurm maintenance actions.  Returns NULL when
 #' the actor is allowed, or the denial result to return to the caller.

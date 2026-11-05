@@ -1166,28 +1166,3 @@ cops_network_color <- function(group, alpha = 1) {
 # Text report
 # ---------------------------------------------------------------------------
 
-cops_network_report <- function(model) {
-  if (is.null(model)) return("No network data available.")
-  lines <- c(
-    "COPS Network Topology Report",
-    paste("Generated:", model$generated_at),
-    paste("Node coverage:", sprintf("%d / %d (%.1f%%)", model$coverage$discovered, model$coverage$total, model$coverage$percent)),
-    paste("Subnets discovered:", model$subnet_count),
-    paste("Interfaces discovered:", model$total_interfaces),
-    paste("IPv4 addresses:", model$ipv4_count),
-    "",
-    "Discovered Subnets",
-    paste(rep("-", 40), collapse = "")
-  )
-  for (s in model$subnets) {
-    lines <- c(lines, sprintf("%s  %s  nodes:%d  ifaces:%d", s$cidr, s$classification, s$node_count, s$interface_count))
-  }
-  if (length(model$findings) > 0) {
-    lines <- c(lines, "", "Findings", paste(rep("-", 40), collapse = ""))
-    for (f in model$findings) {
-      lines <- c(lines, sprintf("[%s] %s", toupper(f$level), f$message))
-      if (nzchar(cops_net_or(f$recommendation, ""))) lines <- c(lines, sprintf("  Recommendation: %s", f$recommendation))
-    }
-  }
-  paste(lines, collapse = "\n")
-}

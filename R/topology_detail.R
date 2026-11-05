@@ -132,55 +132,6 @@ cops_cpu_telemetry_package <- function(telemetry, socket_idx) {
   NULL
 }
 
-#' Render a per-physical-core utilization heat map for one CPU package.
-cops_cpu_heatmap_svg <- function(cores, width = 400, height = 220) {
-  n <- length(cores)
-  if (n == 0) return(shiny::tags$svg())
-  # Choose a compact grid.
-  cols <- if (n <= 4) n else if (n <= 8) 4L else if (n <= 16) 8L else if (n <= 32) 8L else if (n <= 64) 8L else 16L
-  rows <- as.integer(ceiling(n / cols))
-  pad <- 4
-  cell_w <- (width - 2 * pad - (cols - 1) * pad) / cols
-  cell_h <- (height - 2 * pad - (rows - 1) * pad) / rows
-  cell <- min(cell_w, cell_h)
-  grid_w <- cols * cell + (cols - 1) * pad
-  grid_h <- rows * cell + (rows - 1) * pad
-  ox <- (width - grid_w) / 2
-  oy <- (height - grid_h) / 2
-
-  children <- list()
-  for (i in seq_along(cores)) {
-    c <- cores[[i]]
-    col <- (i - 1L) %% cols
-    row <- (i - 1L) %/% cols
-    x <- ox + col * (cell + pad)
-    y <- oy + row * (cell + pad)
-    fill <- if (isTRUE(c$online)) {
-      if (is.finite(c$usage_pct)) {
-        tryCatch(cops_bar_color(c$usage_pct / 100), error = function(e) "var(--cops-good)")
-      } else "var(--cops-topo-border)"
-    } else "var(--cops-topo-surface)"
-    stroke <- if (isTRUE(c$online)) "var(--cops-topo-text-dim)" else "var(--cops-bad)"
-    text_col <- if (isTRUE(c$online) && is.finite(c$usage_pct) && c$usage_pct > 60) "var(--cops-text-invert)" else "var(--cops-contrast)"
-
-    tooltip <- sprintf("Physical Core %s\nLogical CPUs: %s\nUsage: %s\nFreq: %s\nOnline: %s",
-                       cops_or_dash(c$core_id, "?"),
-                       if (length(c$logical_ids) > 0) paste(c$logical_ids, collapse = ", ") else "none",
-                       if (is.finite(c$usage_pct)) paste0(round(c$usage_pct), "%") else "Unknown",
-                       if (is.finite(c$freq_mhz)) paste0(round(c$freq_mhz), " MHz") else "Unknown",
-                       if (isTRUE(c$online)) "Yes" else "No")
-
-    children[[length(children) + 1L]] <- shiny::tags$g(class = "cops-topo-heat-cell",
-      shiny::tags$title(tooltip),
-      cops_rect(x, y, cell, cell, rx = 3, fill = fill, stroke = stroke, stroke_width = 1),
-      if (cell >= 14 && is.finite(c$usage_pct)) cops_text(x + cell / 2, y + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold", max_width = cell - 2) else NULL
-    )
-  }
-  do.call(shiny::tags$svg, c(list(viewBox = paste("0 0", width, height),
-                                  width = "100%", height = "100%",
-                                  preserveAspectRatio = "xMidYMid meet",
-                                  class = "cops-cpu-heatmap"), children))
-}
 
 cops_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   pkg <- cops_cpu_telemetry_package(telemetry, cops_or_num(d$socket_index, 1L))
@@ -497,64 +448,6 @@ cops_drive_state_pill <- function(state) {
   cops_pill(toupper(st), "muted")
 }
 
-cops_drive_detail <- function(d, node = NULL, telemetry = NULL, history = NULL) {
-  if (length(d) == 0) return(cops_topo_section("Drives", "No drives"))
-  capacities <- vapply(d, function(x) {
-    g <- cops_or_num(x$size_gb, NA)
-    if (is.finite(g)) return(g)
-    cops_size_to_gb(cops_or_empty(x$size))
-  }, numeric(1))
-  total_gb <- if (any(is.finite(capacities))) sum(capacities, na.rm = TRUE) else 0
-  n <- length(d)
-  failed <- sum(vapply(d, function(x) tolower(cops_or_empty(x$state, "")) %in% c("failed", "fault", "offline"), logical(1)))
-
-  summary <- shiny::div(class = "cops-topo-summary",
-    shiny::div(class = "cops-topo-summary-item",
-      shiny::div(class = "cops-topo-summary-value", n),
-      shiny::div(class = "cops-topo-summary-label", "Drives")),
-    shiny::div(class = "cops-topo-summary-item",
-      shiny::div(class = "cops-topo-summary-value", paste0(round(total_gb, 1), " TB")),
-      shiny::div(class = "cops-topo-summary-label", "Raw capacity")),
-    shiny::div(class = "cops-topo-summary-item",
-      shiny::div(class = "cops-topo-summary-value", cops_or_dash(unique(vapply(d, function(x) tolower(cops_or_empty(x$media, "")), character(1)))[1], "Unknown")),
-      shiny::div(class = "cops-topo-summary-label", "Media")),
-    shiny::div(class = "cops-topo-summary-item",
-      shiny::div(class = "cops-topo-summary-value", if (failed > 0) cops_pill(paste(failed, "failed"), "bad") else cops_pill("All healthy", "good")),
-      shiny::div(class = "cops-topo-summary-label", "Health"))
-  )
-
-  table <- cops_topo_section("Physical drives",
-    do.call(shiny::tagList, lapply(seq_along(d), function(i) {
-      drv <- d[[i]]
-      gb <- cops_or_num(drv$size_gb, NA)
-      if (!is.finite(gb)) gb <- cops_size_to_gb(cops_or_empty(drv$size))
-      cap <- if (is.finite(gb)) paste0(round(gb / 1024, 2), " TB") else cops_or_dash(drv$size)
-      cops_kv(paste0("Bay ", cops_or_dash(drv$bay, i)),
-             paste(cops_or_dash(drv$model), cap, cops_or_dash(drv$protocol), cops_drive_state_pill(drv$state)))
-    }))
-  )
-
-  raids <- if (!is.null(node) && !is.null(node$inventory$raid_arrays) && length(node$inventory$raid_arrays) > 0) {
-    cops_topo_section("Software RAID",
-      do.call(shiny::tagList, lapply(node$inventory$raid_arrays, function(r) {
-        cops_kv(paste0(r$name, " (", toupper(r$level), ")"),
-               paste(paste(r$devices, collapse = ", "), paste0(toupper(r$state))))
-      }))
-    )
-  } else NULL
-
-  health <- list()
-  if (failed > 0) health[[length(health) + 1L]] <- cops_topo_check("No failed drives", FALSE, paste(failed, "failed"))
-  else health[[length(health) + 1L]] <- cops_topo_check("No failed drives", TRUE)
-
-  shiny::tagList(
-    summary,
-    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d[[1]]$source))),
-    table,
-    raids,
-    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL
-  )
-}
 
 # ---------------------------------------------------------------------------
 # PSU detail

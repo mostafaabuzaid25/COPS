@@ -124,5 +124,3 @@ def collect_user_activity(cfg):
     }
 
 
-def api_user_activity(cfg):
-    return api(True, collect_user_activity(cfg))

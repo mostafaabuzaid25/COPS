@@ -225,31 +225,6 @@ cops_rack_node_operating_state <- function(node) {
 #' numbers scattered through the drawing code.
 COPS_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
 
-#' Pick a protocol badge for an uncollected slot.
-#' Returns SSH if the node is SSH-reachable, BMC if the BMC has a
-#' known power state, otherwise OFF.
-cops_slot_protocol_badge <- function(node) {
-  if (is.null(node) || !is.list(node)) return("OFF")
-
-  ssh <- node$ssh
-  if (!is.null(ssh) && !is.null(ssh$status)) {
-    if (identical(cops_rack_scalar(ssh$status), "reachable")) return("SSH")
-  }
-
-  bmc <- node$bmc
-  if (!is.null(bmc) && is.list(bmc)) {
-    ps <- tolower(cops_rack_scalar(bmc$power_state))
-    st <- tolower(cops_rack_scalar(bmc$status))
-    if (identical(ps, "on") || identical(ps, "off") ||
-        identical(st, "ok")) {
-      return("BMC")
-    }
-  }
-
-  if (identical(cops_rack_node_operating_state(node), "on")) return("SLURM")
-
-  "OFF"
-}
 
 #' Resolve the scheduler mode from the canonical node record.
 #'
@@ -897,38 +872,6 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
   )
 }
 
-#' Secondary line: context that helps without cluttering (job count, GPU count).
-cops_slot_subtitle <- function(node, mode) {
-  if (is.null(node)) return("")
-  if (identical(mode, "power_state")) {
-    power <- tolower(cops_or_dash(node$bmc$power_state, "unknown"))
-    ssh_status <- cops_or_dash(node$ssh$status, "not_attempted_power_unknown")
-    if (identical(power, "on") && !identical(ssh_status, "reachable")) {
-      return(paste("SSH", toupper(gsub("^ssh_|_", " ", ssh_status))))
-    }
-    if (identical(power, "off")) return("SSH NOT ATTEMPTED")
-    return("")
-  }
-  if (identical(mode, "slurm")) {
-    jobs <- node$slurm$active_jobs
-    users <- node$slurm$active_users
-    if (!is.null(jobs) && is.numeric(jobs) && jobs > 0) {
-      jobs <- as.integer(jobs)
-      users <- if (is.null(users) || !is.numeric(users)) 0L else as.integer(users)
-      return(sprintf("%d job%s / %d user%s", jobs, if (jobs == 1) "" else "s",
-                     users, if (users == 1) "" else "s"))
-    }
-    return("")
-  }
-  if (identical(mode, "gpu")) {
-    cnt <- node$gpu$count
-    if (!is.null(cnt) && is.numeric(cnt) && cnt > 0) {
-      return(sprintf("%d GPU", cnt))
-    }
-    return("")
-  }
-  ""
-}
 
 #' Hover tooltip: value provenance and timestamp (rule 44).
 cops_slot_tooltip <- function(device, node, mode_value, state = NULL) {

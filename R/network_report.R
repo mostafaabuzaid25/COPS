@@ -414,10 +414,6 @@ cops_netrep_table_subnets <- function(rp, caption = NULL) {
                                   `Cluster Count`, `Usable Hosts`, `Discovered address density %`, Findings)][order(-`Node Count`)], caption)
 }
 
-cops_netrep_table_findings <- function(rp, caption = NULL, max_rows = 100L) {
-  rank <- match(rp$findings$Level, c("CRITICAL", "WARNING", "INFO"))
-  cops_table_html(rp$findings[order(rank)], caption, max_rows = max_rows)
-}
 
 cops_netrep_table_finding_summary <- function(rp, caption = NULL) {
   cops_table_html(rp$finding_summary, caption)
@@ -439,13 +435,6 @@ cops_netrep_table_cluster_summary <- function(rp, caption = NULL) {
   cops_table_html(rp$cluster_summary, caption)
 }
 
-cops_netrep_table_routes <- function(rp, caption = NULL, max_rows = 150L) {
-  cops_table_html(rp$routes, caption, max_rows = max_rows)
-}
-
-cops_netrep_table_bmc <- function(rp, caption = NULL, max_rows = 150L) {
-  cops_table_html(rp$bmc, caption, max_rows = max_rows)
-}
 
 cops_netrep_table_interfaces <- function(rp, caption = NULL, max_rows = Inf) {
   d <- rp$interfaces[, .(Hostname, Cluster, Rack, Interface, `Network class` = Type,

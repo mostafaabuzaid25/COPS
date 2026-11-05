@@ -342,23 +342,9 @@
 .cops-admin-root .cops-notify-titlebar { display: none !important; }
 
 /* ==========================================================================
-   Section title utility
-   ========================================================================== */
-.cops-ds-section-title {
-  font-family: var(--cops-ds-mono);
-  font-size: var(--cops-ds-text-sm); font-weight: 700; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--cops-ds-text-mute);
-  margin-bottom: var(--cops-ds-space-3);
-}
-
-/* ==========================================================================
    Misc
    ========================================================================== */
 .cops-ds-flex-row { display: flex; align-items: center; gap: var(--cops-ds-space-3); flex-wrap: wrap; }
-.cops-ds-stack-xs { display: flex; flex-direction: column; gap: var(--cops-ds-space-1); }
-.cops-ds-stack-sm { display: flex; flex-direction: column; gap: var(--cops-ds-space-2); }
-.cops-ds-stack-md { display: flex; flex-direction: column; gap: var(--cops-ds-space-3); }
-.cops-ds-stack-lg { display: flex; flex-direction: column; gap: var(--cops-ds-space-4); }
 
 .cops-ds-text-good   { color: var(--cops-ds-good); }
 .cops-ds-text-warn   { color: var(--cops-ds-warn); }
@@ -836,9 +822,8 @@
 @media (max-width: 1100px) { .cops-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px)  { .cops-summary-strip { grid-template-columns: 1fr; } }
 
-/* Honest data states (cops_data_state) */
+/* Muted pill kind */
 .cops-ds-pill.muted { background: var(--cops-ds-surface-3); color: var(--cops-ds-text-mute); border-color: var(--cops-ds-border); }
-.cops-data-state-detail { font-size: var(--cops-ds-text-sm); color: var(--cops-ds-text-dim); margin-left: var(--cops-ds-space-2); }
 
 /* Provenance stamp (cops_source_stamp) */
 .cops-source-stamp {

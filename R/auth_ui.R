@@ -286,48 +286,6 @@ cops_user_access_ui <- function() {
   )
 }
 
-#' Authentication configuration summary page.
-cops_user_permissions_ui <- function() {
-  div(class = "cops-auth-admin",
-    h3("COPS User Permissions"),
-    p(class = "cops-muted", "Grant COPS capabilities to a user without changing their Linux group membership."),
-    div(class = "cops-ds-form",
-      div(class = "cops-ds-form-row",
-        div(class = "cops-ds-form-col",
-          textInput("perm_user_name", "Username", value = "", width = "300px",
-                    placeholder = "Existing Linux username"),
-          uiOutput("perm_user_name_msg")
-        ),
-        div(class = "cops-ds-form-col",
-          uiOutput("perm_user_effective")
-        )
-      ),
-      div(class = "cops-ds-form-row",
-        div(class = "cops-ds-form-col",
-          selectizeInput("perm_capabilities", "Extra COPS capabilities",
-                         choices = NULL, multiple = TRUE,
-                         options = list(placeholder = "Search capabilities..."),
-                         width = "100%")
-        )
-      ),
-      textInput("perm_reason", "Reason", value = "", width = "100%",
-                placeholder = "Why are these permissions being granted?"),
-      div(class = "cops-ds-flex-row",
-        cops_action_button("perm_grant", "Grant / Update", icon = icon("save"),
-                     class = "cops-ds-btn cops-ds-btn-primary"),
-        cops_action_button("perm_clear", "Clear Extra Permissions", icon = icon("eraser"),
-                     class = "cops-ds-btn cops-ds-btn-outline-danger")
-      )
-    ),
-    hr(),
-    h4("Current Application Grants"),
-    cops_toolbar(label = "Grant filters", bordered = FALSE,
-      textInput("perm_search", "Search grants", value = "", width = "220px",
-                placeholder = "username or capability")
-    ),
-    DT::DTOutput("perm_user_table")
-  )
-}
 
 cops_auth_config_ui <- function() {
   cops_config_workspace(
@@ -359,33 +317,3 @@ cops_auth_config_ui <- function() {
   )
 }
 
-#' Admin "Invitations" page.
-cops_invitations_ui <- function() {
-  div(class = "cops-auth-admin",
-    h3("Invitations"),
-    div(class = "cops-ds-form",
-      selectInput("invite_type", "Type", choices = c("user", "group")),
-      textInput("invite_target", "Target", value = "", width = "300px",
-                placeholder = "Linux username or group name"),
-      uiOutput("invite_target_msg"),
-      conditionalPanel("input.invite_type === 'group'",
-        selectInput("invite_role", "Role hint", choices = c("viewer", "operator", "admin")),
-        numericInput("invite_max_uses", "Max uses", value = 10, min = 1, step = 1),
-        numericInput("invite_expiry_minutes", "Expiry minutes", value = 60, min = 5, step = 5)
-      ),
-      textInput("invite_reason", "Reason", value = "", width = "100%",
-                placeholder = "Why is this invitation being created?"),
-      div(class = "cops-ds-flex-row",
-        cops_action_button("invite_create", "Create Invitation",
-                     class = "cops-ds-btn cops-ds-btn-primary")
-      )
-    ),
-    uiOutput("invite_code_display"),
-    hr(),
-    cops_toolbar(label = "Invitation actions", bordered = FALSE,
-      cops_action_button("invite_revoke", "Revoke Selected",
-                   class = "btn btn-sm btn-warning")
-    ),
-    DT::DTOutput("invitations_table")
-  )
-}

@@ -163,11 +163,6 @@ cops_inventory_is_managed <- function(profile) {
   cops_profile_is_managed(profile)
 }
 
-#' Infrastructure device class — resolved through the registry `infra`
-#' attribute.
-cops_inventory_is_infra <- function(profile) {
-  cops_profile_is_infra(profile)
-}
 
 #' Normalize readable/legacy spellings to the canonical profile name.
 #' Loose file spellings resolve through the registry's import-tolerance
@@ -190,16 +185,6 @@ cops_validate_ipv4 <- function(ip) {
   grepl(COPS_BMC_IPV4_RE, as.character(ip))
 }
 
-#' Canonicalise a cluster name: lowercase, keep unassigned, preserve empty.
-cops_canonical_cluster <- function(cluster) {
-  if (is.null(cluster) || length(cluster) == 0) return("")
-  c <- tolower(trimws(as.character(cluster[1])))
-  if (is.na(c) || c %in% c("na", "null", "none", "unknown", "unassigned")) {
-    if (c == "unassigned") return("unassigned")
-    return("")
-  }
-  c
-}
 
 #' Validate a single RU/height pair and convert top-down legacy data.
 #'

@@ -715,35 +715,6 @@ cops_agent_state_map <- function() {
   }, error = function(e) list())
 }
 
-#' Discovered-identity map: inventory name → discovered fields.
-#'
-#' Used by the inventory table to show agent-discovered values underneath
-#' empty configured cells (SSH host, OS hostname, FQDN, Slurm name,
-#' cluster).  Configured values always win; this map only fills gaps.
-cops_agent_discovery_map <- function() {
-  tryCatch({
-    con <- cops_registry_db(); cops_registry_init(con)
-    on.exit(cops_registry_close(con))
-    assets <- cops_registry_list_assets(con = con)
-    if (!nrow(assets)) return(list())
-    als <- cops_registry_query(con, "SELECT asset_id, alias FROM aliases")
-    amap <- split(as.character(als$alias), as.character(als$asset_id))
-    m <- list()
-    for (i in seq_len(nrow(assets))) {
-      a <- as.list(assets[i, , drop = FALSE])
-      rec <- list(
-        ssh_host = cops_or_dash(a$ssh_host, ""),
-        os_hostname = cops_or_dash(a$os_hostname, ""),
-        fqdn = cops_or_dash(a$fqdn, ""),
-        slurm_name = cops_or_dash(a$slurm_name, ""),
-        cluster = cops_or_dash(a$cluster, ""))
-      keys <- unique(na.omit(c(as.character(a$inventory_name),
-                               amap[[a$asset_id]])))
-      for (k in keys) if (nzchar(k)) m[[k]] <- rec
-    }
-    m
-  }, error = function(e) list())
-}
 
 #' Compact agent dot for a rack node name (NULL when no agent is known).
 cops_agent_rack_dot <- function(node_name, state_map) {

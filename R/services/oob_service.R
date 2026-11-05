@@ -505,11 +505,6 @@ cops_oob_vendor <- function(node) {
   list(vendor = vendor, product = product)
 }
 
-#' TRUE when the asset is identified as Dell — kept for display badges and
-#' the deprecated iDRAC alias path.  NOT a capability gate.
-cops_oob_is_dell <- function(node, ep = NULL) {
-  identical(cops_oob_vendor(node)$vendor, "dell")
-}
 
 # --- VncConsoleProvider model ------------------------------------------------
 #
@@ -1223,7 +1218,3 @@ cops_oob_kvm_console <- function(node, actor = "") {
   cops_oob_vnc_console(node, actor = actor)
 }
 
-#' Deprecated compatibility alias — generic name is cops_oob_vnc_console().
-cops_oob_kvm_info <- function(node, actor = "") {
-  cops_oob_vnc_console(node, actor = actor)
-}

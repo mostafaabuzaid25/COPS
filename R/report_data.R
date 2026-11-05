@@ -55,11 +55,6 @@ cops_rd_mean <- function(x) {
   if (!length(x)) NA_real_ else mean(x)
 }
 
-cops_rd_max <- function(x) {
-  x <- suppressWarnings(as.numeric(x))
-  x <- x[is.finite(x)]
-  if (!length(x)) NA_real_ else max(x)
-}
 
 cops_rd_processor_summary <- function(inventory, hardware) {
   processors <- inventory$processors

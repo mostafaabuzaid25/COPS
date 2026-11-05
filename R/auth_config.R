@@ -187,10 +187,6 @@ cops_auth_config_build <- function(path = cops_auth_config_path(),
 }
 
 # Backward-compatible shim for tests/callers that replace the loader.
-cops_auth_config_reload <- function() {
-  .cops_auth_config_memo$v <- NULL
-  invisible(TRUE)
-}
 
 #' Convenience accessors.
 cops_auth_cfg <- function(...) {

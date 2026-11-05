@@ -495,9 +495,6 @@ cops_tree_parse_id <- function(id) {
   list(type = tail(keys, 1), values = vals)
 }
 
-cops_tree_detail <- function(label, value, title = NULL) {
-  list(label = label, value = as.character(value), title = title)
-}
 
 # Extract a single decoded value from a parsed ID without retaining its name.
 cops_tree_id_value <- function(vals, key) {

@@ -174,10 +174,6 @@ cops_job_retryable_error <- function(msg) {
 # --- engine row helpers (never routed through cops_job_row_write — an
 # INSERT OR REPLACE would NULL engine columns it does not know) -----------
 
-cops_engine_now_fields <- function() {
-  now <- cops_job_now()
-  list(updated_at = now)
-}
 
 #' INSERT a new engine job row.  Caller holds the transaction.
 cops_engine_job_insert <- function(con, job) {
@@ -497,17 +493,6 @@ cops_jobs_claim <- function(con, worker_id) {
   claimed
 }
 
-#' Lease heartbeat — the running job's proof of life.  Called by the
-#' progress callback between chunks (never inside a DB write txn).
-cops_job_heartbeat <- function(con, job_id, worker_id) {
-  cfg <- cops_jobs_cfg()
-  now <- cops_job_now()
-  DBI::dbExecute(con,
-    "UPDATE jobs SET heartbeat_at = ?, lease_until = ?, updated_at = ?
-     WHERE id = ? AND worker_id = ?",
-    list(now, cops_job_ts_after(cfg$lease_sec), now, job_id, worker_id))
-  invisible(TRUE)
-}
 
 #' TRUE when cancellation has been requested for a job — handlers check
 #' this between chunks (cooperative; no kill -9).

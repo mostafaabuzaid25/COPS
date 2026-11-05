@@ -176,12 +176,6 @@ cops_custom_rule_scope_text <- function(rule) {
 # Execution
 # ---------------------------------------------------------------------------
 
-cops_custom_rule_shebang <- function(script_type) {
-  switch(script_type,
-    bash   = "#!/bin/bash\n",
-    python = "#!/usr/bin/env python3\n",
-    "#!/bin/sh\n")
-}
 
 cops_custom_rule_scope_targets <- function(rule, data = NULL) {
   node_names <- cops_custom_rule_scope_nodes(rule, data)

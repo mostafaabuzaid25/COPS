@@ -198,15 +198,6 @@ cops_fan_color <- function(rpm) {
   if (rpm >= 14000) "var(--cops-bad)" else if (rpm >= 10000) "var(--cops-warn)" else "var(--cops-info)"
 }
 
-cops_mem_color <- function(gb) {
-  if (!is.finite(gb)) return("var(--cops-topo-muted)")
-  if (gb >= 900) "var(--cops-warn)" else "var(--cops-info)"
-}
-
-cops_cpu_util_color <- function(pct) {
-  if (!is.finite(pct)) return("var(--cops-topo-muted)")
-  if (pct >= 90) "var(--cops-bad)" else if (pct >= 50) "var(--cops-warn)" else "var(--cops-good)"
-}
 
 # ---------------------------------------------------------------------------
 # Value extractors for live data
@@ -266,32 +257,6 @@ cops_get_power <- function(bmc) {
   NA_real_
 }
 
-cops_get_mem_gb <- function(node) {
-  mb <- NA_real_
-  if (!is.null(node$slurm$memory_real_mb)) mb <- cops_topology_num(node$slurm$memory_real_mb, NA_real_)
-  if (is.na(mb) && !is.null(node$slurm$memory_mb)) mb <- cops_topology_num(node$slurm$memory_mb, NA_real_)
-  if (is.na(mb) && !is.null(node$hardware$memory_total_mb)) mb <- cops_topology_num(node$hardware$memory_total_mb, NA_real_)
-  if (is.na(mb) && !is.null(node$slurm$memory_total)) mb <- cops_topology_num(node$slurm$memory_total, NA_real_)
-  if (length(mb) && is.finite(mb)) round(mb / 1024, 1) else NA_real_
-}
-
-cops_get_gpu_temps <- function(gp, n) {
-  if (n <= 0) return(numeric())
-  devs <- if (is.list(gp$devices)) gp$devices else list()
-  vals <- suppressWarnings(as.numeric(sapply(devs, function(d) cops_topology_num(d$temperature_c, NA_real_))))
-  vals <- vals[is.finite(vals)]
-  if (length(vals) < n) vals <- c(vals, rep(NA_real_, n - length(vals)))
-  vals[1:n]
-}
-
-cops_get_temp_values <- function(bmc) {
-  if (is.list(bmc$temperatures) && length(bmc$temperatures) > 0) {
-    v <- suppressWarnings(as.numeric(sapply(bmc$temperatures, function(t) cops_topology_num(t$value_c, NA_real_))))
-    v <- v[is.finite(v)]
-    return(v)
-  }
-  numeric()
-}
 
 # ---------------------------------------------------------------------------
 # SVG primitives
@@ -351,38 +316,6 @@ cops_arc_path <- function(cx, cy, r, start_deg, end_deg, large = 0, sweep = 1) {
   sprintf("M %.2f %.2f A %.2f %.2f 0 %d %d %.2f %.2f", x1, y1, r, r, large, sweep, x2, y2)
 }
 
-cops_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
-  pct <- if (is.finite(max) && max > 0 && is.finite(value)) max(0, min(value / max, 1)) else 0
-  v <- if (is.finite(value)) round(value) else NA
-  v_str <- if (is.finite(v)) as.character(v) else "--"
-  if (nzchar(unit) && is.finite(v)) v_str <- paste0(v_str, unit)
-
-  bg <- cops_arc_path(cx, cy, r, 180, 0, 0, 1)
-
-  val_angle <- 180 - pct * 180
-  val_arc <- cops_arc_path(cx, cy, r, 180, val_angle, 0, 1)
-
-  ang <- (180 - pct * 180) * pi / 180
-  nx <- cx + (r - 5) * cos(ang)
-  ny <- cy - (r - 5) * sin(ang)
-
-  if (!is.finite(pct)) color <- "var(--cops-text-mute)"
-
-  shiny::tags$g(class = "cops-topo-gauge",
-    shiny::tags$path(d = bg, fill = "none", stroke = "var(--cops-bg-4)",
-                     "stroke-width" = 14, "stroke-linecap" = "butt"),
-    if (pct > 0) shiny::tags$path(d = val_arc, fill = "none", stroke = color,
-                                  "stroke-width" = 8, "stroke-linecap" = "round") else NULL,
-    if (pct >= 0) shiny::tags$line(x1 = cx, y1 = cy, x2 = nx, y2 = ny,
-                                   stroke = color, "stroke-width" = 2.5,
-                                   "stroke-linecap" = "round") else NULL,
-    shiny::tags$circle(cx = cx, cy = cy, r = 4, fill = color),
-    cops_text(cx, cy + r * 0.25, v_str, size = "17px", fill = color,
-             weight = "bold", class = "cops-topo-value", max_width = 2 * r - 10),
-    cops_text(cx, cy - r - 16, label, size = "10px", fill = "var(--cops-text-mute)",
-             class = "cops-topo-gauge-label", max_width = 2 * r - 10)
-  )
-}
 
 # ---------------------------------------------------------------------------
 # Component blocks
@@ -531,38 +464,6 @@ cops_find_cpu_pkg <- function(telemetry, socket_idx) {
   NULL
 }
 
-cops_dimm_bank <- function(x, y, w, h, count, temp = NA_real_) {
-  if (count <= 0) return(NULL)
-  cols <- if (count <= 8) 2L else if (count <= 16) 4L else 8L
-  rows <- as.integer(ceiling(count / cols))
-  pad <- 8
-  slot_w <- (w - 2 * pad) / cols - 2
-  slot_h <- (h - 2 * pad - 20) / rows - 2
-
-  children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
-             stroke_width = 1, class = "cops-topology-chassis"),
-    cops_text(x + w / 2, y + h - 8, paste0("DIMMs (", count, ")"),
-             size = "9px", fill = "var(--cops-topo-text-dim)")
-  )
-  if (is.finite(temp)) {
-    children[[length(children) + 1L]] <- cops_text(
-      x + w / 2, y + h - 20, paste0(round(temp), "°C"),
-      size = "8px", fill = cops_temp_color(temp))
-  }
-
-  sx <- x + pad + (w - 2 * pad - cols * (slot_w + 2) + 2) / 2
-  sy <- y + pad
-  for (i in seq_len(count)) {
-    r <- (i - 1L) %/% cols
-    c <- (i - 1L) %% cols
-    children[[length(children) + 1L]] <- shiny::tags$rect(
-      x = sx + c * (slot_w + 2), y = sy + r * (slot_h + 2),
-      width = slot_w, height = slot_h, rx = 1,
-      fill = "var(--cops-topo-muted)", stroke = "var(--cops-topo-border)", "stroke-width" = 1)
-  }
-  do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
-}
 
 cops_gpu_block <- function(x, y, w, h, idx, temp, fans = 3) {
   color <- cops_temp_color(temp)
@@ -927,23 +828,6 @@ cops_nic_card <- function(x, y, w, h, idx, nic) {
   do.call(shiny::tags$g, c(list(class = cls), children))
 }
 
-cops_pcie_card <- function(x, y, w, h, idx, p) {
-  children <- list(
-    cops_rect(x, y, w, h, rx = 4, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
-             stroke_width = 1, class = "cops-topo-zone"),
-    cops_text(x + w / 2, y + h / 2 - 6,
-             cops_vendor_short(cops_or_empty(p$vendor)),
-             size = "9px", fill = "var(--cops-topo-text)", weight = "bold",
-             max_width = w - 8),
-    cops_text(x + w / 2, y + h / 2 + 8, cops_or_empty(p$class),
-             size = "8px", fill = "var(--cops-topo-text-dim)",
-             max_width = w - 8),
-    cops_text(x + w / 2, y + h / 2 + 18, cops_or_empty(p$pci_address),
-             size = "7px", fill = "var(--cops-topo-muted)",
-             max_width = w - 8)
-  )
-  do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
-}
 
 # Fan wall position: some servers (e.g. dense GPU chassis) place the fan wall
 # immediately after the front drive bays rather than at the rear.  This is

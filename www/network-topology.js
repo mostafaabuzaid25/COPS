@@ -22,12 +22,6 @@
     return $tree.find('li[data-id="' + copsTreeEscapeAttr(id) + '"]');
   }
 
-  function copsTreeFindChildrenContainer(id) {
-    if (!id) return $tree;
-    var $li = copsTreeFindById(id);
-    return $li.children('.cops-tree-children');
-  }
-
   function copsTreeParentId(id) {
     if (!id) return null;
     var parts = id.split('/');
@@ -47,16 +41,6 @@
     if (!id) return copsTreeIsRootLoaded();
     var $li = copsTreeFindById(id);
     return $li.length > 0 && $li.data('loaded') === true;
-  }
-
-  function copsTreeIsExpanded(id) {
-    if (!id) return true;
-    var $li = copsTreeFindById(id);
-    return $li.length > 0 && $li.hasClass('cops-tree-expanded');
-  }
-
-  function copsTreeIsVisible($li) {
-    return $li.is(':visible') || $tree.is(':visible');
   }
 
   function copsTreeIconForType(type) {

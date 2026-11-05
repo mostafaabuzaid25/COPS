@@ -67,25 +67,6 @@ cops_server_user_exists <- function(username) {
   isTRUE(res$status == 0) && nzchar(res$stdout)
 }
 
-#' Retrieve Linux passwd entry fields.
-#' Returns list with username, uid, gid, gecos, home, shell or NULL.
-cops_get_server_identity <- function(username) {
-  u <- cops_validate_username(username)
-  if (is.null(u)) return(NULL)
-  res <- cops_safe_process_run(cops_getent_path(), c("passwd", u), timeout = 5)
-  if (res$status != 0 || !nzchar(res$stdout)) return(NULL)
-  parts <- strsplit(trimws(res$stdout), ":")[[1]]
-  if (length(parts) < 7) return(NULL)
-  list(
-    username = parts[1],
-    password = "x",  # never expose real hash
-    uid      = parts[3],
-    gid      = parts[4],
-    gecos    = parts[5],
-    home     = parts[6],
-    shell    = parts[7]
-  )
-}
 
 #' Retrieve group names for a Linux user using id -nG.
 cops_get_server_groups <- function(username, refresh = FALSE) {

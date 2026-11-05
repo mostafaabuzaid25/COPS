@@ -79,11 +79,6 @@ cops_notify_save_current_snapshot <- function(current) {
 # Thin compatibility wrapper — R/notification_slurm.R does exact token
 # parsing now; this preserves the historical normalized-label contract
 # for external callers without substring matching.
-cops_notify_slurm_state <- function(value) {
-  parsed <- cops_notify_slurm_parse(value)
-  if (parsed$base == "UNKNOWN") return("")
-  tolower(parsed$base)
-}
 
 cops_notify_diff_nodes <- function(curr, prev, con) {
   if (is.null(curr) || length(curr) == 0) return(list())

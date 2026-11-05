@@ -41,8 +41,6 @@ cops_directory_cfg <- function() {
     web_enabled = !isFALSE(cfg$web_enabled))
 }
 
-cops_directory_enabled <- function() isTRUE(cops_directory_cfg()$enabled)
-
 #' RFC4515 escaping for a literal assertion value.
 cops_ldap_escape <- function(x) {
   x <- gsub("\\", "\\5c", x, fixed = TRUE)

@@ -852,17 +852,6 @@ cops_asset_new_id <- function(seed = NULL) {
     paste0(runif(1L), Sys.time(), Sys.getpid())), 1L, 8L))
 }
 
-#' Canonical form for a BMC address, or NA when the value is not a usable
-#' unique identity (malformed, unspecified 0.0.0.0/::, or loopback — none
-#' of those identify one physical BMC).  This is THE canonical Agent <->
-#' inventory reconciliation key: never compare raw unnormalized strings.
-#'
-#' IPv4: strict dotted-quad, octets 0-255, canonical no-leading-zero form.
-#' IPv6: lowercase full expansion (8 hextets, no compression) so lexical
-#' equality is exact identity equality; brackets and zone ids stripped;
-#' TRUE for a usable canonical BMC identity.
-cops_bmc_ip_ok <- function(ip) !is.na(cops_bmc_ip_normalize(ip))
-
 cops_registry_sha256 <- function(text) {
   if (requireNamespace("openssl", quietly = TRUE)) {
     # as.character() on this openssl build keeps the hash/sha256 class —
@@ -1112,20 +1101,6 @@ cops_alias_guess_kind <- function(alias) {
   "os_hostname"
 }
 
-#' Deactivate an alias without deleting it (keeps history resolvable).
-cops_registry_deactivate_alias <- function(alias, con = NULL) {
-  alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
-  if (!nzchar(alias)) return(invisible(FALSE))
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  cops_registry_exec(con,
-    "UPDATE aliases SET active = 0, last_seen = ? WHERE alias = ?",
-    list(cops_registry_now(), alias))
-  if (exists("cops_registry_name_maps_invalidate", mode = "function"))
-    tryCatch(cops_registry_name_maps_invalidate(), error = function(e) NULL)
-  invisible(TRUE)
-}
 
 cops_registry_alias_lookup <- function(alias, con = NULL) {
   alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
@@ -1174,24 +1149,6 @@ cops_registry_name_states <- function(con = NULL) {
   stats[!is.na(names(stats))]
 }
 
-#' Every name (inventory name + aliases) belonging to an enrolled asset —
-#' i.e. one that completed enrollment and serves HTTPS-only on the agent
-#' port.  Retained for callers that need the simple enrolled-name set; the
-#' collector itself uses cops_registry_name_states() for the full
-#' enrolled/pending/unknown decision.
-cops_registry_enrolled_names <- function(con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  df <- cops_registry_query(con,
-    "SELECT a.alias FROM aliases a
-       JOIN assets s ON s.asset_id = a.asset_id
-      WHERE s.status NOT IN ('enrollment_pending','inventory_only','slurm_only')
-      UNION
-     SELECT s.inventory_name FROM assets s
-      WHERE s.status NOT IN ('enrollment_pending','inventory_only','slurm_only')")
-  unique(tolower(df$alias))
-}
 
 # ---------------------------------------------------------------------------
 # Provenance — where each durable fact came from
@@ -1369,21 +1326,6 @@ cops_identity_history_write <- function(asset_id, field, old_value,
   invisible(TRUE)
 }
 
-#' Recent identity-history rows for an asset (newest first).
-cops_identity_history <- function(asset_id = NULL, limit = 200L,
-                                  con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  if (!is.null(asset_id)) {
-    return(cops_registry_query(con,
-      paste0("SELECT * FROM identity_history WHERE asset_id = ? ",
-             "ORDER BY id DESC LIMIT ?"), list(asset_id, as.integer(limit))))
-  }
-  cops_registry_query(con,
-    "SELECT * FROM identity_history ORDER BY id DESC LIMIT ?",
-    list(as.integer(limit)))
-}
 
 # ---------------------------------------------------------------------------
 # v15 — canonical placement + lifecycle model

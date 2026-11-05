@@ -475,7 +475,3 @@ def api_sel():
                message="SEL is collected out-of-band — not served by the agent")
 
 
-def api_sel_clear():
-    """In-band SEL clear is retired — OOB control plane only."""
-    return api(False, status="unsupported",
-               message="SEL clear is an out-of-band operation — not served by the agent")

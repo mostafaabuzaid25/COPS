@@ -3172,10 +3172,6 @@ cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
                     failed = parsed$failed)
 }
 
-#' Split the batched Slurm output into the original command sections.
-cops_split_delimited_output <- function(text) {
-  cops_parse_slurm_batch_output(text)$pieces
-}
 
 cops_slurm_collection_groups <- function(clusters) {
   groups <- if (is.null(clusters$clusters)) list() else clusters$clusters
@@ -3405,18 +3401,6 @@ cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
   NULL
 }
 
-#' Resolve a cluster name to its configured head/Slurm node.
-cops_cluster_head_node <- function(cluster_name, clusters = cops_load_clusters()) {
-  if (is.null(cluster_name) || !nzchar(cluster_name)) return(NULL)
-  if (is.null(clusters$clusters)) return(NULL)
-  for (cl in clusters$clusters) {
-    if (tolower(cops_clean_scalar(cl$name)) == tolower(cluster_name) ||
-        tolower(cops_clean_scalar(cl$public_name)) == tolower(cluster_name)) {
-      return(cops_clean_scalar(cl$login_node, cops_clean_scalar(cl$head_node, cl$name)))
-    }
-  }
-  NULL
-}
 
 # ---------------------------------------------------------------------------
 # Merge engine
@@ -3442,9 +3426,6 @@ cops_read_ssh <- function(hostname) {
   }, error = function(e) NULL)
 }
 
-cops_slurm_field <- function(name, block, default = "") {
-  cops_first_match(paste0("(?:^|[[:space:]])", name, "=([^[:space:]]+)"), block, default)
-}
 
 # Parse an scontrol show node block once instead of running a separate regex
 # for every field.  This avoids re-scanning the raw block for each lookup.
@@ -4447,19 +4428,6 @@ cops_dirty_diff <- function(prev_hashes, node_jsons, all_nodes) {
        changed_racks = changed_racks)
 }
 
-#' Published dirty set for the current merged generation — which
-#' assets/racks changed since the previous publish.  Returns NULL when no
-#' dirty.json exists (pre-P8 snapshot → treat as "everything dirty").
-cops_dirty_set <- function(path = file.path(COPS_MERGED_DIR, "dirty.json")) {
-  if (!cops_fs_exists(path)) return(NULL)
-  d <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
-                error = function(e) NULL)
-  if (is.null(d)) return(NULL)
-  list(generation_id = cops_or_dash(d$generation_id, ""),
-       changed_asset_ids = as.character(unlist(d$changed_asset_ids)),
-       removed_asset_ids = as.character(unlist(d$removed_asset_ids)),
-       changed_racks = as.character(unlist(d$changed_racks)))
-}
 
 #' Per-source freshness map from the published generation marker.
 #' Returns list(source -> list(status, collected_at, generation_id)).

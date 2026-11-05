@@ -292,13 +292,6 @@ cops_job_runtime_meter_html <- function(runtime, time_limit, time_left = NULL,
   ifelse(is.finite(elapsed), meter, as.character(runtime_disp))
 }
 
-cops_fmt_age <- function(seconds) {
-  if (is.null(seconds) || !is.numeric(seconds)) return("?")
-  if (seconds < 60) return(sprintf("%ds ago", round(seconds)))
-  mins <- floor(seconds / 60); secs <- round(seconds %% 60)
-  if (mins < 60) return(sprintf("%dm %02ds ago", mins, secs))
-  sprintf("%dh %02dm ago", floor(mins / 60), mins %% 60)
-}
 
 #' Two-column definition row.
 cops_kv <- function(label, value) {
@@ -723,31 +716,6 @@ cops_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
       span(class = "cops-gpu-bar-max", max_text)))
 }
 
-#' Compact inline GPU bar for use inside cops_kv (no label row — the cops_kv
-#' key already provides the label).  Renders just the bar track with value
-#' text overlay and max label.
-cops_gpu_bar_inline <- function(value, max_value = 100, unit = "percent",
-                               digits = 0, palette = "load") {
-  if (!is.finite(value)) {
-    return(div(class = "cops-gpu-bar-track cops-gpu-bar-empty",
-      span(class = "cops-gpu-bar-text cops-gpu-bar-text-muted", "—")))
-  }
-  pct <- max(0, min(100, value / max_value * 100))
-  tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
-    "bad"
-  } else if (pct >= 75) "warn" else "good"
-  val_text <- cops_fmt_num(value, unit, digits)
-  max_text <- cops_fmt_num(max_value, unit, 0)
-  fill_style <- sprintf("width: %.1f%%;", pct)
-  fill_style <- paste0(fill_style, cops_progress_fill_style(pct / 100))
-  div(class = "cops-gpu-bar-track", role = "progressbar",
-      `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
-      `aria-valuemax` = max_value,
-    div(class = paste("cops-gpu-bar-fill", paste0("cops-meter-", tone)),
-        style = fill_style),
-    span(class = "cops-gpu-bar-text", val_text),
-    span(class = "cops-gpu-bar-max", max_text))
-}
 
 #' Build a visual GPU card diagram (top-down PCB view).
 #'
@@ -942,170 +910,9 @@ cops_gpu_state_badge <- function(util, mem_util, pstate) {
   list(text = "AVAILABLE", kind = "good")
 }
 
-#' Per-GPU detail card with progress bars and badges.
-cops_tab_gpu <- function(node) {
-  gpu <- node$gpu
-  if (is.null(gpu) || !is.list(gpu)) gpu <- list(status = "not_collected")
-  if (identical(gpu$status, "unsupported") || identical(gpu$status, "not_applicable")) {
-    return(cops_ds_empty(
-      tagList(strong("CPU NODE"), br(),
-              span(class = "cops-muted", "No GPUs on this node."))))
-  }
-  if (!identical(gpu$status, "ok")) {
-    status_label <- toupper(gsub("_", " ", cops_or_dash(gpu$status)))
-    return(cops_ds_empty(
-      tagList(
-        cops_pill(status_label, cops_status_kind(gpu$status)), br(), br(),
-        span(class = "cops-muted",
-          switch(gpu$status,
-            "not_collected" = "GPU telemetry was not collected for this node. It may be unreachable or powered off.",
-            "nvidia_smi_failed" = "Slurm advertises GPUs but nvidia-smi returned no data. The driver may be down.",
-            "GPU data unavailable for this node.")))))
-  }
-
-  devices <- gpu$devices
-
-  # Header with model info and driver/CUDA badges
-  header_badges <- div(class = "cops-gpu-header-badges",
-    cops_pill(sprintf("%s GPU", cops_or_dash(gpu$count)), "neutral"),
-    if (nzchar(cops_or_dash(gpu$driver_version, "")))
-      cops_pill(sprintf("Driver %s", cops_or_dash(gpu$driver_version)), "muted"),
-    if (nzchar(cops_or_dash(gpu$cuda_version, "")))
-      cops_pill(sprintf("CUDA %s", cops_or_dash(gpu$cuda_version)), "muted"))
-
-  # Per-GPU cards with progress bars
-  cards <- lapply(devices, function(d) {
-    util <- suppressWarnings(as.numeric(d$utilization_pct)[1])
-    mem_util <- suppressWarnings(as.numeric(d$utilization_memory_pct)[1])
-    temp <- suppressWarnings(as.numeric(d$temperature_c)[1])
-    power <- suppressWarnings(as.numeric(d$power_w)[1])
-    power_limit <- suppressWarnings(as.numeric(d$power_limit_w)[1])
-    fan <- suppressWarnings(as.numeric(d$fan_pct)[1])
-    mem_used <- suppressWarnings(as.numeric(d$memory_used_mb)[1])
-    mem_total <- suppressWarnings(as.numeric(d$memory_total_mb)[1])
-    pstate <- cops_or_dash(d$pstate, "")
-    state <- cops_gpu_state_badge(util, mem_util, pstate)
-
-    # Temperature badge
-    temp_badge <- if (is.finite(temp)) {
-      if (temp >= 85) list(text = "CRITICAL", kind = "bad")
-      else if (temp >= 70) list(text = "WARNING", kind = "warn")
-      else list(text = "NORMAL", kind = "good")
-    } else NULL
-
-    # Power badge
-    power_badge <- if (is.finite(power) && is.finite(power_limit) && power_limit > 0) {
-      pr <- power / power_limit
-      if (pr >= 0.9) list(text = "PEAK", kind = "bad")
-      else if (pr >= 0.7) list(text = "HIGH", kind = "warn")
-      else if (power > 0) list(text = "ACTIVE", kind = "good")
-      else list(text = "STANDBY", kind = "muted")
-    } else NULL
-
-    # Memory badge
-    mem_badge <- if (is.finite(mem_util)) {
-      if (mem_util >= 90) list(text = "NEAR FULL", kind = "bad")
-      else if (mem_util >= 70) list(text = "HIGH", kind = "warn")
-      else if (mem_util > 0) list(text = "IN USE", kind = "neutral")
-      else list(text = "FREE", kind = "good")
-    } else NULL
-
-    div(class = "cops-gpu-card",
-      div(class = "cops-gpu-card-head",
-        cops_pill(sprintf("GPU %s", cops_or_dash(d$index)), "neutral"),
-        cops_pill(cops_or_dash(d$brand), "muted"),
-        if (!is.null(d$pci) && nzchar(d$pci)) cops_pill(d$pci, "muted") else NULL,
-        cops_pill(state$text, state$kind),
-        if (nzchar(pstate)) cops_pill(pstate,
-          if (identical(pstate, "P0")) "good" else "neutral") else NULL),
-      # Interactive GPU card diagram
-      cops_gpu_diagram(d, util, mem_util, temp, fan, power, power_limit,
-                      mem_used, mem_total, pstate),
-      div(class = "cops-gpu-card-body",
-        cops_gpu_bar("Utilization", util, 100, "percent", 0, "load",
-                    badge = if (is.finite(util)) sprintf("%s%%", round(util)) else NULL,
-                    badge_kind = if (is.finite(util)) {
-                      if (util >= 90) "warn" else if (util > 0) "good" else "muted"
-                    } else "muted"),
-        cops_gpu_bar("Memory", mem_util, 100, "percent", 0, "load",
-                    badge = mem_badge$text, badge_kind = mem_badge$kind),
-        cops_gpu_bar("Temperature", temp, 100, "C", 0, "load",
-                    badge = temp_badge$text, badge_kind = temp_badge$kind),
-        cops_gpu_bar("Power", power,
-                    if (is.finite(power_limit) && power_limit > 0) power_limit else 500,
-                    "W", 0, "load",
-                    badge = power_badge$text, badge_kind = power_badge$kind),
-        cops_gpu_bar("Fan Speed", fan, 100, "percent", 0, "activity",
-                    badge = if (is.finite(fan)) sprintf("%s%%", round(fan)) else NULL,
-                    badge_kind = "neutral"),
-        # Memory detail row with badge
-        div(class = "cops-gpu-metric",
-          div(class = "cops-gpu-metric-head",
-            span(class = "cops-gpu-metric-label", "VRAM"),
-            cops_pill(sprintf("%s / %s MB",
-                    cops_fmt_num(mem_used, "", 0),
-                    cops_fmt_num(mem_total, "", 0)), "muted"))),
-        # Clock speeds with badge
-        div(class = "cops-gpu-metric",
-          div(class = "cops-gpu-metric-head",
-            span(class = "cops-gpu-metric-label", "Clocks"),
-            cops_pill(sprintf("%s / %s MHz",
-                    cops_fmt_num(d$clock_gr_mhz, "", 0),
-                    cops_fmt_num(d$clock_mem_mhz, "", 0)), "muted"))),
-        # UUID (small, muted)
-        if (nzchar(cops_or_dash(d$uuid, ""))) {
-          div(class = "cops-gpu-metric cops-gpu-uuid",
-            div(class = "cops-gpu-metric-head",
-              span(class = "cops-gpu-metric-label", "UUID"),
-              span(class = "cops-gpu-uuid-text", cops_or_dash(d$uuid))))
-        } else NULL
-      )
-    )
-  })
-
-  # Aggregate section with progress bars
-  agg_util <- cops_metric_value(gpu$utilization_pct)
-  agg_temp_max <- suppressWarnings(as.numeric(gpu$temperature_max_c)[1])
-  agg_power <- cops_metric_value(gpu$power_total_w)
-  agg_util_max <- suppressWarnings(as.numeric(gpu$utilization_max_pct)[1])
-
-  tagList(
-    cops_section(sprintf("%s \u00d7 %s", cops_or_dash(gpu$count), cops_or_dash(gpu$model)),
-      header_badges),
-    div(class = "cops-gpu-card-grid", cards),
-    cops_section("Aggregates",
-      cops_gpu_bar("Mean Utilization", agg_util, 100, "percent", 1, "activity",
-                  badge = if (is.finite(agg_util)) sprintf("%s%%", round(agg_util, 1)) else NULL,
-                  badge_kind = "neutral"),
-      cops_gpu_bar("Max Utilization", agg_util_max, 100, "percent", 0, "activity",
-                  badge = if (is.finite(agg_util_max)) sprintf("%s%%", round(agg_util_max)) else NULL,
-                  badge_kind = "neutral"),
-      cops_gpu_bar("Max Temperature", agg_temp_max, 100, "C", 0, "load",
-                  badge = if (is.finite(agg_temp_max)) {
-                    if (agg_temp_max >= 85) "CRITICAL"
-                    else if (agg_temp_max >= 70) "WARNING"
-                    else "NORMAL"
-                  } else NULL,
-                  badge_kind = if (is.finite(agg_temp_max))
-                    cops_reading_kind(agg_temp_max, 70, 85) else "muted"),
-      cops_gpu_bar("Total Power", agg_power,
-                  if (is.finite(agg_power) && agg_power > 0) max(agg_power * 1.2, 5000) else 5000,
-                  "W", 0, "load",
-                  badge = if (is.finite(agg_power)) sprintf("%sW", round(agg_power)) else NULL,
-                  badge_kind = "neutral")
-    )
-  )
-}
 
 # --- tab: SEL / Hardware / placeholders ------------------------------------
 
-#' Unimplemented tabs state that plainly rather than pretending to work
-#' (rule 64.8/64.9).
-cops_tab_pending <- function(title, detail) {
-  cops_ds_empty(tagList(
-    cops_pill("NOT ENABLED", "muted"), br(), br(),
-    strong(title), br(), span(class = "cops-muted", detail)))
-}
 
 #' SEL tab placeholder — the actual content is loaded on demand via
 #' Shiny server logic when the tab is opened. This prevents duplicate
@@ -1290,65 +1097,6 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   )
 }
 
-cops_tab_hardware <- function(node) {
-  hw <- node$hardware
-  if (!identical(hw$status, "ok")) {
-    return(cops_ds_empty(
-               sprintf("Inventory unavailable (%s)", cops_or_dash(hw$status))))
-  }
-  tagList(
-    cops_section("System",
-      cops_kv("Manufacturer", cops_or_dash(hw$manufacturer)),
-      cops_kv("Model", cops_or_dash(hw$model)),
-      cops_kv("Serial", cops_or_dash(hw$serial)),
-      cops_kv("Board", cops_or_dash(hw$board)),
-      cops_kv("BIOS", sprintf("%s (%s)", cops_or_dash(hw$bios_version),
-                             cops_or_dash(hw$bios_date)))),
-    cops_section("CPU & OS",
-      cops_kv("CPU model", cops_or_dash(hw$cpu_model)),
-      cops_kv("CPU vendor", cops_or_dash(hw$cpu_vendor)),
-      cops_kv("Sockets", cops_or_dash(hw$cpu_sockets)),
-      cops_kv("Logical CPUs", cops_metric_span(node$os$ncpu, digits = 0)),
-      cops_kv("Kernel", cops_or_dash(hw$kernel)),
-      cops_kv("OS", cops_or_dash(hw$os_release)),
-      cops_kv("Uptime", if (is.null(node$os$uptime_s) || is.null(node$os$uptime_s$value)) "\u2014"
-             else cops_fmt_uptime(node$os$uptime_s$value))),
-    cops_section("Capabilities",
-      if (isTRUE(node$has_gpu)) cops_kv("DCGM available", if (isTRUE(hw$dcgm_available)) "yes" else "no"))
-  )
-}
-
-cops_tab_bios <- function(node) {
-  hw <- if (is.null(node$hardware)) list() else node$hardware
-  bmc <- if (is.null(node$bmc)) list() else node$bmc
-  if (length(hw) == 0) {
-    return(cops_ds_empty("No hardware inventory for this node."))
-  }
-  tagList(
-    cops_section("System Identification",
-      cops_kv("Manufacturer", cops_or_dash(hw$manufacturer)),
-      cops_kv("Model", cops_or_dash(hw$model)),
-      cops_kv("Serial", cops_or_dash(hw$serial)),
-      cops_kv("UUID", cops_or_dash(hw$uuid)),
-      cops_kv("Board", cops_or_dash(hw$board)),
-      cops_kv("Board serial", cops_or_dash(hw$board_serial)),
-      cops_kv("Board model", cops_or_dash(hw$board_model)),
-      cops_kv("Board mfg date", cops_or_dash(hw$board_mfg_date))
-    ),
-    cops_section("Firmware",
-      cops_kv("BMC firmware", cops_or_dash(hw$bmc_firmware)),
-      cops_kv("BIOS version", cops_or_dash(hw$bios_version)),
-      cops_kv("BIOS date", cops_or_dash(hw$bios_date)),
-      cops_kv("Kernel", cops_or_dash(hw$kernel)),
-      cops_kv("OS release", cops_or_dash(hw$os_release)),
-      if (isTRUE(node$has_gpu)) cops_kv("DCGM available", if (isTRUE(hw$dcgm_available)) "yes" else "no")
-    ),
-    cops_section("Power Supplies",
-      cops_kv("PSU 1", cops_or_dash(hw$ps1_info)),
-      cops_kv("PSU 2", cops_or_dash(hw$ps2_info))
-    )
-  )
-}
 
 cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   pw <- cops_power_label(node)

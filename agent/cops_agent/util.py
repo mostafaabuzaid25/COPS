@@ -52,9 +52,6 @@ def read_text(path, default=""):
         return default
 
 
-def read_first(path, default=""):
-    return read_text(path, default).strip()
-
 
 def to_int(x):
     try:
@@ -81,9 +78,6 @@ def api(ok, data=None, status="", message=""):
                                       "message": message or "request failed",
                                       "detail": None}}
 
-
-def json_dumps(obj):
-    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
 
 
 def monotonic():

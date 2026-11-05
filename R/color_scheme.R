@@ -412,10 +412,6 @@ cops_profile_palette <- function(theme, current = NULL) {
   res
 }
 
-#' @deprecated Use cops_profile_palette().
-cops_node_type_palette <- function(theme, current = NULL) {
-  cops_profile_palette(theme, current)
-}
 
 #' Normalize a stored colour map's KEYS to canonical profiles — legacy
 #' aliases fold onto their canonical key (a stored `compute` colour becomes
@@ -802,7 +798,4 @@ cops_profile_color <- function(profile) {
 }
 
 #' @deprecated Use cops_profile_color().
-cops_type_color <- function(node_type) cops_profile_color(node_type)
 
-#' The full active profile palette (canonical names only).
-cops_profile_palette_active <- function() COPS_PROFILE_COLOURS

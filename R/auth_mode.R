@@ -44,15 +44,6 @@ cops_auth_mode <- function() {
   })
 }
 
-#' Is the system currently in maintenance mode?
-cops_auth_maintenance <- function() {
-  identical(cops_auth_mode(), "MAINTENANCE")
-}
-
-#' Is the system in lockdown?
-cops_auth_lockdown <- function() {
-  identical(cops_auth_mode(), "LOCKDOWN")
-}
 
 #' Check global state before authentication. Returns allowed mode or stops.
 cops_auth_check_mode <- function(operation = "login") {
@@ -78,11 +69,6 @@ cops_breakglass_secret <- function() {
   env
 }
 
-#' Validate break-glass recovery credentials.
-cops_breakglass_validate <- function(secret) {
-  if (cops_auth_mode() != "MAINTENANCE") return(FALSE)
-  cops_constant_time_eq(as.character(secret), cops_breakglass_secret())
-}
 
 # -----------------------------------------------------------------------------
 # Authentication provider selection (cas | local)

@@ -1118,74 +1118,6 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
   if (nzchar(name)) name else NULL
 }
 
-#' Query the Target Agent hardware capability API.
-#'
-#' `GET /api/v1/hardware[/<capability>]` — the agent serves OS-native
-#' collectors only (`/proc`, `/sys`, DMI, hwmon); it carries no IPMI path
-#' and BMC-facing capabilities report an honest unsupported state.  This
-#' function never invokes a transport itself.  Per-capability
-#' `source`/`provenance` fields are preserved so callers can see which
-#' provider produced data.
-#'
-#' @param host     node hostname or IP to query.
-#' @param capability NULL for all, or one of health|inventory|sensors|
-#'        thermal|power|firmware|sel|fru|management.
-#' @param refresh  bypass the agent-side TTL cache when TRUE.
-#' @return list(ok, data, error) — `data` is the capability map (or the
-#'         single-capability entry when `capability` is given).
-cops_agent_hardware <- function(host, capability = NULL, port = NULL,
-                                refresh = FALSE, timeout = 30L) {
-  host <- sub("^[^@]+@", "", cops_or_dash(host, ""))
-  if (!nzchar(host)) {
-    return(list(ok = FALSE, error = list(status = "invalid_request",
-                                         message = "no host configured")))
-  }
-  if (is.null(port)) port <- cops_agent_port()
-  allowed <- c("health", "inventory", "sensors", "thermal", "power",
-               "firmware", "sel", "fru", "management")
-  path <- "/api/v1/hardware"
-  if (!is.null(capability) && nzchar(capability)) {
-    capability <- tolower(as.character(capability))
-    if (!capability %in% allowed) {
-      return(list(ok = FALSE, error = list(
-        status = "invalid_request",
-        message = sprintf("unknown hardware capability '%s'", capability))))
-    }
-    path <- paste0(path, "/", capability)
-  }
-  if (isTRUE(refresh)) path <- paste0(path, "?refresh=1")
-  url <- cops_agent_url_for_host(host, path, port)
-  tls <- cops_agent_tls()
-  res <- cops_curl_get_json(url, timeout = timeout,
-                            ca = tls$ca, cert = tls$cert, key = tls$key)
-  if (!isTRUE(res$ok)) {
-    return(list(ok = FALSE, error = list(
-      status = "backend_failure",
-      message = cops_or_dash(res$error$message %||% res$output,
-                             "hardware endpoint unreachable"))))
-  }
-  body <- res$output
-  # cops_curl_get_json already unwraps the envelope: `body` is the data
-  # payload.  Single-capability data still carries its own ok flag (the
-  # envelope stays ok even when the capability is unsupported); the
-  # aggregate payload is {generated_at, capabilities, providers} and has
-  # no top-level ok — require the capabilities map instead.
-  if (!is.null(capability)) {
-    if (!isTRUE(body$ok)) {
-      return(list(ok = FALSE, error = body$error %||%
-                    list(status = "backend_failure",
-                         message = cops_or_dash(body$message,
-                                                "hardware capability failed"))))
-    }
-    return(list(ok = TRUE, data = body$data, error = NULL))
-  }
-  if (is.null(body$capabilities)) {
-    return(list(ok = FALSE, error = list(
-      status = "backend_failure",
-      message = "hardware endpoint returned malformed data")))
-  }
-  list(ok = TRUE, data = body, error = NULL)
-}
 
 #' Fetch `scontrol show job <jobid>` details from a cluster head exporter.
 cops_exporter_slurm_job_detail <- function(cluster, jobid) {
@@ -1428,75 +1360,6 @@ cops_ssh_term_session_name <- function(node) {
   paste0("cops-ssh-", node)
 }
 
-#' Start a detached SSH terminal session in tmux.
-#'
-#' SSHes from the COPS management node directly to the target node, giving the operator an
-#' interactive shell.  Like SOL, the tmux session is keyed on the node name
-#' (Proxmox-style detachable).  Closing the browser does NOT kill the session;
-#' only cops_ssh_term_stop() tears it down.
-cops_ssh_term_start <- function(node) {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
-  session <- cops_ssh_term_session_name(node)
-  # Reuse existing session (detachable)
-  has <- cops_tmux(c("has-session", "-t", session),
-                 stdout = FALSE, stderr = FALSE, wait = TRUE)
-  if (identical(as.integer(has), 0L)) {
-    return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
-  }
-
-  # Resolve the SSH target from the merged cache.  ssh_host is the actual
-  # Slurm/scheduling host name (and for head/infrastructure nodes it is
-  # usually the same as the host name).  Names are facts — no 't'-insert
-  # or any other naming-convention transform is ever applied.
-  data <- cops_cache_read()
-  if (is.null(data) || is.null(data$nodes)) {
-    return(list(ok = FALSE, error = "Node cache not available"))
-  }
-  key <- cops_resolve_node(node, data$nodes)
-  if (is.null(key)) {
-    return(list(ok = FALSE, error = "Node not in trusted inventory"))
-  }
-  # The Identity Resolver's verified ssh_host wins when an agent has
-  # registered one; the merged ssh_host remains the fallback.
-  ssh_target <- ""
-  if (exists("cops_identity_ssh_host")) {
-    ssh_target <- tryCatch(cops_identity_ssh_host(node),
-                           error = function(e) "")
-  }
-  if (!nzchar(ssh_target)) {
-    ssh_target <- cops_or_dash(data$nodes[[key]]$ssh_host, "")
-  }
-  if (!nzchar(ssh_target)) ssh_target <- key
-  if (!nzchar(ssh_target)) {
-    return(list(ok = FALSE, error = "Cannot resolve SSH target"))
-  }
-
-  # Direct SSH from the COPS management node to the node with a PTY.
-  # StrictHostKeyChecking=accept-new auto-accepts the compute node's host key
-  # on first connection (private network) but still rejects CHANGED keys for
-  # known hosts.  This is NOT the same as StrictHostKeyChecking=no, which
-  # disables all verification.
-  ssh_cmd <- sprintf(
-    "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s",
-    shQuote(ssh_target))
-  res <- cops_tmux(c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
-                           ssh_cmd),
-                 stdout = TRUE, stderr = TRUE, wait = TRUE)
-  status <- attr(res, "status")
-  if (!is.null(status) && !identical(as.integer(status), 0L)) {
-    return(list(ok = FALSE, error = paste(res, collapse = " ")))
-  }
-  # Give ssh a moment to connect; if the session is already gone, it failed
-  # (unreachable host, key, or permission).
-  Sys.sleep(1.5)
-  has <- cops_tmux(c("has-session", "-t", session),
-                 stdout = FALSE, stderr = FALSE, wait = TRUE)
-  if (!identical(as.integer(has), 0L)) {
-    return(list(ok = FALSE, error = "SSH session exited immediately (host unreachable, key, or permission)"))
-  }
-  list(ok = TRUE, session = session, output = "SSH terminal started")
-}
 
 #' Stop an SSH terminal session (kill the tmux session).
 cops_ssh_term_stop <- function(node) {
@@ -1601,11 +1464,6 @@ COPS_SOL_UNAVAILABLE <- paste(
   "SOL console unavailable: no out-of-band provider is enabled or no",
   "verified BMC endpoint/credential exists for this asset.")
 
-cops_sol_remote_command <- function(node, op = "activate") {
-  # Retained signature for stale call sites — the raw-command helper is gone.
-  # All FreeIPMI execution goes through cops_oob_exec() in oob_service.R.
-  ""
-}
 
 #' Start a SOL session through the FreeIPMI OOB provider.
 #'
@@ -1863,34 +1721,6 @@ cops_actor_key <- function() {
   trimws(key)
 }
 
-#' Mint an X-COPS-Actor-Assertion value — the service-side counterpart of
-#' X-COPS-Session for contexts with no Shiny session (refresh service,
-#' headless workers).  The HMAC binds the actor to this exact request:
-#' username, optional session hash, issued/expiry, a single-use jti,
-#' method, path, and the sha256 of the raw JSON body — so a captured
-#' assertion cannot be replayed against a different command or payload,
-#' and cannot be replayed at all once its jti is consumed.  Format must
-#' match the _actor_assertion_user() validator in bin/cops-api.
-cops_actor_assertion <- function(username, method, path, body_raw = charToRaw("{}"),
-                                 session_hash = "", ttl = 120) {
-  key <- cops_actor_key()
-  if (!nzchar(key)) return("")
-  now <- as.numeric(Sys.time())
-  # CSPRNG jti — the API consumes each jti once (replay is refused).
-  jti <- as.character(openssl::sha256(openssl::rand_bytes(24)))
-  claims <- list(
-    u = username, sid = session_hash,
-    iat = floor(now), exp = floor(now + ttl), jti = jti,
-    m = toupper(method), p = path,
-    b = as.character(openssl::sha256(body_raw)))
-  payload <- jsonlite::toJSON(claims, auto_unbox = TRUE)
-  payload_b64 <- gsub("=", "",
-                      openssl::base64_encode(charToRaw(as.character(payload))))
-  payload_b64 <- chartr("+/", "-_", payload_b64)
-  sig <- as.character(openssl::sha256(charToRaw(payload_b64),
-                                      key = charToRaw(key)))
-  paste0(payload_b64, ".", sig)
-}
 
 cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
                                 base = NULL, payload = NULL) {
@@ -2116,10 +1946,6 @@ cops_api_asset_retire <- function(asset_id, actor = "", reason = "") {
             payload = list(asset_id = as.character(asset_id)[1]))
 }
 
-cops_api_asset_recommission <- function(asset_id, actor = "", reason = "") {
-  cops_call("asset-recommission", actor = actor, reason = reason,
-            payload = list(asset_id = as.character(asset_id)[1]))
-}
 
 #' First line that is not part of the shared SSH login banner.
 cops_first_meaningful <- function(lines) {
@@ -2152,35 +1978,6 @@ cops_api_sel_export <- function(node) {
   cops_call("sel-export", node)
 }
 
-#' POST /api/v1/commands power-<cmd> — central API power action.
-cops_api_power <- function(node, cmd, actor = "", timeout = NULL) {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
-  if (!cmd %in% names(COPS_POWER_COMMANDS)) {
-    return(list(ok = FALSE, output = "Invalid power command"))
-  }
-  res <- cops_call(paste0("power-", cmd), node, actor = actor, timeout = timeout)
-  if (isTRUE(res$ok)) return(res)
-  list(ok = FALSE, output = cops_or_dash(res$error$message, "Power action failed"))
-}
-
-#' POST /api/v1/commands slurm-drain — central API Slurm drain.
-cops_api_slurm_drain <- function(node, reason, actor = "") {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
-  res <- cops_call("slurm-drain", node, reason = reason, actor = actor)
-  if (isTRUE(res$ok)) return(res)
-  list(ok = FALSE, output = cops_or_dash(res$error$message, "Drain action failed"))
-}
-
-#' POST /api/v1/commands slurm-resume — central API Slurm resume.
-cops_api_slurm_resume <- function(node, actor = "") {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
-  res <- cops_call("slurm-resume", node, actor = actor)
-  if (isTRUE(res$ok)) return(res)
-  list(ok = FALSE, output = cops_or_dash(res$error$message, "Resume action failed"))
-}
 
 # --- asynchronous SEL refresh (R has no future package, so we background an
 # ssh process and poll it with later).

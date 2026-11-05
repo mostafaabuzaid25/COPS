@@ -91,22 +91,6 @@ cops_asset_state_at <- function(asset_id, ts = NULL, con = NULL) {
   as.list(df[1L, ])
 }
 
-#' All asset states at a timestamp — for whole-inventory Time Machine views.
-cops_asset_states_at <- function(ts = NULL, con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  ts <- ts %||% cops_registry_now()
-  if (inherits(ts, "POSIXt"))
-    ts <- format(ts, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-  cops_registry_query(con,
-    "SELECT h.* FROM asset_history h
-      JOIN (SELECT asset_id, MAX(id) id FROM asset_history
-             WHERE valid_from <= ? GROUP BY asset_id) m
-        ON m.id = h.id
-      WHERE h.valid_to IS NULL OR h.valid_to > ?",
-    list(ts, ts))
-}
 
 # ---------------------------------------------------------------------------
 # Inventory reconciliation — racks.csv is the desired CURRENT state
@@ -396,13 +380,6 @@ cops_assets_scope <- function(assets, now = Sys.time(),
   assets
 }
 
-#' Asset rows currently in alertable scope (drops ghosts: not in racks.csv,
-#' no live agent, or retired).
-cops_assets_alertable <- function(assets = NULL, con = NULL) {
-  assets <- assets %||% cops_registry_list_assets(con = con)
-  cops_assets_scope(assets)[cops_assets_scope(assets)$scope_alertable, ,
-                            drop = FALSE]
-}
 
 #' Snapshot-node names the asset registry has removed from alert scope.
 #' The rule engine uses this ONE contract instead of re-filtering: a name is

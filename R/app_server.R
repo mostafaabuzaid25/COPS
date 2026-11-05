@@ -1002,7 +1002,6 @@ server <- function(input, output, session) {
   # never pin the UI in SYNC; a live-but-unresponsive collector reports STUCK
   # as an explicit diagnostic state instead of SYNC forever.
   cops_collect_status <- function() cops_collection_status()
-  cops_collect_lock_active <- function() isTRUE(cops_collect_status()$active)
 
   collection_stuck <- reactiveVal(FALSE)
 
@@ -10190,18 +10189,6 @@ server <- function(input, output, session) {
       invalidateLater(1000, session)
     })
     invisible(TRUE)
-  }
-
-  initiate_step_update <- function(step_id, status, detail = "") {
-    steps <- initiate_steps()
-    for (i in seq_along(steps)) {
-      if (steps[[i]]$id == step_id) {
-        steps[[i]]$status <- status
-        steps[[i]]$detail <- detail
-        break
-      }
-    }
-    initiate_steps(steps)
   }
 
   output$cfg_initiate_checklist <- renderUI({

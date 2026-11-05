@@ -289,7 +289,3 @@ class HardwareCollector(object):
                    "no OS-native hardware provider available")
 
 
-def api_hardware(cfg, capability=None, refresh=False, collector=None):
-    """Module-level entry used by the HTTP route."""
-    col = collector or HardwareCollector(cfg)
-    return col.api(capability=capability, force=refresh)

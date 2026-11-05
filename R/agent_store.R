@@ -57,23 +57,6 @@ cops_agent_edge_display <- function() {
   sub("/+$", "", edge)
 }
 
-#' Canonical agent bootstrap command lines — the ONLY supported install
-#' path.  COPS never trusts an unverified TLS peer: nodes that already
-#' trust the agent CA use --cacert; fresh nodes need the CA supplied
-#' out-of-band (--ca) or — only when the edge's plaintext public
-#' bootstrap is explicitly enabled (COPS_AGENT_EDGE_ALLOW_HTTP=1) — a
-#' fingerprint-pinned fetch verified against the SHA-256 shown here.
-#' repo-* unlocks the package index only; enr-* authorizes enrollment
-#' only — the two credentials are never interchangeable.
-#' Newest AVAILABLE agent release version ("" when none registered) —
-#' used to offer an exact --version pin in the fresh-node snippet.
-cops_agent_latest_release <- function() {
-  rels <- tryCatch(cops_agent_releases(), error = function(e) NULL)
-  if (is.null(rels) || !NROW(rels)) return("")
-  avail <- rels[rels$state == "AVAILABLE", , drop = FALSE]
-  if (!NROW(avail)) return("")
-  cops_or_dash(avail$version[1L], "")
-}
 
 #' Deployable install version: the newest wheel actually present in the
 #' package index that the release gate accepts.  A registered AVAILABLE
@@ -1731,32 +1714,6 @@ cops_agent_update_attempts <- function(job_id, con = NULL) {
     list(parent, parent))
 }
 
-#' Create the NEXT attempt for a terminal-failed job: same asset +
-#' desired version + channel, fresh request_id, parent chain preserved.
-#' Returns the new job_id (NULL when the source job is not terminal or
-#' not found).
-cops_agent_update_job_retry <- function(job_id, requested_by, con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  df <- cops_registry_query(con,
-    "SELECT * FROM update_jobs WHERE job_id = ?", list(job_id))
-  if (!nrow(df)) return(NULL)
-  job <- as.list(df[1L, , drop = FALSE])
-  if (!(as.character(job$state %||% "") %in% AGENT_UPDATE_TERMINAL) ||
-      as.character(job$state) %in% c("COMPLETED", "SUCCESS")) {
-    return(NULL)
-  }
-  parent <- cops_or_dash(job$parent_id, job_id)
-  prior <- cops_registry_query(con,
-    paste0("SELECT COALESCE(MAX(attempt),0) AS m FROM update_jobs ",
-           "WHERE parent_id = ? OR job_id = ?"), list(parent, parent))
-  cops_agent_update_job_create(
-    as.character(job$asset_id), requested_by,
-    desired_version = cops_or_dash(job$desired_version, "latest"),
-    channel = cops_or_dash(job$channel, "production"),
-    parent_id = parent, attempt = as.integer(prior$m[1L]) + 1L)
-}
 
 #' Register a published release (release hook entry point — registration
 #' only, never a fleet-wide package push).  `state` is the deployability
@@ -2250,25 +2207,6 @@ cops_agent_ca_b64 <- function() {
   if (nzchar(b64)) b64 else ""
 }
 
-#' Subject Alternative Names on the edge certificate — parsed once per
-#' call (the cert is small and this runs only when a command renders).
-#' Returns list(dns=..., ips=...).
-cops_agent_edge_cert_sans <- function() {
-  ca <- tryCatch(cops_agent_ca_paths(), error = function(e) NULL)
-  out <- list(dns = character(0), ips = character(0))
-  if (is.null(ca)) return(out)
-  edge_crt <- file.path(dirname(ca$ca_crt), "edge.crt")
-  if (!file.exists(edge_crt)) return(out)
-  res <- exec_local_bash(sprintf(
-    "openssl x509 -in %s -noout -ext subjectAltName 2>/dev/null",
-    shQuote(edge_crt)))
-  txt <- paste(res$stdout %||% "", collapse = " ")
-  out$dns <- regmatches(txt, gregexpr("DNS:[^, ]+", txt))[[1]]
-  out$dns <- sub("^DNS:", "", out$dns)
-  out$ips <- regmatches(txt, gregexpr("IP Address:[^, ]+", txt))[[1]]
-  out$ips <- sub("^IP Address:", "", out$ips)
-  out
-}
 
 #' The management IP operators connect through.  Precedence: a literal
 #' IP in the configured mgmt edge URL, then site mgmt_ip, then local

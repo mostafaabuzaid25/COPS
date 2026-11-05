@@ -97,8 +97,6 @@ cops_ds_card <- function(title = NULL, ..., class = NULL, compact = FALSE,
   )
 }
 
-cops_ds_section <- function(title, ..., class = NULL) cops_ds_card(title = title, ..., class = class)
-
 cops_ds_grid <- function(..., cols = 2, class = NULL) {
   cls <- paste0("cops-ds-grid-", as.integer(cols))
   if (!is.null(class)) cls <- paste(cls, class)
@@ -222,13 +220,6 @@ cops_ds_uptime <- function(seconds) {
 }
 
 # ---------------------------------------------------------------------------
-# Title / flex utilities
-# ---------------------------------------------------------------------------
-cops_ds_section_title <- function(title) div(class = "cops-ds-section-title", title)
-cops_ds_flex <- function(...) div(class = "cops-ds-flex-row", ...)
-cops_ds_stack <- function(..., gap = "md") div(class = paste0("cops-ds-stack-", gap), ...)
-
-# ---------------------------------------------------------------------------
 # Shell primitives — menus, disclosures, page headers, toolbars, summaries
 # ---------------------------------------------------------------------------
 
@@ -323,34 +314,6 @@ cops_toolbar_spacer <- function() div(class = "cops-ds-toolbar-spacer")
 #' the label / value / note contract; the strip only sets density.
 cops_summary_strip <- function(..., class = NULL, id = NULL) {
   div(id = id, class = paste("cops-summary-strip", class), ...)
-}
-
-#' Honest data-state vocabulary shared by node, PDU and collection
-#' surfaces.  Every state carries a distinct label, tone and meaning so
-#' "no reading" is never rendered like a measured zero or a confirmed
-#' "none".  Returns a pill; `text` overrides the default label.
-COPS_DATA_STATES <- list(
-  not_configured   = list(label = "Not configured",      kind = "muted"),
-  awaiting         = list(label = "Awaiting first reading", kind = "neutral"),
-  unsupported      = list(label = "Not reported",        kind = "muted"),
-  healthy          = list(label = "Healthy",             kind = "good"),
-  degraded         = list(label = "Degraded",            kind = "warn"),
-  stale            = list(label = "Stale",               kind = "warn"),
-  unreachable      = list(label = "Unreachable",         kind = "bad"),
-  permission_denied = list(label = "Permission denied",  kind = "warn"),
-  collection_failed = list(label = "Collection failed",  kind = "bad"),
-  breach           = list(label = "Threshold exceeded",  kind = "bad"),
-  zero             = list(label = "Measured 0",          kind = "neutral"),
-  unknown          = list(label = "Unknown",             kind = "unknown")
-)
-
-cops_data_state <- function(state, text = NULL, detail = NULL) {
-  key <- tolower(cops_or_dash(state, "unknown"))
-  spec <- COPS_DATA_STATES[[key]] %||% COPS_DATA_STATES$unknown
-  pill <- cops_ds_pill(text %||% spec$label, spec$kind)
-  pill <- tagAppendAttributes(pill, `data-cops-state` = key)
-  if (is.null(detail)) return(pill)
-  tagList(pill, span(class = "cops-data-state-detail", detail))
 }
 
 #' Provenance stamp attached to a data group ("Agent · 2026-10-26 04:37Z").

@@ -152,19 +152,6 @@ cops_superusers <- function() {
   )
 }
 
-#' Check whether a user has a specific capability.
-#' Always FALSE if BANNED (caller should check access state first).
-cops_user_has_capability <- function(username, capability) {
-  u <- cops_validate_username(username)
-  if (is.null(u)) return(FALSE)
-  if (!identical(tryCatch(cops_user_access_state(u, ensure = FALSE),
-                          error = function(e) "DENIED"), "ALLOWED")) return(FALSE)
-  if (!isTRUE(tryCatch(cops_server_user_exists(u), error = function(e) FALSE))) return(FALSE)
-  if (!isTRUE(tryCatch(cops_password_is_active(u), error = function(e) FALSE))) return(FALSE)
-  caps <- cops_user_capabilities(u)
-  if (length(caps) == 1 && caps == "*") return(TRUE)
-  capability %in% caps
-}
 
 #' Backward-compatible role-to-capability shim for existing cops_guard calls.
 cops_role_capabilities <- function(role) {

@@ -160,20 +160,6 @@ cops_setup_site_write <- function(kv) {
   list(ok = TRUE)
 }
 
-#' First administrator bootstrap via the API — credentialed by the setup
-#' token, creates the account as ALLOWED with the wildcard capability set
-#' and issues an initial temporary password (forced change at first
-#' sign-in).  The temp password is returned once to the token-holding
-#' operator and never logged.
-cops_setup_admin_bootstrap <- function(username, setup_token) {
-  u <- cops_validate_username(username)
-  if (is.null(u)) return(cops_error("invalid_request", "invalid username"))
-  res <- tryCatch(
-    cops_call("auth-setup-bootstrap",
-              payload = list(setup_token = setup_token, username = u)),
-    error = function(e) cops_error("backend_unreachable", conditionMessage(e)))
-  res
-}
 
 #' Apply an inventory import result: KEEP/REPAIR rows are written to
 #' racks.csv (via cops_inventory_write, which subsets to canonical columns);

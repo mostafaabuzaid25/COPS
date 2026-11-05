@@ -166,11 +166,6 @@ cops_password_verify_rows <- function(row, temporary, password) {
   list(ok = FALSE, must_change = FALSE, reason = reason)
 }
 
-cops_password_verify_user <- function(username, password, con = NULL) {
-  cops_password_verify_rows(cops_password_credential(username, con = con),
-                            cops_password_temporary_credential(username, con = con),
-                            password)
-}
 
 cops_password_store_temporary <- function(username, password, purpose = "initial",
                                           actor = "", source_ip = "") {

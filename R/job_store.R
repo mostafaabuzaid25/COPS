@@ -461,13 +461,6 @@ cops_job_active_for <- function(type, target, jobs = NULL) {
   NULL
 }
 
-#' Reconstruct busy state after a browser refresh: given an idempotency
-#' key, return the active backend job (or NULL).  This is the server-side
-#' truth the UI binds buttons to — not the click response.
-cops_job_busy_state <- function(idempotency_key) {
-  cops_job_active_find(idempotency_key)
-}
-
 
 #' Bound on retained history: once past MAX rows, drop the oldest TERMINAL
 #' jobs until only KEEP remain.  Active jobs are never compacted away.

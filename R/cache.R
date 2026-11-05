@@ -429,25 +429,6 @@ cops_cache_info <- function() {
   }, error = function(e) NULL)
 }
 
-#' Start the background refresh script if not already running.
-cops_cache_start_refresh <- function(interval = 60) {
-  script <- file.path(getwd(), "bin", "cops-refresh")
-  if (!file.exists(script)) return()
-  interval <- suppressWarnings(as.integer(interval))
-  if (is.na(interval) || interval < 1L) interval <- 60L
-  # Check if already running (pgrep returns PIDs of matching processes)
-  existing <- tryCatch(
-    suppressWarnings(system2("pgrep", c("-f", "cops-refresh"),
-                             stdout = TRUE, stderr = FALSE)),
-    error = function(e) character(0))
-  if (length(existing) > 0 && any(nzchar(existing))) return()  # already running
-  # Start with nohup so it survives the R session
-  log_file <- file.path(COPS_CACHE_DIR, "refresh.log")
-  # system2() does not invoke a shell, so shell redirection tokens must not
-  # be passed as arguments. Let system2 wire both streams to the log instead.
-  system2("nohup", c(script, as.character(interval)),
-          stdout = log_file, stderr = log_file, wait = FALSE)
-}
 
 # =============================================================================
 # Safe in-memory cache for read-only app metadata

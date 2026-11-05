@@ -504,11 +504,6 @@ cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
                                    sprintf("https://%s/", bmc_ip))
 }
 
-#' Deprecated compatibility alias — generic name is
-#' cops_console_start_x_session_bmc().
-cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
-  cops_console_start_x_session_bmc(session_id, bmc_ip)
-}
 
 #' Write the per-session credential for the native client's -passwd file.
 #' The on-disk format is the standard VNC obfuscation produced by vncpasswd
@@ -656,20 +651,6 @@ cops_console_find_resources <- function() {
   stop("Could not find free display/port for console session")
 }
 
-#' Remove all token file entries for a node.
-cops_console_remove_by_node <- function(node) {
-  cops_console_token_lock()
-  on.exit(cops_console_token_unlock(), add = TRUE)
-  if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
-  lines <- readLines(cops_site()$console_token_file)
-  keep <- !grepl(node, lines, fixed = TRUE)
-  removed <- lines[!keep]
-  cops_console_write_tokens(lines[keep])
-  for (ln in removed) {
-    cops_console_kill_processes(ln)
-  }
-  invisible(NULL)
-}
 
 #' Remove token file entries for a specific node and console type.
 #' Different console types for the same node (bmc_web, vnc, sol, ssh) share

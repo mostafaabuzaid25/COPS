@@ -280,6 +280,3 @@ def collect_slurm():
     return "\n".join(sections) + "\n"
 
 
-def hostname_short():
-    rc, out, _ = run(["hostname", "-s"], timeout=5)
-    return (out or socket.gethostname() or "unknown").strip()

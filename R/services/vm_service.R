@@ -75,15 +75,3 @@ cops_vm_agent_url <- function(asset_id, path) {
   cops_agent_url(asset, path)
 }
 
-#' Resolve a virtualization host asset's agent route host.
-cops_vm_agent_host <- function(asset_id) {
-  asset <- cops_registry_get_asset(asset_id)
-  if (is.null(asset)) {
-    res <- cops_resolve_asset(asset_id)
-    asset <- res$asset
-  }
-  if (is.null(asset)) return(NULL)
-  target <- cops_agent_route(asset)
-  if (is.null(target)) return(NULL)
-  sub(":.*$", "", as.character(target))
-}

@@ -1239,22 +1239,6 @@ cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
 
 # --- bounded server-side reads used by the paginated UI ----------------------
 
-#' Current profile state for a bounded set of asset_ids — the batch-apply
-#' preview's "currently X" counts.  An indexed IN lookup replaces the old
-#' full not-placed-table scan.
-cops_assets_profile_state <- function(asset_ids, con = NULL) {
-  ids <- unique(as.character(asset_ids %||% character(0)))
-  ids <- ids[nzchar(ids)]
-  if (!length(ids)) return(NULL)
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  ph <- paste(rep("?", length(ids)), collapse = ",")
-  tryCatch(cops_registry_query(con, sprintf(paste0(
-    "SELECT asset_id, profile, desired_profile, profile_mode FROM assets ",
-    "WHERE asset_id IN (%s)"), ph), params = as.list(ids)),
-    error = function(e) NULL)
-}
 
 #' Cluster choices for the Agents filter — one DISTINCT scan.
 cops_asset_clusters <- function(con = NULL) {

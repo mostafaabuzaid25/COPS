@@ -256,39 +256,6 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
 # for compute-node
 # telemetry.  These wrappers keep the fanout logic in one place.
 
-#' Run a static command against a list of compute nodes via pdsh.
-#'
-#' pdsh is the preferred scalable fanout for compute-node commands on
-#' the COPS management node.  One failed node does not fail the batch — pdsh reports
-#' per-node exit codes in its output.
-#'
-#' @param hosts    character vector of node names (Slurm form)
-#' @param command  static command string (never interpolates user input)
-#' @param fanout   parallel fanout (default 32)
-#' @param connect_timeout  pdsh connect timeout in seconds
-#' @param command_timeout  pdsh command timeout in seconds
-#' @return         list(status, stdout, stderr) — stdout contains pdsh
-#'                 "node: output" lines
-exec_pdsh <- function(hosts, command, fanout = 32L,
-                      connect_timeout = 10, command_timeout = 30) {
-  if (length(hosts) == 0) return(list(status = 0L, stdout = "", stderr = ""))
-  host_list <- paste(hosts, collapse = ",")
-  # Use bash to export pdsh env before the call.  R's system2 env= argument
-  # does not pass through the PDSH_SSH_ARGS whitespace cleanly.
-  script <- paste(
-    "export PDSH_RCMD_TYPE=ssh",
-    'export PDSH_SSH_ARGS="-T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o LogLevel=QUIET"',
-    paste("pdsh -b -w", shQuote(host_list), "-f", as.character(fanout),
-          "-t", as.character(connect_timeout), "-u", as.character(command_timeout),
-          shQuote(command)),
-    sep = "; "
-  )
-  # Wall timeout: per-node limits are enforced by pdsh (-t/-u); the local cap
-  # only guards against pdsh itself wedging.  Keep generous headroom so a
-  # straggler wave (dead nodes burning the connect timeout) is never killed
-  # mid-output.
-  exec_local_bash(script, timeout = command_timeout + 2 * connect_timeout + 30)
-}
 
 #' Run a single SSH command to one compute node.
 #'

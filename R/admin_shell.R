@@ -408,24 +408,6 @@ cops_time_machine_ui <- function() {
     uiOutput("cfg_time_machine"))
 }
 
-#' Auth audit body — the sign-in/audit evidence half of the legacy
-#' Auth Status workspace, mounted standalone under
-#' Access & Security > Auth audit (only one section renders at a time, so
-#' the auth_audit_* output ids never duplicate in the DOM).
-cops_auth_audit_section_ui <- function() {
-  cops_config_workspace(
-    "Authentication audit",
-    "Filter recent security events by Linux username or event type.",
-    icon_name = "clipboard-list",
-    eyebrow = "Security evidence",
-    class = "cops-config-auth",
-    cops_config_panel(
-      "Authentication audit",
-      subtitle = "Append-only sign-in and security events.",
-      icon_name = "clipboard-list",
-      div(class = "cops-config-filterbar", uiOutput("auth_audit_filters")),
-      div(class = "cops-config-datatable", DT::DTOutput("auth_audit_table"))))
-}
 
 #' Color-scheme body — mounted by the legacy Color Scheme tab and the
 #' Administration Center's Appearance sections (status/profiles/metric
