@@ -22,9 +22,11 @@ python3 cops-os/containers/plan.py configuration.json --existing-ids occupied.js
 Configuration requires explicit `storage`, distinct `backend_bridge` and
 `application_bridge`, and `images` entries for `core`, `database`, `telemetry`,
 `workers` and `gateway`. Each image entry requires an immutable SHA-256 and a
-version. Optional `ai: true` requires an additional `ai` image. These are references,
-not proof the images exist. Resource and persistent-volume size overrides are
-validated. Occupied IDs must include both VMs and containers.
+version. Optional `ai` accepts `true`/`false` or an object
+`{enabled, ctid, mode, gpu}` describing the Mr. Kelvin AI container — see
+[ai-service.md](ai-service.md) for the full amended specification. These are
+references, not proof the images exist. Resource and persistent-volume size
+overrides are validated. Occupied IDs must include both VMs and containers.
 
 Output is explicitly `allocation-intent`, with `deployed: false`. It assigns
 conflict-free proposed IDs, CPU/memory limits, unprivileged rootfs, and managed

@@ -9,9 +9,11 @@ SPEC.loader.exec_module(plan)
 
 
 def config(ai=False):
-    names = [row[0] for row in plan.SERVICES if row[0] != "ai" or ai]
+    ai_cfg = ai if isinstance(ai, dict) else ({"enabled": True} if ai else False)
+    names = [row[0] for row in plan.SERVICES
+             if row[0] != "ai" or (isinstance(ai_cfg, dict) and ai_cfg.get("enabled", True))]
     return {"storage": "local-lvm", "backend_bridge": "vmbr1", "application_bridge": "vmbr0",
-            "ai": ai, "images": {name: {"version": "1.0.0", "sha256": "a" * 64} for name in names}}
+            "ai": ai_cfg, "images": {name: {"version": "1.0.0", "sha256": "a" * 64} for name in names}}
 
 
 class ContainerPlanTests(unittest.TestCase):
@@ -48,6 +50,51 @@ class ContainerPlanTests(unittest.TestCase):
         self.assertEqual(original, before)
         value["services"][0]["image"]["version"] = "2.0.0"
         self.assertEqual(original, before)
+
+    def test_ai_container_contract(self):
+        value = plan.build_plan(config(True))
+        ai = next(item for item in value["services"] if item["service"] == "ai")
+        self.assertEqual(ai["ctid"], 140)
+        self.assertTrue(ai["unprivileged"])
+        self.assertEqual([m["path"] for m in ai["mounts"]],
+                         ["/var/lib/cops-ai/models", "/var/lib/cops-ai/cache",
+                          "/var/lib/cops-ai/index"])
+        self.assertEqual(ai["network"]["bridges"], ["vmbr1"])
+        self.assertEqual(value["network_policy"]["ai_clients"], ["core"])
+        self.assertFalse(value["network_policy"]["ai_public_listener"])
+        self.assertEqual(ai["ai"]["mode"], "local-fast")
+        self.assertEqual(ai["ai"]["context_source"], "core-api")
+        self.assertFalse(ai["ai"]["public_listener"])
+        gpu = ai["gpu"]
+        self.assertTrue(gpu["required"])
+        self.assertFalse(gpu["privileged"])
+        self.assertEqual(gpu["driver"], "host-kernel")
+        self.assertEqual(gpu["userspace"], "container")
+        self.assertEqual(gpu["compute_device_pattern"], "/dev/nvidia[0-9]+")
+        self.assertIsNone(gpu["approved_devices"])
+
+    def test_ai_explicit_ctid_and_modes(self):
+        value = plan.build_plan(config({"enabled": True, "ctid": 201,
+                                        "mode": "remote",
+                                        "gpu": {"required": False}}))
+        ai = next(item for item in value["services"] if item["service"] == "ai")
+        self.assertEqual(ai["ctid"], 201)
+        self.assertEqual(ai["preferred_ctid"], 201)
+        self.assertEqual(ai["ai"]["mode"], "remote")
+        self.assertFalse(ai["gpu"]["required"])
+        with self.assertRaises(ValueError):
+            plan.build_plan(config({"enabled": True, "ctid": 100}), [100])
+        with self.assertRaises(ValueError):
+            plan.build_plan(config({"enabled": True, "mode": "cpu",
+                                    "gpu": {"required": True}}))
+        with self.assertRaises(ValueError):
+            plan.build_plan(config({"enabled": True, "mode": "turbo"}))
+        with self.assertRaises(ValueError):
+            plan.build_plan(config({"enabled": True,
+                                    "gpu": {"devices": ["/dev/sda"]}}))
+        disabled = plan.build_plan(config({"enabled": False}))
+        self.assertNotIn("ai", [item["service"] for item in disabled["services"]])
+        self.assertNotIn("ai_clients", disabled["network_policy"])
 
     def test_rejects_unsafe_configuration(self):
         variants = [{"storage": "../../etc"}, {"application_bridge": "vmbr1"},
