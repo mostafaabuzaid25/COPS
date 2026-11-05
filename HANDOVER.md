@@ -2074,6 +2074,23 @@ hostname-less `slurm_only` pair exists.  `cops-serve` showing
 `activating` on mgm3 is **by design**: the single-writer lease is
 held by cops-mgmt1 and the unit parks until failover — not a fault.
 
+Crashwatch fix (2026-11-05 ~04:45Z, `ee263982`): dead-code sweep
+`e245a75f` gutted module-local plumbing in `cops_user_dir_server` —
+removed `selected`/`refresh` reactiveVals, the `focus` observeEvent,
+and `can_hist`/`can_reset`/`can_review` while ~15 call sites remained,
+so every Users & Workloads session errored `could not find function
+"selected"` (observer `#47`).  Restored the block verbatim minus
+`can_warn_view` (zero callers — genuinely dead).  Deployed to mgm1 +
+both standbys (sha256 `76960335`); shiny restarted (PID 3601658),
+**zero errors since** — last error was on the old PID seconds before
+shutdown.  Full audit of both sweep commits: 108 removed top-level
+fns + module-local removals + `1d2411e6` constants all checked for
+dangling calls/string dispatch — `user_ui.R` was the sole casualty.
+Detection note for future sweeps: module-local `x <- reactiveVal`/
+helper removal needs call-site checking *within the module scope*,
+not just repo-wide grep — the removed names collided with common
+identifiers (`selected`, `refresh`, `card`, `fmt_*`) elsewhere.
+
 Registry cleanup (operator-authorized, 2026-11-05 ~04:40Z): deleted
 **10 dead tombstone rows** from `agent-registry.sqlite` — the 4
 `merged` stubs behind hpc5–8 (`node-985ca329/-d5f49480/-672ebd76/
