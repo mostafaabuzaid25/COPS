@@ -117,6 +117,9 @@ cops_api_users_sync <- function(params, actor, ctx, captures) {
 cops_api_users_verify_email <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_users_verify_email(
     actor, captures[[1L]], body$email,
     verified = !identical(body$verified, FALSE)), ctx)
@@ -125,6 +128,9 @@ cops_api_users_verify_email <- function(params, actor, ctx, captures) {
 cops_api_users_credit_reset <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_users_credit_reset(
     actor, captures[[1L]],
     target = suppressWarnings(as.integer(body$target %||% 100)),
@@ -143,6 +149,9 @@ cops_api_incidents_from_finding <- function(params, actor, ctx, captures) {
 cops_api_incidents_confirm <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_incident_confirm(actor, captures[[1L]],
                                                body$deduction), ctx)
 }
@@ -150,6 +159,9 @@ cops_api_incidents_confirm <- function(params, actor, ctx, captures) {
 cops_api_incidents_overturn <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_incident_overturn(actor, captures[[1L]],
                                                 body$reason), ctx)
 }
@@ -157,6 +169,9 @@ cops_api_incidents_overturn <- function(params, actor, ctx, captures) {
 cops_api_incidents_resolve <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_incident_resolve(
     actor, captures[[1L]], body$summary %||% body$reason), ctx)
 }
@@ -179,6 +194,9 @@ cops_api_warn_template_save <- function(params, actor, ctx, captures) {
 cops_api_warn_preview <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_warn_preview(
     actor, body$user_id %||% params$user_id,
     body$template_id %||% params$template_id,
@@ -188,6 +206,9 @@ cops_api_warn_preview <- function(params, actor, ctx, captures) {
 cops_api_warn_send <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_warn_send(
     actor, body$user_id %||% params$user_id,
     body$template_id %||% params$template_id,
@@ -198,6 +219,9 @@ cops_api_warn_send <- function(params, actor, ctx, captures) {
 cops_api_warn_resend <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_warn_resend(actor, captures[[1L]], body$reason),
                      ctx)
 }
@@ -219,6 +243,9 @@ cops_api_users_reputation <- function(params, actor, ctx, captures) {
 cops_api_incidents_review <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_incident_review(
     actor, captures[[1L]], body$action %||% params$action,
     reason = body$reason %||% body$summary,
@@ -229,6 +256,9 @@ cops_api_incidents_review <- function(params, actor, ctx, captures) {
 cops_api_incidents_appeal <- function(params, actor, ctx, captures) {
   body <- if (exists("cops_api_body", mode = "function"))
     cops_api_body(ctx$req) else params
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "malformed JSON body"))
   cops_users_respond(cops_svc_incident_appeal(
     actor, captures[[1L]], body$reason %||% params$reason), ctx)
 }

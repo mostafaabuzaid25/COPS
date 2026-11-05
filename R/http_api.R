@@ -411,8 +411,15 @@ cops_etag <- function(ctx, seed) {
 #' dispatch time instead of table-build time.
 cops_api_lazy <- function(fn_name) {
   force(fn_name)
-  function(params, actor, ctx, captures)
-    get0(fn_name, mode = "function")(params, actor, ctx, captures)
+  function(params, actor, ctx, captures) {
+    fn <- get0(fn_name, mode = "function")
+    # Missing module (deployment misconfiguration): an honest 501 names
+    # the gap — NULL(...) would surface as an opaque dispatch 500.
+    if (is.null(fn))
+      return(cops_api_error(ctx, 501L, "not_implemented",
+        sprintf("endpoint module unavailable (%s)", fn_name)))
+    fn(params, actor, ctx, captures)
+  }
 }
 
 cops_api_routes <- function() {

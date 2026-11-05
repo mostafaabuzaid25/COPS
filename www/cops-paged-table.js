@@ -639,7 +639,10 @@
     var code = (e && e.status) ? 'HTTP ' + e.status : 'request failed';
     var msg = (e && e.message) ? e.message : 'unknown error';
     var ecode = (e && e.code) || '';
-    if (e && e.status === 401)
+    if (!e || !e.status)
+      msg = 'Network error — the request did not reach the server. ' +
+            'Check connectivity, then retry.';
+    else if (e.status === 401)
       msg = 'Session expired — reload the page and sign in again.';
     else if (ecode === 'access_denied')
       // Policy revalidation: the account was demoted after sign-in.  The
