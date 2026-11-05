@@ -1,0 +1,14 @@
+[Unit]
+Description=COPS OS first-boot service provisioning
+After=local-fs.target network.target pve-manager.service
+Wants=pve-manager.service
+ConditionPathExists=/etc/cops/plan.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cops-firstboot
+RemainAfterExit=yes
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

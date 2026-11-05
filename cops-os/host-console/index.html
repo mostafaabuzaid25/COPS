@@ -46,6 +46,7 @@ a{color:var(--ac);text-decoration:none}
 <main>
   <div id="login-note">Not authenticated &mdash; <a href="/">log in via the main console</a>, then return here.</div>
   <section><h2>Node</h2><div class="kv" id="nodekv"></div></section>
+  <section><h2>Provisioning</h2><div class="card" id="prov">waiting for cops-firstboot state&hellip;</div></section>
   <section><h2>COPS services</h2><div class="cards" id="services"></div></section>
   <section><h2>Bridges</h2><table id="nets"><tr><th>iface</th><th>address</th><th>state</th></tr></table></section>
 </main>
@@ -72,6 +73,15 @@ async function api(p) {
   if (!r.ok) throw new Error(p + ' -> ' + r.status);
   return (await r.json()).data;
 }
+// firstboot state is a static file — readable without API auth
+fetch('/cops/state.json').then(r => r.ok ? r.json() : null).then(s => {
+  if (!s) return;
+  const el = document.getElementById('prov');
+  const cls = s.state === 'READY' ? 'running' : 'absent';
+  el.innerHTML = `<span class="pill ${cls}">${s.state}</span> ` +
+    `<span style="color:var(--dim);font-size:12px">updated ${s.updated} — ` +
+    `${s.services.filter(x => x.status === 'running').length}/${s.services.length} services running</span>`;
+}).catch(() => {});
 (async () => {
   const nodes = await api('/nodes');
   const n = nodes[0].node;
