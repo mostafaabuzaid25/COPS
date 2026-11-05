@@ -771,6 +771,13 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .cops-kv { display: flex; gap: 12px; padding: 4px 0; align-items: flex-start; }
+/* .cops-kv is a row-level flex class — on a real <table> it must not
+   replace table layout (user card identity table).  Long values
+   (departments, group lists, timestamps) must wrap inside narrow
+   panes — the global td:last-child nowrap would otherwise pin the
+   table's min-width above the 390px modal budget. */
+table.cops-kv { display: table; }
+table.cops-kv td:last-child { white-space: normal; overflow-wrap: anywhere; }
 .cops-kv-key {
   flex: 0 0 165px; color: var(--cops-text-dim); font-size: 12px;
 }

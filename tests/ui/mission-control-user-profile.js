@@ -27,7 +27,7 @@ async function navigate(page,value){
    if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(v=>document.documentElement.dataset.theme===v,mode);
    for(const width of [1920,1440,768,390]){
     await page.setViewportSize({width,height:width===1920?1080:width===1440?900:844});await navigate(page,'Workloads');
-    await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=users]').click();
+    await page.locator('.cops-workload > .tabbable > .nav-tabs a[data-value=users]').click();
     const link=page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first();await link.waitFor({state:'visible',timeout:45000});await link.click();
     await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
     // Bootstrap emits the modal before its fade/slide transition has settled.
