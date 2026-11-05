@@ -2114,6 +2114,17 @@ waiting parent unsealed).  Deployed to all 3 nodes, hashes verified;
 shiny restart clean, 0 errors.  jobs-engine / http-api / pagination /
 p3-scale all OK.
 
+update_jobs retention (`6479a2e7`, same session): the registry mirror
+ledger (`update_jobs`) survived every purge by design and grew
+unbounded — prod held 1,476 terminal rows.  `cops_update_jobs_retention`
+hooks `cops_agent_update_jobs_reconcile` (the existing ~2min/node-cycle
+tick): hourly throttle, 500-row batches, 30-day window matching
+`COPS_JOBS_JOURNAL_MAX_AGE_DAYS`; open rows never touched.  Prod drains
+in ~3 hourly passes.  Regression in `test-agent-update-flow.R` covers
+old-terminal purged / fresh-terminal kept / open-kept / repeat-pass
+zero.  Same-class gap noted, not fixed (low volume): `profile_jobs`
+(50 rows) has no purge path either.
+
 Registry cleanup (operator-authorized, 2026-11-05 ~04:40Z): deleted
 **10 dead tombstone rows** from `agent-registry.sqlite` — the 4
 `merged` stubs behind hpc5–8 (`node-985ca329/-d5f49480/-672ebd76/
