@@ -2369,3 +2369,15 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   path exists by design). Token TTL 24h, repo key no-expiry.
 - Handed bootstrap command + CA out-of-band copy step to operator.
 - hpc11 1.3.4 update remains DISPATCHED pending its updater poll.
+
+## 2026-11-05 — profile-open chain fully fixed
+
+- user_identity.R: `existing <- NULL` before dcfg block — the
+  stale-fallback read it unconditionally; NULL dcfg crashed with
+  'object existing not found' (the toast in the screenshot).
+- user_service.R: `cops_svc_users_focus` now resolves the registry
+  asset (canonical/os/slurm hostname, inventory_name, fqdn) before
+  cops_user_sync — the bare hostname stub had no routes_json/fqdn so
+  agent lookup always hit no_route.
+- Verified live on mgm1: focus('yxs1432','hpc7') -> canonical_user_id.
+  Both suites green; restart clean.
