@@ -1,0 +1,41 @@
+# COPS-owned GRUB presentation. Upstream signed boot engines are unchanged.
+title-text: "COPS OS 1.0.0 development - based on Proxmox VE 9.2"
+title-color: "#15243b"
+desktop-color: "#f3f6fb"
++ image {
+  left = 15%
+  top = 10%
+  width = 70%
+  height = 24%
+  file = "cops-logo.png"
+}
++ label {
+  left = 12%
+  top = 39%
+  width = 76%
+  height = 8%
+  color = "#804700"
+  align = "center"
+  text = "DEVELOPMENT BUILD - service integration incomplete; not production ready"
+}
++ boot_menu {
+  left = 14%
+  top = 50%
+  width = 76%
+  height = 34%
+  item_color = "#15243b"
+  selected_item_color = "#0059a5"
+  item_height = 28
+  item_padding = 0
+  item_icon_space = 0
+  item_spacing = 1
+}
++ label {
+  left = 12%
+  top = 91%
+  width = 76%
+  height = 5%
+  color = "#3c4d65"
+  align = "center"
+  text = "Enter: select | Arrows: navigate | Esc: back | Upstream notices retained"
+}

@@ -1,0 +1,104 @@
+--- a/grub.cfg
++++ b/grub.cfg
+@@ -47,24 +47,24 @@
+     set timeout-style=menu
+     set timeout=10
+ 
+-    menuentry 'Install Proxmox VE (Automated)' --class debian --class gnu-linux --class gnu --class os {
+-        echo        'Loading Proxmox VE Automatic Installer ...'
++    menuentry 'Install COPS OS development (Automated)' --class debian --class gnu-linux --class gnu --class os {
++        echo        'Loading COPS OS / Proxmox VE Automatic Installer ...'
+         linux       /boot/linux26 ro ramdisk_size=16777216 rw quiet splash=silent proxmox-start-auto-installer
+         echo        'Loading initial ramdisk ...'
+         initrd      /boot/initrd.img
+      }
+ fi
+ 
+-menuentry 'Install Proxmox VE (Graphical)' --class debian --class gnu-linux --class gnu --class os {
+-    echo	'Loading Proxmox VE Installer ...'
++menuentry 'Install COPS OS development (Graphical)' --class debian --class gnu-linux --class gnu --class os {
++    echo	'Loading COPS OS / Proxmox VE Installer ...'
+     linux	/boot/linux26 ro ramdisk_size=16777216 rw quiet splash=silent
+     echo	'Loading initial ramdisk ...'
+     initrd	/boot/initrd.img
+ }
+ 
+-menuentry 'Install Proxmox VE (Terminal UI)' --class debian --class gnu-linux --class gnu --class os {
++menuentry 'Install COPS OS development (Terminal UI)' --class debian --class gnu-linux --class gnu --class os {
+     set background_color=black
+-    echo    'Loading Proxmox VE Console Installer ...'
++    echo    'Loading COPS OS / Proxmox VE Console Installer ...'
+     gfxpayload=800x600x16,800x600
+     linux   /boot/linux26 ro ramdisk_size=16777216 rw quiet splash=silent proxtui
+     echo    'Loading initial ramdisk ...'
+@@ -72,8 +72,8 @@
+ }
+ 
+ if [ x"${show_serial_entry}" == 'xy' ]; then
+-    menuentry 'Install Proxmox VE (Terminal UI, Serial Console)' --class debian --class gnu-linux --class gnu --class os {
+-        echo	'Loading Proxmox Console Installer (serial) ...'
++    menuentry 'Install COPS OS development (Terminal UI, Serial Console)' --class debian --class gnu-linux --class gnu --class os {
++        echo	'Loading COPS OS Console Installer (serial) ...'
+         linux	/boot/linux26 ro ramdisk_size=16777216 rw splash=verbose proxtui console=ttyS0,115200
+         echo	'Loading initial ramdisk ...'
+         initrd	/boot/initrd.img
+@@ -81,47 +81,47 @@
+ fi
+ 
+ submenu 'Advanced Options' {
+-    menuentry 'Install Proxmox VE (Graphical, nomodeset)' --class debian --class gnu-linux --class gnu --class os {
+-        echo    'Loading Proxmox VE Installer (nomodeset) ...'
++    menuentry 'Install COPS OS development (Graphical, nomodeset)' --class debian --class gnu-linux --class gnu --class os {
++        echo    'Loading COPS OS / Proxmox VE Installer (nomodeset) ...'
+         linux   /boot/linux26 ro ramdisk_size=16777216 rw quiet splash=silent nomodeset
+         echo    'Loading initial ramdisk ...'
+         initrd  /boot/initrd.img
+     }
+ 
+-    menuentry 'Install Proxmox VE (Terminal UI, nomodeset)' --class debian --class gnu-linux --class gnu --class os {
++    menuentry 'Install COPS OS development (Terminal UI, nomodeset)' --class debian --class gnu-linux --class gnu --class os {
+         set background_color=black
+-        echo    'Loading Proxmox VE Console Installer (nomodeset) ...'
++        echo    'Loading COPS OS / Proxmox VE Console Installer (nomodeset) ...'
+         linux   /boot/linux26 ro ramdisk_size=16777216 rw quiet splash=silent proxtui nomodeset
+         echo    'Loading initial ramdisk ...'
+         initrd  /boot/initrd.img
+     }
+ 
+-    menuentry 'Install Proxmox VE (Graphical, Debug Mode)' --class debian --class gnu-linux --class gnu --class os {
+-        echo    'Loading Proxmox GUI Installer (debug) ...'
++    menuentry 'Install COPS OS development (Graphical, Debug Mode)' --class debian --class gnu-linux --class gnu --class os {
++        echo    'Loading COPS OS GUI Installer (debug) ...'
+         gfxpayload=800x600x16,800x600
+         linux   /boot/linux26 ro ramdisk_size=16777216 rw splash=verbose proxdebug
+         echo    'Loading initial ramdisk ...'
+         initrd  /boot/initrd.img
+     }
+ 
+-    menuentry 'Install Proxmox VE (Terminal UI, Debug Mode)' --class debian --class gnu-linux --class gnu --class os {
+-        echo    'Loading Proxmox TUI Installer (debug) ...'
++    menuentry 'Install COPS OS development (Terminal UI, Debug Mode)' --class debian --class gnu-linux --class gnu --class os {
++        echo    'Loading COPS OS TUI Installer (debug) ...'
+         gfxpayload=800x600x16,800x600
+         linux   /boot/linux26 ro ramdisk_size=16777216 rw splash=verbose proxdebug proxtui
+         echo    'Loading initial ramdisk ...'
+         initrd  /boot/initrd.img
+     }
+ 
+-    menuentry 'Install Proxmox VE (Serial Console Debug Mode)' --class debian --class gnu-linux --class gnu --class os {
+-        echo    'Loading Proxmox TUI Installer (serial, debug) ...'
++    menuentry 'Install COPS OS development (Serial Console Debug Mode)' --class debian --class gnu-linux --class gnu --class os {
++        echo    'Loading COPS OS TUI Installer (serial, debug) ...'
+         linux   /boot/linux26 ro ramdisk_size=16777216 rw splash=verbose proxdebug proxtui console=ttyS0,115200
+         echo    'Loading initial ramdisk ...'
+         initrd  /boot/initrd.img
+     }
+ 
+     if [ ! -f auto-installer-mode.toml ]; then
+-        menuentry 'Install Proxmox VE (Automated)' --class debian --class gnu-linux --class gnu --class os {
+-            echo        'Loading Proxmox VE Automatic Installer ...'
++        menuentry 'Install COPS OS development (Automated)' --class debian --class gnu-linux --class gnu --class os {
++            echo        'Loading COPS OS / Proxmox VE Automatic Installer ...'
+             linux       /boot/linux26 ro ramdisk_size=16777216 rw quiet splash=silent proxmox-start-auto-installer
+             echo        'Loading initial ramdisk ...'
+             initrd      /boot/initrd.img

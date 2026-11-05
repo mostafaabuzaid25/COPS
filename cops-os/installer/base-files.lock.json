@@ -1,0 +1,10 @@
+{
+  "base_iso_sha256": "4e88fe416df9b527624a175f24c9aa07c714d3332afb1ee3dbf3879573ef2c6c",
+  "files_sha256": {
+    "grub.cfg": "f69d3992415aea9f4dbbfd583ca184ad2a95c38efd47f9fcd8ea4ddd44960947",
+    "theme.txt": "cceb20107f5f378221a60c5ae565ba89440fdb76d7e11befc116c40e5a335286",
+    "cd-info": "9a91800003f76fd470215f9baf4a38e31c4a805e5328d99d3afa94955fc56ca1",
+    "installer_Install.pm": "43a4271c80a40cb2030f5567723ffe2a545f9bc49ea3dbb4bb586efeaf77d25e"
+  },
+  "notes": "Exact source files extracted from verified ISO. Installer module differs from later source audit pin; no installer engine modification is applied."
+}
