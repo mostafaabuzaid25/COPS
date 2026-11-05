@@ -277,13 +277,3 @@ cops_inventory_import <- function(lines) {
   }
   list(frame = frame, report = rep)
 }
-
-#' Import a CSV file from disk -> normalized frame + report.
-cops_inventory_import_file <- function(path) {
-  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) NULL)
-  if (is.null(lines)) {
-    return(list(frame = NULL, report = NULL,
-                error = sprintf("cannot read %s", path)))
-  }
-  cops_inventory_import(lines)
-}

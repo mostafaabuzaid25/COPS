@@ -1681,6 +1681,8 @@ cops_read_inventory <- function(path = COPS_RACKS_PATH) {
   df
 }
 
+# SCALAR coerce: x[1] only — never apply to a column vector (recycles
+# and collapses it; same contract as cops_or_dash).
 cops_clean_scalar <- function(x, default = "") {
   if (is.null(x) || length(x) == 0 || is.na(x[1])) return(default)
   out <- trimws(as.character(x[1]))
@@ -4760,25 +4762,4 @@ cops_sel_events_csv <- function(events) {
           sep = ",")
   }, character(1))
   paste0(header, "\n", paste(rows, collapse = "\n"), "\n")
-}
-
-#' Export a node's SEL as CSV.
-#'
-#' Uses the merged snapshot by default; with --no-cache it collects live.
-cops_collect_sel_export <- function(node, use_cache = TRUE) {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-
-  if (isTRUE(use_cache)) {
-    cached <- cops_cached_sel(node)
-    if (!is.null(cached) && isTRUE(cached$ok)) {
-      return(list(ok = TRUE, data = list(
-        csv = cops_sel_events_csv(cached$data$events)
-      )))
-    }
-  }
-
-  res <- cops_svc_sel_read(node, use_cache = FALSE)
-  if (!isTRUE(res$ok)) return(res)
-  list(ok = TRUE, data = list(csv = cops_sel_events_csv(res$data$events)))
 }

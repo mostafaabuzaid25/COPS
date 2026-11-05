@@ -8,6 +8,9 @@
 # =============================================================================
 
 #' Safe string extraction: return default for NULL/empty/NA.
+#' SCALAR — reads x[1] only; never apply to a column vector (the result
+#' recycles over rows and collapses the column).  Element-wise paths use
+#' cops_rack_text_vec / vapply.
 cops_safe_or <- function(x, default = NA_character_) {
   if (is.null(x) || length(x) == 0L) return(as.character(default))
   if (is.list(x) && !is.null(x$value)) x <- x$value
