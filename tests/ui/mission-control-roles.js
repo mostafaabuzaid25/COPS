@@ -87,9 +87,9 @@ async function verifyWorkloads(page, context, principal, appearance) {
   await page.waitForFunction(()=>document.querySelectorAll('#workloads-workload_proc_table tbody tr td:first-child').length===4,null,{timeout:30000});
   const processRows=await page.locator('#workloads-workload_proc_table tbody tr').evaluateAll(rows=>rows.map(row=>[...row.querySelectorAll('td')].map(cell=>cell.textContent.trim())));
   const fields=await page.locator('#workloads-workload_proc_table th').allTextContents();
-  check(prefix+' process DOM preserves all existing source columns',['User','Node','PID','Command','CPU %','RSS','Runtime','Class','Workload','Policy'].every(name=>fields.map(x=>x.trim()).includes(name)),fields.join(' | '));
+  check(prefix+' process DOM preserves all existing source columns',['User','Node','Process','CPU %','RSS','Runtime','Class · Workload','Policy'].every(name=>fields.map(x=>x.trim()).includes(name)),fields.join(' | '));
   check(prefix+' Processes DOM exactly matches authorized API identities',JSON.stringify(processRows.map(row=>row[0]).sort())===JSON.stringify(expectedProcesses.slice().sort()),JSON.stringify(processRows.map(row=>row[0])));
-  check(prefix+' process row source values remain unchanged',processRows.some(row=>row[1]==='login01'&&row[2]==='4242'&&row[3]==='ollama'&&row[4]==='250%'&&row[5]==='8.0 GiB'&&row[7].includes('Possible AI workload')));
+  check(prefix+' process row source values remain unchanged',processRows.some(row=>row[1]==='login01'&&row[2].includes('ollama')&&row[2].includes('4242')&&row[3]==='250%'&&row[4]==='8.0 GiB'&&row[6].includes('Possible AI workload')));
   if(!revealed)check(prefix+' process DOM contains no source usernames',!/\b(alice|bob|carol)\b/i.test(await page.locator('#workloads-workload_proc_table').evaluate(el=>el.outerHTML)));
   await page.locator('#workloads-workload_proc_table button[data-cops-value="login01:4242"]').click();
   await page.waitForFunction(()=>document.getElementById('workloads-workload_proc_detail')?.textContent.includes('Process 4242 on login01'),null,{timeout:15000});

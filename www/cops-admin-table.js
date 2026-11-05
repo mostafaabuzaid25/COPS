@@ -7,7 +7,7 @@
 //   * column-visibility dropdown (data-priority honored at <=560px)
 //   * density toggle (comfortable/compact -> data-density attr)
 //   * named saved filters (localStorage, per table key)
-//   * row-actions "..." menu (>=3 inline actions collapse; first item is
+//   * row-actions "..." menu (>=2 inline actions collapse; first item is
 //     always "View details" when cfg.detailInput is set)
 //   * mobile card mode at <=560px via cfg.card(row) -> {title,status,
 //     freshness,fields[],primaryAction} with a full-screen detail sheet
@@ -315,15 +315,19 @@
     document.querySelectorAll('.cops-row-menu[open]').forEach(function (other) {
       if (other !== menu) closeRowMenu(other);
     });
-    list.classList.add('is-floating');
-    var cell = menu.closest('td');
-    if (cell) cell.classList.add('cops-row-menu-host');
-    menu.querySelector('summary').setAttribute('aria-expanded', 'true');
-    if (typeof list.showPopover === 'function') {
-      list.setAttribute('popover', 'manual');
-      try { list.showPopover(); }
-      catch (e) { list.removeAttribute('popover'); }
+    // Idempotent: setting .open queues a 'toggle' event that reaches this
+    // function a second time — a repeated showPopover() would throw and the
+    // old catch dropped the popover attribute, losing the top layer.
+    if (!list.classList.contains('is-floating')) {
+      list.classList.add('is-floating');
+      var cell = menu.closest('td');
+      if (cell) cell.classList.add('cops-row-menu-host');
+      if (typeof list.showPopover === 'function' && !list.matches(':popover-open')) {
+        list.setAttribute('popover', 'manual');
+        try { list.showPopover(); } catch (e) { /* already showing */ }
+      }
     }
+    menu.querySelector('summary').setAttribute('aria-expanded', 'true');
     positionRowMenu(menu);
   }
   function closeRowMenus() {
@@ -344,7 +348,7 @@
       menu.className = 'cops-row-menu';
       menu.innerHTML =
         '<summary class="btn btn-xs btn-default" aria-haspopup="menu" ' +
-          'aria-label="Row actions">&#8943;</summary>' +
+          'aria-expanded="false" aria-label="Row actions">&#8943;</summary>' +
         '<div class="cops-row-menu-list" role="menu"></div>';
       var list = menu.querySelector('.cops-row-menu-list');
       if (detailInput) {
@@ -388,12 +392,12 @@
     var idx = Array.prototype.indexOf.call(items, ev.target);
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
-      if (!menu.open) { menu.open = true; openRowMenu(menu); }
-      items[Math.min(items.length - 1, idx + 1)].focus();
+      if (!menu.open) menu.open = true;   // 'toggle' handler calls openRowMenu
+      items[(idx + 1) % items.length].focus();
     } else if (ev.key === 'ArrowUp') {
       ev.preventDefault();
-      if (!menu.open) { menu.open = true; openRowMenu(menu); }
-      items[idx < 0 ? items.length - 1 : Math.max(0, idx - 1)].focus();
+      if (!menu.open) menu.open = true;
+      items[idx <= 0 ? items.length - 1 : idx - 1].focus();
     } else if (ev.key === 'Escape') {
       closeRowMenu(menu, true);
     }

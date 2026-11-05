@@ -417,17 +417,17 @@ cops_main_app_ui <- function() {
 
     # Racks is the default operational view (rule 52).  Its shell is static
     # and cheap — it renders with KPI/card skeletons before data arrives.
-    tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui()),
+    tabPanel("Racks", value = "Racks", cops_racks_workspace_ui()),
 
     # Hidden tabs are uiOutput shells: bodies build on first activation,
     # never during the authenticated first paint.
     tabPanel("VMs", value = "VMs",
       tagList(uiOutput("vms_body"), cops_tab_loading("virtual machines"))),
 
-    tabPanel("CLUSTERS", value = "Slurm",
+    tabPanel("Clusters", value = "Slurm",
       tagList(uiOutput("slurm_body"), cops_tab_loading("clusters"))),
 
-    tabPanel("USERS & WORKLOADS", value = "Workloads",
+    tabPanel("Users & Workloads", value = "Workloads",
       tagList(uiOutput("workload_body"),
               cops_tab_loading("users & workloads"))),
 
@@ -441,13 +441,13 @@ cops_main_app_ui <- function() {
               cops_tab_loading("network topology"))
     ),
 
-    tabPanel(tagList("JOBS", tags$span(id = "cops-jobs-active-badge",
+    tabPanel(tagList("Jobs", tags$span(id = "cops-jobs-active-badge",
                                      class = "cops-jobs-active-badge")),
            value = "Jobs",
       tagList(uiOutput("jobs_view"), cops_tab_loading("jobs"))
     ),
 
-    tabPanel("DOCUMENTATION", value = "Documentation",
+    tabPanel("Documentation", value = "Documentation",
       div(style = "padding: 12px 14px;",
         div(class = "cops-docs-tab",
           tagList(uiOutput("docs_view"), cops_tab_loading("documentation")))

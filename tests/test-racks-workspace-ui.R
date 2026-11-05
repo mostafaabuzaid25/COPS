@@ -195,7 +195,7 @@ app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", war
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/racks.css", warn = FALSE), collapse = "\n")
 base_css <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
-expect(grepl('tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui())', app, fixed = TRUE),
+expect(grepl('tabPanel("Racks", value = "Racks", cops_racks_workspace_ui())', app, fixed = TRUE),
        "the main Racks tab must render the physical operations workspace")
 expect(grepl('"R/racks_workspace_ui.R"', sources, fixed = TRUE),
        "the rack workspace module must load in explicit source order")

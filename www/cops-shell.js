@@ -9,15 +9,24 @@
   if (window.__copsShellInit) return;
   window.__copsShellInit = true;
 
+  /* The shared menu contract covers both details.cops-menu and the
+     compact-viewport nav menu (details.cops-nav-menu) — same disclosure
+     shape, same keyboard/ARIA obligations. */
+  var MENU_SEL = 'details.cops-menu, details.cops-nav-menu';
+  var OPEN_MENU_SEL = 'details.cops-menu[open], details.cops-nav-menu[open]';
+  var ITEM_SEL = '.cops-menu-list button, .cops-menu-list a[href], ' +
+    '.cops-menu-list [tabindex], .cops-nav-menu-list a[href], ' +
+    '.cops-nav-menu-list [tabindex]';
+
   function menus() {
-    return document.querySelectorAll('details.cops-menu[open]');
+    return document.querySelectorAll(OPEN_MENU_SEL);
   }
 
   function closeMenu(menu, refocus) {
     if (!menu || !menu.open) return;
     menu.removeAttribute('open');
     if (refocus) {
-      var trigger = menu.querySelector('summary.cops-menu-trigger');
+      var trigger = menu.querySelector('summary');
       if (trigger) trigger.focus();
     }
   }
@@ -40,16 +49,25 @@
     });
   }, true);
 
-  /* Opening one menu closes the others; item activation dismisses. */
+  /* Opening one menu closes the others; item activation dismisses.  The
+     'toggle' event fires on both transitions, so aria-expanded is synced
+     here — covering programmatic closes too.  Item children are ordinary
+     Shiny buttons/links; decorate them with the menuitem role the
+     role="menu" parent contract requires. */
   document.addEventListener('toggle', function (ev) {
     var m = ev.target;
-    if (m instanceof HTMLElement && m.matches('details.cops-menu') && m.open) {
-      closeAll(m);
-    }
+    if (!(m instanceof HTMLElement) || !m.matches(MENU_SEL)) return;
+    var trigger = m.querySelector('summary');
+    if (trigger) trigger.setAttribute('aria-expanded', m.open ? 'true' : 'false');
+    if (!m.open) return;
+    closeAll(m);
+    m.querySelectorAll('.cops-menu-list > button, .cops-menu-list > a[href], ' +
+                       '.cops-nav-menu-list > a[href]')
+      .forEach(function (el) { el.setAttribute('role', 'menuitem'); });
   }, true);
 
   document.addEventListener('click', function (ev) {
-    var menu = ev.target.closest && ev.target.closest('details.cops-menu[open]');
+    var menu = ev.target.closest && ev.target.closest(OPEN_MENU_SEL);
     if (!menu) return;
     /* Clicks on actionable children (buttons/links/downloads) dismiss the
        menu AFTER the click dispatches so Shiny still receives the event.
@@ -57,7 +75,7 @@
        must not dismiss it mid-interaction. */
     if (menu.hasAttribute('data-cops-keep')) return;
     var actionable = ev.target.closest(
-      '.cops-menu-list button, .cops-menu-list a, .cops-menu-list input[type="submit"]');
+      '.cops-menu-list button, .cops-menu-list a, .cops-menu-list input[type="submit"], .cops-nav-menu-list a');
     if (actionable) {
       window.setTimeout(function () { closeMenu(menu, false); }, 0);
     }
@@ -65,7 +83,7 @@
 
   /* Keyboard: Escape closes + refocuses trigger; arrow keys rove items. */
   document.addEventListener('keydown', function (ev) {
-    var menu = ev.target.closest && ev.target.closest('details.cops-menu');
+    var menu = ev.target.closest && ev.target.closest(MENU_SEL);
     if (!menu) return;
     if (ev.key === 'Escape' && menu.open) {
       ev.preventDefault();
@@ -73,8 +91,7 @@
       return;
     }
     if (!menu.open || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp')) return;
-    var items = Array.prototype.slice.call(menu.querySelectorAll(
-      '.cops-menu-list button, .cops-menu-list a[href], .cops-menu-list [tabindex]'))
+    var items = Array.prototype.slice.call(menu.querySelectorAll(ITEM_SEL))
       .filter(function (el) { return !el.disabled && el.offsetParent !== null; });
     if (!items.length) return;
     ev.preventDefault();

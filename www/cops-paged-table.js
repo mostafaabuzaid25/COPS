@@ -936,16 +936,22 @@
                Math.floor((secs % 3600) / 60) + 'm'
              : secs >= 60 ? Math.floor(secs / 60) + 'm'
              : Math.floor(secs) + 's';
+      // Merged cells keep the row inside the 9-cell density budget:
+      // pid rides under the command; workload under the class pill.
+      var procCell = esc(s(r.comm, '')) +
+        (s(r.pid, '') ? ' <span class="cops-muted">(pid ' +
+         esc(s(r.pid)) + ')</span>' : '');
+      var clsCell = clsPill +
+        (s(r.workload, '') ? ' <span class="cops-muted">' +
+         esc(s(r.workload)) + '</span>' : '');
       return '<tr>' +
         '<td>' + userCell(r, ctl) + '</td>' +
         '<td>' + esc(s(r.node, '')) + '</td>' +
-        '<td>' + esc(s(r.pid, '')) + '</td>' +
-        '<td>' + esc(s(r.comm, '')) + '</td>' +
+        '<td>' + procCell + '</td>' +
         '<td>' + esc((Number(r.cpu_pct) || 0).toFixed(0)) + '%</td>' +
         '<td>' + esc(rss.toFixed(1)) + ' GiB</td>' +
         '<td>' + esc(rt) + '</td>' +
-        '<td>' + clsPill + '</td>' +
-        '<td>' + esc(s(r.workload, '—') || '—') + '</td>' +
+        '<td>' + clsCell + '</td>' +
         '<td>' + stPill + '</td>' +
         '<td><button type="button" class="btn btn-xs btn-default" ' +
           'data-cops-input="' + esc(ctl.cfg.detailInput) + '" ' +
@@ -1013,8 +1019,11 @@
         '<td>' + subject + '</td>' +
         '<td>' + esc(s(r.workload_label, '') || s(ev.workload, '—')) + '</td>' +
         '<td>' + measured + '</td>' +
-        '<td>' + esc(s(r.first_seen, '')) + '</td>' +
-        '<td>' + esc(dur) + '</td>' +
+        // First Seen carries duration as muted subordinate text — one
+        // merged cell keeps the row inside the 9-cell density budget.
+        '<td>' + esc(s(r.first_seen, '')) +
+          (dur !== '—' ? ' <span class="cops-muted">· ' +
+           esc(dur) + '</span>' : '') + '</td>' +
         '<td>' + pill(stLabel, stKind) + '</td>' +
         '<td class="cops-asset-row-actions"><div class="cops-asset-action-buttons">' +
           '<button type="button" class="btn btn-xs btn-default" ' +

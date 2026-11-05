@@ -459,17 +459,18 @@ cops_workload_server <- function(id, authenticated, session_user,
         profileInput = ns("workload_finding_profile"),
         emptyText = "No processes match this filter.",
         columns = list(
+          # pid rides inside the Process cell ("comm (pid N)") and
+          # workload inside Class — merged subordinate cells keep the
+          # row inside the 9-cell density budget.
           list(key = "user", label = "User", sort = "user"),
           list(key = "node", label = "Node", sort = "node"),
-          list(key = "pid", label = "PID", sort = "pid"),
-          list(key = "comm", label = "Command", sort = "comm"),
+          list(key = "comm", label = "Process", sort = "comm"),
           list(key = "cpu_pct", label = "CPU %", sort = "cpu_pct"),
           list(key = "rss_bytes", label = "RSS", sort = "rss_bytes"),
           list(key = "elapsed_s", label = "Runtime",
                sort = "elapsed_s"),
-          list(key = "classification", label = "Class",
+          list(key = "classification", label = "Class · Workload",
                sort = "classification"),
-          list(key = "workload", label = "Workload"),
           list(key = "finding_state", label = "Policy"),
           list(key = "view", label = "")),
         bindFilters = list(
@@ -570,9 +571,10 @@ cops_workload_server <- function(id, authenticated, session_user,
           list(key = "user", label = "Subject"),
           list(key = "workload_label", label = "Workload"),
           list(key = "measured", label = "Measured"),
+          # First Seen carries the duration alongside the timestamp —
+          # merged subordinate cell keeps the row inside 9 cells.
           list(key = "first_seen", label = "First Seen",
                sort = "first_seen"),
-          list(key = "duration", label = "Duration"),
           list(key = "state", label = "State"),
           list(key = "view", label = "")),
         bindFilters = list(

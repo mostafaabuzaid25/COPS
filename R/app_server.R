@@ -1494,8 +1494,6 @@ server <- function(input, output, session) {
         div(class = "cops-ds-kpi-grid",
           cops_ds_kpi("Physical racks", format(summary$racks, big.mark = ","),
                       "Configured rack enclosures", "info"),
-          cops_ds_kpi("Installed assets", format(summary$assets, big.mark = ","),
-                      sprintf("%s servers", format(summary$servers, big.mark = ",")), "neutral"),
           cops_ds_kpi("Occupied rack units", format(summary$used_ru, big.mark = ","),
                       if (is.finite(summary$capacity_percent)) sprintf("%.1f%% physical occupancy", summary$capacity_percent) else "No rack capacity",
                       "info"),
@@ -1513,11 +1511,6 @@ server <- function(input, output, session) {
                               format(summary$power_reporting, big.mark = ","),
                               format(summary$power_expected, big.mark = ",")),
                       if (is.finite(summary$power_coverage) && summary$power_coverage >= 80) "good" else "warn"),
-          cops_ds_kpi("Powered on", format(summary$powered_on, big.mark = ","),
-                      sprintf("%s explicitly off \u00b7 %s offline/no telemetry",
-                              format(summary$powered_off, big.mark = ","),
-                              format(summary$offline, big.mark = ",")),
-                      if (summary$offline > 0L) "warn" else "good"),
           cops_ds_kpi("Active placements", format(summary$active_placements, big.mark = ","),
                       "Jobs on resolved racked nodes", if (summary$active_placements > 0L) "info" else "neutral"),
           cops_ds_kpi("Vertical PDU bays",
@@ -4793,39 +4786,45 @@ server <- function(input, output, session) {
     capacity <- cops_cluster_capacity(nodes)
     memory_allocated_tb <- capacity$memory_allocated / 1024^2
     memory_total_tb <- capacity$memory_total / 1024^2
+    # Six decision signals at a glance; inventory breakdown and derived
+    # stats stay one click away in the Capacity detail disclosure —
+    # same 12 metrics, inside the density budget (Racks pattern).
     tagList(
-      cops_ds_kpi("Scheduler nodes", format(node_count, big.mark = ","),
-                  "Current selected scope", "info"),
-      cops_ds_kpi("Ready nodes", format(ready, big.mark = ","),
-                  "Scheduler-available or occupied", "good"),
-      cops_ds_kpi("Idle nodes", format(idle, big.mark = ","),
-                  "Immediately available", if (idle > 0L) "good" else "neutral"),
-      cops_ds_kpi("Allocated / mixed", format(busy, big.mark = ","),
-                  "Serving active placements", if (busy > 0L) "info" else "neutral"),
-      cops_ds_kpi("Needs attention", format(sum(attention), big.mark = ","),
-                  "Down, drained, failed, or unknown", if (any(attention)) "warn" else "good"),
-      cops_ds_kpi("Drained nodes", format(drained, big.mark = ","),
-                  "Drain flags in selected scope", if (drained > 0L) "warn" else "good"),
-      cops_ds_kpi("CPU allocation", cops_cluster_percent_label(capacity$cpu_percent),
-                  sprintf("%s / %s cores", format(capacity$cpu_allocated, big.mark = ",", trim = TRUE),
-                          format(capacity$cpu_total, big.mark = ",", trim = TRUE)),
-                  if (is.finite(capacity$cpu_percent) && capacity$cpu_percent >= 90) "warn" else "info"),
-      cops_ds_kpi("Memory allocation", cops_cluster_percent_label(capacity$memory_percent),
-                  if (capacity$memory_total > 0)
-                    sprintf("%.1f / %.1f TB", memory_allocated_tb, memory_total_tb) else "No scheduler memory totals",
-                  if (is.finite(capacity$memory_percent) && capacity$memory_percent >= 90) "warn" else "info"),
-      cops_ds_kpi("GPU allocation", cops_cluster_percent_label(capacity$gpu_percent),
-                  if (capacity$gpu_total > 0)
-                    sprintf("%s / %s GPUs", format(capacity$gpu_allocated, big.mark = ",", trim = TRUE),
-                            format(capacity$gpu_total, big.mark = ",", trim = TRUE)) else "No schedulable GPU inventory",
-                  if (is.finite(capacity$gpu_percent) && capacity$gpu_percent >= 90) "warn" else "neutral"),
-      cops_ds_kpi("Active jobs", format(job_count, big.mark = ","),
-                  sprintf("%s placements", format(placement_count, big.mark = ",")), if (job_count > 0L) "info" else "neutral"),
-      cops_ds_kpi("Active users", format(user_count, big.mark = ","),
-                  "Distinct scheduler identities", "neutral"),
-      cops_ds_kpi("Placement density",
-                  if (node_count > 0L) sprintf("%.2f", placement_count / node_count) else "0.00",
-                  "Job placements per node", "neutral")
+      cops_summary_strip(
+        cops_ds_kpi("Ready nodes", format(ready, big.mark = ","),
+                    "Scheduler-available or occupied", "good"),
+        cops_ds_kpi("Needs attention", format(sum(attention), big.mark = ","),
+                    "Down, drained, failed, or unknown", if (any(attention)) "warn" else "good"),
+        cops_ds_kpi("CPU allocation", cops_cluster_percent_label(capacity$cpu_percent),
+                    sprintf("%s / %s cores", format(capacity$cpu_allocated, big.mark = ",", trim = TRUE),
+                            format(capacity$cpu_total, big.mark = ",", trim = TRUE)),
+                    if (is.finite(capacity$cpu_percent) && capacity$cpu_percent >= 90) "warn" else "info"),
+        cops_ds_kpi("Memory allocation", cops_cluster_percent_label(capacity$memory_percent),
+                    if (capacity$memory_total > 0)
+                      sprintf("%.1f / %.1f TB", memory_allocated_tb, memory_total_tb) else "No scheduler memory totals",
+                    if (is.finite(capacity$memory_percent) && capacity$memory_percent >= 90) "warn" else "info"),
+        cops_ds_kpi("GPU allocation", cops_cluster_percent_label(capacity$gpu_percent),
+                    if (capacity$gpu_total > 0)
+                      sprintf("%s / %s GPUs", format(capacity$gpu_allocated, big.mark = ",", trim = TRUE),
+                              format(capacity$gpu_total, big.mark = ",", trim = TRUE)) else "No schedulable GPU inventory",
+                    if (is.finite(capacity$gpu_percent) && capacity$gpu_percent >= 90) "warn" else "neutral"),
+        cops_ds_kpi("Active jobs", format(job_count, big.mark = ","),
+                    sprintf("%s placements", format(placement_count, big.mark = ",")), if (job_count > 0L) "info" else "neutral")),
+      cops_disclosure("Capacity detail",
+        div(class = "cops-ds-kpi-grid",
+          cops_ds_kpi("Scheduler nodes", format(node_count, big.mark = ","),
+                      "Current selected scope", "info"),
+          cops_ds_kpi("Idle nodes", format(idle, big.mark = ","),
+                      "Immediately available", if (idle > 0L) "good" else "neutral"),
+          cops_ds_kpi("Allocated / mixed", format(busy, big.mark = ","),
+                      "Serving active placements", if (busy > 0L) "info" else "neutral"),
+          cops_ds_kpi("Drained nodes", format(drained, big.mark = ","),
+                      "Drain flags in selected scope", if (drained > 0L) "warn" else "good"),
+          cops_ds_kpi("Active users", format(user_count, big.mark = ","),
+                      "Distinct scheduler identities", "neutral"),
+          cops_ds_kpi("Placement density",
+                      if (node_count > 0L) sprintf("%.2f", placement_count / node_count) else "0.00",
+                      "Job placements per node", "neutral")))
     )
   })
 

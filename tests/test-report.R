@@ -153,7 +153,7 @@ assert(!grepl('downloadButton("export_report_btn"', report_ui, fixed = TRUE),
 assert(!grepl("cops_report_button(),", app, fixed = TRUE),
        "report controls must not remain in the application header")
 network_nav <- regexpr('tabPanel("Network Topology"', app, fixed = TRUE)[1L]
-documentation_nav <- regexpr('tabPanel("DOCUMENTATION"', app, fixed = TRUE)[1L]
+documentation_nav <- regexpr('tabPanel("Documentation"', app, fixed = TRUE)[1L]
 config_nav <- regexpr('tabPanel("Config"', app, fixed = TRUE)[1L]
 assert(network_nav > 0L && network_nav < documentation_nav &&
        documentation_nav < config_nav,

@@ -104,12 +104,12 @@ for (needle in c("docs.css", "docs.js", "documentation-assets", "docs_download")
   assert(grepl(needle, app, fixed = TRUE), paste("application wiring missing", needle))
 }
 jobs_nav <- regexpr('value = "Jobs"', app, fixed = TRUE)[1L]
-documentation_nav <- regexpr('tabPanel("DOCUMENTATION"', app, fixed = TRUE)[1L]
+documentation_nav <- regexpr('tabPanel("Documentation"', app, fixed = TRUE)[1L]
 config_nav <- regexpr('tabPanel("Config"', app, fixed = TRUE)[1L]
 assert(jobs_nav > 0L && jobs_nav < documentation_nav && documentation_nav < config_nav,
-       "Documentation must be a main navigation tab directly after JOBS")
-assert(!grepl('tabPanel("Documentation"', app, fixed = TRUE),
-       "Documentation must not remain restricted to the Config tabset")
+       "Documentation must be a main navigation tab directly after Jobs")
+assert(grepl('tabPanel("Documentation", value = "Documentation"', app, fixed = TRUE),
+       "Documentation must be a top-level tab, not nested in Config")
 
 cat(sprintf("documentation UI tests: OK (%d guides, %d categories)\n",
             length(docs), length(categories)))
