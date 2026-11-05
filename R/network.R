@@ -1051,78 +1051,6 @@ cops_network_findings <- function(nodes, interfaces, subnets, indexes = NULL) {
 # visNetwork graph preparation
 # ---------------------------------------------------------------------------
 
-cops_network_nodes_edges <- function(model) {
-  if (is.null(model) || length(model$subnets) == 0) return(NULL)
-
-  node_rows <- list(data.frame(
-    id = "__root__",
-    label = "Data Center",
-    group = "root",
-    title = "COPS Network",
-    value = 1,
-    shape = "box",
-    stringsAsFactors = FALSE
-  ))
-  edge_rows <- list()
-  seen_nodes <- new.env(parent = emptyenv())
-
-  for (key in names(model$subnets)) {
-    s <- model$subnets[[key]]
-    sid <- paste0("net:", key)
-    lab <- if (nzchar(s$network)) paste0(s$network, "/", s$prefix) else s$cidr
-    group <- cops_network_group(s$classification)
-    node_rows[[length(node_rows) + 1L]] <- data.frame(
-      id = sid,
-      label = lab,
-      group = group,
-      title = sprintf("%s<br>%s<br>Hosts: %d<br>Interfaces: %d", key, s$classification, s$node_count, s$interface_count),
-      value = sqrt(max(1, s$interface_count)),
-      shape = "dot",
-      stringsAsFactors = FALSE
-    )
-    edge_rows[[length(edge_rows) + 1L]] <- data.frame(
-      from = "__root__",
-      to = sid,
-      label = "",
-      title = "",
-      color = cops_network_color(group, alpha = 0.5),
-      arrows = "to",
-      stringsAsFactors = FALSE
-    )
-
-    for (i in s$interfaces) {
-      nid <- paste0("node:", i$hostname)
-      if (is.null(seen_nodes[[nid]])) {
-        seen_nodes[[nid]] <- TRUE
-        node_group <- if (i$node_profile %in% c("GPU", "gpu")) "gpu" else "cpu"
-        node_rows[[length(node_rows) + 1L]] <- data.frame(
-          id = nid,
-          label = i$hostname,
-          group = node_group,
-          title = sprintf("%s<br>%s<br>%s", i$hostname, i$cluster, i$rack),
-          value = 2,
-          shape = "box",
-          stringsAsFactors = FALSE
-        )
-      }
-      edge_rows[[length(edge_rows) + 1L]] <- data.frame(
-        from = sid,
-        to = nid,
-        label = i$interface,
-        title = sprintf("%s<br>%s<br>%s", i$interface, paste(i$ipv4, collapse = "<br>"), i$mac),
-        color = cops_network_color(group, alpha = 0.7),
-        arrows = "",
-        stringsAsFactors = FALSE
-      )
-    }
-  }
-
-  vis_nodes <- if (length(node_rows) > 0) do.call(rbind, node_rows) else data.frame()
-  vis_edges <- if (length(edge_rows) > 0) do.call(rbind, edge_rows) else data.frame()
-  rownames(vis_nodes) <- NULL
-  rownames(vis_edges) <- NULL
-  list(nodes = vis_nodes, edges = vis_edges)
-}
 
 cops_network_group <- function(classification) {
   switch(tolower(classification),
@@ -1161,8 +1089,4 @@ cops_network_color <- function(group, alpha = 1) {
     base
   }
 }
-
-# ---------------------------------------------------------------------------
-# Text report
-# ---------------------------------------------------------------------------
 

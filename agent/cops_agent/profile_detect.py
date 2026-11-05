@@ -58,7 +58,6 @@ PROFILE_MARKER = "/etc/cops-agent/profile"
 
 # DEPRECATED (config migration only): raw capacity is no longer the
 # storage classifier — occupied_bays / total_bays > 70% is (Part C).
-DEFAULT_STORAGE_MIN_TB = 15.0
 # Storage classification: strictly GREATER THAN this occupancy percent.
 DEFAULT_STORAGE_BAY_OCCUPANCY_PCT = 70.0
 

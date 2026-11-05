@@ -20,11 +20,6 @@ if (!exists("cops_safe_or", mode = "function")) {
 # Safe value extraction helpers (delegate to shared utils.R)
 # ---------------------------------------------------------------------------
 
-cops_rec_to_char <- function(x) {
-  if (is.null(x)) return("")
-  if (length(x) == 1 && is.atomic(x)) return(trimws(as.character(x)))
-  paste(capture.output(print(x)), collapse = "; ")
-}
 
 # Best-effort ISO 8601 timestamp for a node.
 cops_rec_ts <- function(node) {
@@ -410,40 +405,5 @@ cops_recommendations_build <- function(data) {
     recs <- recs[ord]
   }
   recs
-}
-
-#' Convert recommendations to a plain data frame.
-cops_recommendations_table <- function(recommendations) {
-  if (length(recommendations) == 0) {
-    return(data.frame(
-      severity = character(0), category = character(0), hostname = character(0),
-      finding = character(0), evidence = character(0), recommendation = character(0),
-      source = character(0), timestamp = character(0),
-      stringsAsFactors = FALSE
-    ))
-  }
-  data.frame(
-    severity = sapply(recommendations, function(r) cops_safe_or(r$severity, "")),
-    category = sapply(recommendations, function(r) cops_safe_or(r$category, "")),
-    hostname = sapply(recommendations, function(r) cops_safe_or(r$hostname, "")),
-    finding = sapply(recommendations, function(r) cops_safe_or(r$finding, "")),
-    evidence = sapply(recommendations, function(r) cops_rec_to_char(r$evidence)),
-    recommendation = sapply(recommendations, function(r) cops_safe_or(r$recommendation, "")),
-    source = sapply(recommendations, function(r) cops_safe_or(r$source, "")),
-    timestamp = sapply(recommendations, function(r) cops_safe_or(r$timestamp, "")),
-    stringsAsFactors = FALSE,
-    check.names = FALSE
-  )
-}
-
-# Simple HTML escaping.
-cops_rec_escape <- function(x) {
-  x <- as.character(x)
-  x <- gsub("&", "&amp;", x, fixed = TRUE)
-  x <- gsub("<", "&lt;", x, fixed = TRUE)
-  x <- gsub(">", "&gt;", x, fixed = TRUE)
-  x <- gsub('"', "&quot;", x, fixed = TRUE)
-  x <- gsub("'", "&#39;", x, fixed = TRUE)
-  x
 }
 

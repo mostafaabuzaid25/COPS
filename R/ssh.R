@@ -256,7 +256,3 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
 # for compute-node
 # telemetry.  These wrappers keep the fanout logic in one place.
 
-
-#' Run a single SSH command to one compute node.
-#'
-

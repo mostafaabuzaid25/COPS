@@ -16,7 +16,6 @@ from concurrent.futures import ThreadPoolExecutor
 from .util import b64, have, now_iso, run
 
 SSH_TIMEOUT = 240
-SLURM_TIMEOUT = 300
 
 # Same shell program the COPS SSH probe sends through ssh.  Kept static so the
 # node-side parsers in R/collect.R continue to work unchanged.

@@ -201,10 +201,6 @@ cops_progress_metric <- function(m, unit = "percent", max_value = 100,
           style = fill_style)))
 }
 
-cops_reading_kind <- function(value, warn, bad) {
-  if (!is.finite(value)) return("muted")
-  if (value >= bad) "bad" else if (value >= warn) "warn" else "good"
-}
 
 cops_progress_pair <- function(value, total, unit = NULL, digits = 0,
                               palette = "load") {
@@ -678,130 +674,6 @@ cops_tab_jobs <- function(node) {
 }
 
 # --- tab: GPU ---------------------------------------------------------------
-#' the track (not inside the fill), plus an optional status badge.
-#'
-#' This design ensures the value text is NEVER clipped regardless of fill
-#' width: the text is a sibling of the fill, positioned absolutely on the
-#' track.  The text uses a strong text-shadow for contrast against both the
-#' colored fill and the dark track background.
-cops_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
-                        digits = 0, palette = "load", badge = NULL,
-                        badge_kind = "neutral") {
-  if (!is.finite(value)) {
-    return(div(class = "cops-gpu-metric",
-      div(class = "cops-gpu-metric-head",
-        span(class = "cops-gpu-metric-label", label),
-        cops_pill("NO DATA", "muted")),
-      div(class = "cops-gpu-bar-track cops-gpu-bar-empty",
-        span(class = "cops-gpu-bar-text cops-gpu-bar-text-muted", "—"))))
-  }
-  pct <- max(0, min(100, value / max_value * 100))
-  tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
-    "bad"
-  } else if (pct >= 75) "warn" else "good"
-  val_text <- cops_fmt_num(value, unit, digits)
-  max_text <- cops_fmt_num(max_value, unit, 0)
-  fill_style <- sprintf("width: %.1f%%;", pct)
-  fill_style <- paste0(fill_style, cops_progress_fill_style(pct / 100))
-  div(class = "cops-gpu-metric",
-    div(class = "cops-gpu-metric-head",
-      span(class = "cops-gpu-metric-label", label),
-      if (!is.null(badge)) cops_pill(badge, badge_kind) else NULL),
-    div(class = "cops-gpu-bar-track", role = "progressbar",
-        `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
-        `aria-valuemax` = max_value,
-      div(class = paste("cops-gpu-bar-fill", paste0("cops-meter-", tone)),
-          style = fill_style),
-      span(class = "cops-gpu-bar-text", val_text),
-      span(class = "cops-gpu-bar-max", max_text)))
-}
-
-
-#' Build a visual GPU card diagram (top-down PCB view).
-#'
-#' Renders a CSS-based diagram showing:
-#'   - GPU die in the center (colored by utilization, shows temp)
-#'   - VRAM modules around the die (colored by memory usage)
-#'   - Fan indicator (animated rotation based on fan speed)
-#'   - PCIe gold fingers at the bottom
-#'   - Power connector
-#'
-#' All components have hover tooltips with live values.
-cops_gpu_diagram <- function(d, util, mem_util, temp, fan, power, power_limit,
-                            mem_used, mem_total, pstate) {
-  # Non-finite readings stay NA so tones mute and tooltips print "--"
-  # rather than claiming a 0% measurement.
-  util_pct <- if (is.finite(util)) max(0, min(100, util)) else NA_real_
-  mem_pct <- if (is.finite(mem_util)) max(0, min(100, mem_util)) else NA_real_
-  fan_pct <- if (is.finite(fan)) max(0, min(100, fan)) else NA_real_
-  temp_val <- if (is.finite(temp)) temp else NA
-
-  # Die color based on utilization
-  die_tone <- if (!is.finite(util_pct)) "muted"
-    else if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
-    if (util_pct > 0) "good" else "muted"
-  # Temp color
-  temp_tone <- if (!is.finite(temp_val)) "muted"
-    else if (temp_val >= 85) "bad" else if (temp_val >= 70) "warn" else "good"
-  # Memory module color
-  mem_tone <- if (!is.finite(mem_pct)) "muted"
-    else if (mem_pct >= 90) "bad" else if (mem_pct >= 70) "warn" else
-    if (mem_pct > 0) "neutral" else "muted"
-
-  # Fan animation duration: faster spin = higher fan speed
-  # 0% = stopped (no animation), 100% = 0.8s per rotation
-  fan_duration <- if (is.finite(fan_pct) && fan_pct > 0)
-    sprintf("%.1fs", 3.0 - (fan_pct / 100) * 2.2) else "0s"
-
-  # Number of VRAM modules (typically 6-12 on server GPUs)
-  n_vram <- 8
-
-  div(class = "cops-gpu-diagram",
-    div(class = "cops-gpu-diagram-label",
-      sprintf("GPU %s  %s", cops_or_dash(d$index), cops_or_dash(d$brand))),
-    div(class = "cops-gpu-pcb",
-      # VRAM modules around the die
-      div(class = "cops-gpu-vram-row",
-        lapply(1:n_vram, function(i) {
-          div(class = paste("cops-gpu-vram-mod", paste0("cops-diag-", mem_tone)),
-              title = sprintf("VRAM: %s / %s MB (%s)",
-                              cops_fmt_num(mem_used, "MB", 0),
-                              cops_fmt_num(mem_total, "MB", 0),
-                              if (is.finite(mem_pct)) sprintf("%.0f%%", mem_pct) else "--"))
-        })
-      ),
-      # GPU die (center)
-      div(class = paste("cops-gpu-die", paste0("cops-diag-", die_tone)),
-          title = sprintf("Utilization: %s  Temp: %s  P-state: %s",
-                          if (is.finite(util_pct)) sprintf("%.0f%%", util_pct) else "--",
-                          cops_fmt_num(temp_val, "C", 0), cops_or_dash(pstate)),
-        div(class = "cops-gpu-die-label", "GPU"),
-        div(class = "cops-gpu-die-util", if (is.finite(util)) sprintf("%.0f%%", util) else "--"),
-        div(class = paste("cops-gpu-die-temp", paste0("cops-diag-text-", temp_tone)),
-            if (is.finite(temp_val)) sprintf("%sC", round(temp_val)) else "--")),
-      # Fan
-      div(class = "cops-gpu-fan-wrap",
-        title = sprintf("Fan: %s%%", if (is.finite(fan)) round(fan) else "--"),
-        div(class = "cops-gpu-fan",
-            style = sprintf("--fan-duration: %s", fan_duration),
-          div(class = "cops-gpu-fan-blade"),
-          div(class = "cops-gpu-fan-blade cops-gpu-fan-blade-2"),
-          div(class = "cops-gpu-fan-blade cops-gpu-fan-blade-3"),
-          div(class = "cops-gpu-fan-hub"))),
-      # Power connector
-      div(class = paste("cops-gpu-power-conn",
-                        paste0("cops-diag-",
-                          if (is.finite(power) && is.finite(power_limit) && power_limit > 0 && power / power_limit >= 0.9) "bad"
-                          else if (is.finite(power) && power > 0) "good" else "muted")),
-          title = sprintf("Power: %s / %s W", cops_fmt_num(power, "W", 0),
-                          cops_fmt_num(power_limit, "W", 0)),
-        span(class = "cops-gpu-power-label", "PWR")),
-      # PCIe fingers
-      div(class = "cops-gpu-pcie", title = cops_or_dash(d$pci, "PCIe slot"),
-        lapply(1:5, function(i) div(class = "cops-gpu-pcie-finger")))
-    )
-  )
-}
 
 #' Build a visual CPU diagram showing cores as a grid.
 #'
@@ -894,20 +766,6 @@ cops_cpu_diagram <- function(node) {
         temp_tone) else NULL
     )
   )
-}
-
-#' Derive a GPU status badge from utilization and state.
-cops_gpu_state_badge <- function(util, mem_util, pstate) {
-  if (is.finite(util) && util > 0) {
-    return(list(text = "BUSY", kind = "good"))
-  }
-  if (is.finite(mem_util) && mem_util > 0) {
-    return(list(text = "ACTIVE", kind = "neutral"))
-  }
-  if (!is.null(pstate) && nzchar(pstate) && !identical(pstate, "P0")) {
-    return(list(text = "IDLE", kind = "muted"))
-  }
-  list(text = "AVAILABLE", kind = "good")
 }
 
 

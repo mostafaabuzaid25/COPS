@@ -307,15 +307,6 @@ cops_rect <- function(x, y, w, h, rx = 4, fill = "var(--cops-bg-3)", stroke = "v
                    class = class)
 }
 
-cops_arc_path <- function(cx, cy, r, start_deg, end_deg, large = 0, sweep = 1) {
-  to_rad <- function(d) d * pi / 180
-  x1 <- cx + r * cos(to_rad(start_deg))
-  y1 <- cy - r * sin(to_rad(start_deg))
-  x2 <- cx + r * cos(to_rad(end_deg))
-  y2 <- cy - r * sin(to_rad(end_deg))
-  sprintf("M %.2f %.2f A %.2f %.2f 0 %d %d %.2f %.2f", x1, y1, r, r, large, sweep, x2, y2)
-}
-
 
 # ---------------------------------------------------------------------------
 # Component blocks

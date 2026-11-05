@@ -143,47 +143,6 @@ cops_network_main_ui <- function() {
 # Helpers for the redesigned topology infographic
 # ---------------------------------------------------------------------------
 
-cops_net_findings_map <- function(model) {
-  # The model now carries a precomputed, O(1) findings map. Use it if available.
-  if (!is.null(model$findings_by_subnet)) return(model$findings_by_subnet)
-
-  # Fallback for older models without the precomputed map: build a minimal map
-  # from the indexed maps (first subnet per IP / host:interface only).
-  if (!is.null(model$findings) && length(model$findings) > 0) {
-    idx <- list(ip_to_first_subnet = list(), hostiface_to_first_subnet = list())
-    if (!is.null(model$ip_to_subnets)) {
-      for (ip in names(model$ip_to_subnets)) {
-        vals <- model$ip_to_subnets[[ip]]
-        if (length(vals) > 0) idx$ip_to_first_subnet[[ip]] <- vals[1]
-      }
-    }
-    if (!is.null(model$hostiface_to_subnets)) {
-      for (hif in names(model$hostiface_to_subnets)) {
-        vals <- model$hostiface_to_subnets[[hif]]
-        if (length(vals) > 0) idx$hostiface_to_first_subnet[[hif]] <- vals[1]
-      }
-    }
-    return(cops_network_findings_index(model$findings, idx)$by_subnet)
-  }
-
-  list()
-}
-
-cops_net_status <- function(findings, zone_name) {
-  c <- findings$critical %||% 0L
-  w <- findings$warning %||% 0L
-  i <- findings$info %||% 0L
-  if (c > 0)       return(list(text = "Critical", kind = "bad", color = "#F03E3E"))
-  if (w > 0)       return(list(text = "Warning", kind = "warn", color = "#F5A300"))
-  if (i > 0)       return(list(text = "Info", kind = "neutral", color = "#4DABF7"))
-  if (zone_name == "unknown") return(list(text = "Classification Required", kind = "warn", color = "#F5A300"))
-  return(list(text = "Healthy", kind = "good", color = "#2FB344"))
-}
-
-cops_net_format_cidr <- function(s) {
-  if (identical(s$family, "ipv6")) return(s$cidr)
-  if (nzchar(cops_net_or(s$network, ""))) paste0(s$network, "/", s$prefix) else s$cidr
-}
 
 # ---------------------------------------------------------------------------
 # Render the network infographic as a wide, interactive SVG + HTML card map.

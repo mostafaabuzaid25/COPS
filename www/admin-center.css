@@ -632,7 +632,6 @@
     text-transform: uppercase;
     color: var(--cops-ds-text-mute);
   }
-  .cops-admin-dt tbody td.dt-empty::before { content: none; }
   .cops-admin-dt tbody tr > td:first-child {
     padding-bottom: 6px;
     font-weight: 600;

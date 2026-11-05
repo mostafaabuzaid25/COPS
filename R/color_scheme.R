@@ -797,5 +797,3 @@ cops_profile_color <- function(profile) {
   COPS_PROFILE_COLOURS[[t]]
 }
 
-#' @deprecated Use cops_profile_color().
-

@@ -79,12 +79,6 @@
   --cops-ds-maintenance:#b475f1;
   --cops-ds-off:        #4a5260;
 
-  /* Lifecycle / retirement ------------------------------------------------- */
-  --cops-ds-retire-candidate:    #e0b030;
-  --cops-ds-retire-recommended:  #e87040;
-  --cops-ds-retire-approved:     #b450e0;
-  --cops-ds-retire-in-progress:  #5ab0e8;
-  --cops-ds-retire-completed:    #2fb46d;
 }
 
 /* ==========================================================================
@@ -182,11 +176,6 @@
 .cops-ds-pill.neutral     { background: var(--cops-ds-surface-3); color: var(--cops-ds-text-dim); border-color: var(--cops-ds-border-2); }
 .cops-ds-pill.unknown     { background: var(--cops-ds-surface-3); color: var(--cops-ds-unknown); border-color: var(--cops-ds-border-3); }
 .cops-ds-pill.off         { background: var(--cops-ds-surface-3); color: var(--cops-ds-text-mute); border-color: var(--cops-ds-border-2); }
-.cops-ds-pill.retire-candidate { background: rgba(224,176,48,0.15); color: var(--cops-ds-retire-candidate); border-color: rgba(224,176,48,0.4); }
-.cops-ds-pill.retire-recommended { background: rgba(232,112,64,0.15); color: var(--cops-ds-retire-recommended); border-color: rgba(232,112,64,0.4); }
-.cops-ds-pill.retire-approved { background: rgba(180,80,224,0.15); color: var(--cops-ds-retire-approved); border-color: rgba(180,80,224,0.4); }
-.cops-ds-pill.retire-in-progress { background: rgba(90,176,232,0.15); color: var(--cops-ds-retire-in-progress); border-color: rgba(90,176,232,0.4); }
-.cops-ds-pill.retire-completed { background: rgba(47,180,109,0.15); color: var(--cops-ds-retire-completed); border-color: rgba(47,180,109,0.4); }
 
 /* ==========================================================================
    Progress bars

@@ -440,14 +440,6 @@ cops_detail_dimm <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 # Drive detail
 # ---------------------------------------------------------------------------
 
-cops_drive_state_pill <- function(state) {
-  st <- tolower(cops_or_empty(state, "unknown"))
-  if (st %in% c("running", "ok", "in_sync", "online", "active", "good")) return(cops_pill(toupper(st), "good"))
-  if (st %in% c("rebuilding", "degraded", "predictive", "foreign")) return(cops_pill(toupper(st), "warn"))
-  if (st %in% c("failed", "fault", "missing", "offline")) return(cops_pill(toupper(st), "bad"))
-  cops_pill(toupper(st), "muted")
-}
-
 
 # ---------------------------------------------------------------------------
 # PSU detail

@@ -1707,20 +1707,6 @@ cops_service_key <- function() {
   trimws(key)
 }
 
-#' Raw HMAC key shared with bin/cops-api for actor assertions
-#' (COPS_ACTOR_KEY_FILE > site$actor_key_file > the documented default).
-cops_actor_key <- function() {
-  path <- Sys.getenv("COPS_ACTOR_KEY_FILE", "")
-  if (!nzchar(path)) {
-    path <- tryCatch(cops_site()$actor_key_file, error = function(e) "")
-  }
-  if (!nzchar(path)) path <- "/etc/cops-hpc-ops/actor.key"
-  key <- tryCatch(
-    paste(readLines(path, warn = FALSE), collapse = ""),
-    error = function(e) "")
-  trimws(key)
-}
-
 
 cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
                                 base = NULL, payload = NULL) {

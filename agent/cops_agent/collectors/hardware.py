@@ -35,10 +35,6 @@ HARDWARE_CAPABILITIES = (
 # reports — there is no out-of-band fallback they could escalate to.
 STATE_AVAILABLE = "available"
 STATE_NOT_SUPPORTED = "not_supported"
-STATE_DEVICE_MISSING = "device_missing"
-STATE_PERMISSION_DENIED = "permission_denied"
-STATE_TOOL_MISSING = "tool_missing"
-STATE_TIMEOUT = "timeout"
 STATE_COMMAND_FAILED = "command_failed"
 
 

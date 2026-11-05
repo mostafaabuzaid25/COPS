@@ -59,16 +59,6 @@ cops_auth_check_mode <- function(operation = "login") {
 # Break-glass
 # -----------------------------------------------------------------------------
 
-cops_breakglass_secret <- function() {
-  env <- Sys.getenv("COPS_BREAKGLASS_SECRET", "")
-  if (!nzchar(env)) {
-    # The break-glass secret is operator-managed configuration.  Tests set
-    # COPS_BREAKGLASS_SECRET explicitly; there is no implicit default.
-    stop("Break-glass secret not configured")
-  }
-  env
-}
-
 
 # -----------------------------------------------------------------------------
 # Authentication provider selection (cas | local)
