@@ -204,7 +204,7 @@ cops_cluster_display <- function(name) {
   if (is.na(nm) || !nzchar(nm)) return("")
   clusters <- cops_load_clusters()$clusters
   if (is.null(clusters) || !length(clusters)) return(nm)
-  nm <- unname(nm)
+  nm <- trimws(unname(nm))
   for (cl in clusters) {
     if (as.character(cl$name %||% "")[1] == nm) {
       return(cops_or_dash(cl$public_name, nm))
@@ -509,9 +509,10 @@ cops_cluster_exporter <- function(cluster) {
          else cops_load_clusters()
   cl <- NULL
   # Cluster args arrive from snapshot data (e.g. data$nodes[[n]]$cluster)
-  # and can carry a names attribute — identical() would reject a named
-  # "pioneer" while printing identically.  == ignores attributes.
-  cname <- unname(as.character(cluster %||% "")[1])
+  # and can carry a names attribute or surrounding whitespace — both
+  # print as "pioneer" yet fail a strict comparison.  unname + trimws
+  # normalizes before matching.
+  cname <- trimws(unname(as.character(cluster %||% "")[1]))
   for (c in (cfg$clusters %||% list())) {
     if (cname == as.character(c$name %||% "")[1]) { cl <- c; break }
   }
@@ -538,7 +539,7 @@ cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
   ep <- cops_cluster_exporter(cluster)
   if (!nzchar(ep$host)) {
     return(list(ok = FALSE,
-                output = sprintf("Cluster '%s' has no exporter host", cluster)))
+                output = sprintf("Cluster '%s' has no exporter host", encodeString(cluster, quote = "'"))))
   }
   token <- cops_exporter_token()
   if (!nzchar(token)) {
@@ -564,7 +565,7 @@ cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
 cops_exporter_slurm_nodes <- function(cluster) {
   ep <- cops_cluster_exporter(cluster)
   if (!nzchar(ep$host)) {
-    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", encodeString(cluster, quote = "'"))))
   }
   token <- cops_exporter_token()
   url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/nodes", ep$port)
@@ -1128,7 +1129,7 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
 cops_exporter_slurm_job_detail <- function(cluster, jobid) {
   ep <- cops_cluster_exporter(cluster)
   if (is.null(ep) || !nzchar(ep$host)) {
-    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", encodeString(cluster, quote = "'"))))
   }
   url <- cops_agent_url_for_host(ep$host, sprintf(
     "/api/v1/slurm/jobs/%s",
@@ -1141,7 +1142,7 @@ cops_exporter_slurm_job_detail <- function(cluster, jobid) {
 cops_exporter_slurm_job_script <- function(cluster, jobid) {
   ep <- cops_cluster_exporter(cluster)
   if (is.null(ep) || !nzchar(ep$host)) {
-    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", encodeString(cluster, quote = "'"))))
   }
   token <- cops_exporter_token()
   if (!nzchar(token)) {
@@ -2362,7 +2363,7 @@ cops_exporter_slurm_action_start <- function(cluster, node, action,
   ep <- cops_cluster_exporter(cluster)
   if (!nzchar(ep$host)) {
     return(list(ok = FALSE,
-                output = sprintf("Cluster '%s' has no exporter host", cluster)))
+                output = sprintf("Cluster '%s' has no exporter host", encodeString(cluster, quote = "'"))))
   }
   token <- cops_exporter_token()
   if (!nzchar(token)) {
@@ -2431,7 +2432,7 @@ cops_slurm_confirm_state_start <- function(node, timeout = 30L) {
   if (!nzchar(ep$host)) {
     return(list(started = FALSE,
                 result = list(ok = FALSE, state = "",
-                              reason = sprintf("Cluster '%s' has no exporter host", cluster))))
+                              reason = sprintf("Cluster '%s' has no exporter host", encodeString(cluster, quote = "'")))))
   }
   token <- cops_exporter_token()
   url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/nodes", ep$port)

@@ -452,6 +452,8 @@ assign("COPS_CLUSTERS_CFG", list(clusters = list(
   list(name = "legacy", head_node = "legacy-head"))), envir = .GlobalEnv)
 ep <- cops_cluster_exporter(c(cluster = "alpha"))
 expect_equal(ep$host, "alpha-head", "named cluster arg must resolve its login node")
+ep <- cops_cluster_exporter(" alpha ")
+expect_equal(ep$host, "alpha-head", "whitespace-padded cluster arg must resolve")
 ep <- cops_cluster_exporter("legacy")
 expect_equal(ep$host, "legacy-head", "plain cluster arg still resolves")
 ep <- cops_cluster_exporter(c(x = "nope"))
