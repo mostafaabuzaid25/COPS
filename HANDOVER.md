@@ -2036,6 +2036,29 @@ Rscript --vanilla tests/test-power-safety.R
 Rscript --vanilla tests/test-docs.R
 ```
 
+### Production deployment — 2026-11-04 23:30 EST, cops-mgm1
+
+User-authorized deploy onto `cops-mgm1` (the active prod node; mgm2/3
+carry checkouts but no shiny unit — untouched).  Method per the Oct-25
+procedure: hash-compared the full `R/`+`www/`+`app.R` surface between
+`/opt/COPS` and HEAD — exactly 6 files diverged — then installed
+candidates with rollback copies at
+`/var/backups/cops/manual-20261104-233014/`:
+
+`R/http_api.R`, `R/api/routes_users.R`, `R/api/routes_workloads.R`,
+`R/workload_policy.R`, `R/services/workload_service.R`,
+`www/cops-paged-table.js` — all sha256-verified == `95c9f2d2`.
+
+`systemctl restart cops-hpc-ops-shiny` → PID 3591284, active, listening
+127.0.0.1:3838, clean journal (benign loadcmp/locale warnings only).
+Smoke: login 200; served `cops-paged-table.js` hash == deployed;
+anonymous `/api/v1/assets`+`/api/v1/metrics` → 401 with `X-Request-Id`/
+`no-store`/`nosniff`; deployed source contains `scoped_latest` +
+`not_implemented`; tunnel + edge (python3 :443 → 200) healthy.
+Residual observations: `R/identity_correlation.R` orphaned on prod
+(unreferenced at HEAD, left in place); `www/brand/*` absent on prod
+(pre-existing).  Stage dir `/tmp/cops-deploy-stage` removed.
+
 ### REST auth-policy parity + API hardening (2026-11-04, on e04f55a0, uncommitted)
 
 Multi-agent handoff.  Files owned/changed by this pass — disjoint from
