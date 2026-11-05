@@ -2125,6 +2125,20 @@ old-terminal purged / fresh-terminal kept / open-kept / repeat-pass
 zero.  Same-class gap noted, not fixed (low volume): `profile_jobs`
 (50 rows) has no purge path either.
 
+Job-drawer "no exporter host" fix (`7b2ff1e1`, same session): the
+banner was a lookup failure, not a config problem — pioneer's
+clusters.json entry (`head_node: hpcmaster1`) resolved correctly
+standalone, endpoint healthy (200/15ms).  Root cause: `identical()`
+in `cops_cluster_exporter` (and `cops_cluster_display`) rejected
+cluster args carrying a `names` attribute — snapshot values
+(`data$nodes[[n]]$cluster` via `cops_or_dash`'s `as.character`)
+arrive named, print identically, compare FALSE → `host=""` →
+"Cluster 'pioneer' has no exporter host" on every live sbatch fetch.
+Switched to `==` + `unname()`; regression in `test-collection.R`
+covers named/plain/missing args.  Deployed all 3 nodes
+(sha256 `72972415`), restart clean.  Reopen a pioneer job drawer to
+see live sbatch detail/script from `hpcmaster1:3835`.
+
 Registry cleanup (operator-authorized, 2026-11-05 ~04:40Z): deleted
 **10 dead tombstone rows** from `agent-registry.sqlite` — the 4
 `merged` stubs behind hpc5–8 (`node-985ca329/-d5f49480/-672ebd76/
