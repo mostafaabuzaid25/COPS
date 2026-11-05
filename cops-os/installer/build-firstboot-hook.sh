@@ -79,6 +79,9 @@ install -m0644 /root/cops-os-pkg/plan.json /etc/cops/plan.json
 sh /root/cops-os-pkg/installer/branding/apply-branding.sh --restart-proxy || true
 systemctl daemon-reload
 systemctl enable cops-firstboot.service || true
+# fully-up ordering makes a plain start safe: converge immediately so a
+# fresh node reaches READY/AWAITING_TEMPLATE without a second boot.
+systemctl start cops-firstboot.service || true
 /usr/local/libexec/cops-firstboot || true
 FTR
 } > "$OUT"
