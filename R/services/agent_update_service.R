@@ -1538,10 +1538,46 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL,
 #' DISPATCHED forever.  Evidence-first ordering makes heartbeat-proved
 #' assets free, so the asset cap is sized for a fleet fanout: the
 #' wall-clock budget remains the real guard on dead-agent stalls.
+#' Terminal update_jobs rows are the mirror ledger that survives every
+#' jobs-table purge by design — but unbounded growth is its own defect.
+#' Bounded delete of terminal rows older than the jobs-journal
+#' retention window; open (non-terminal) rows are never touched.
+#' Hourly throttle: the reconcile tick can run every ~2 min, and the
+#' granularity here is days.
+.cops_update_jobs_retention_last <- NULL
+
+cops_update_jobs_retention <- function(con, days = NULL, batch = 500L) {
+  if (is.null(con)) return(invisible(0L))
+  now <- Sys.time()
+  last <- .cops_update_jobs_retention_last
+  if (!is.null(last) &&
+      as.numeric(difftime(now, last, units = "secs")) < 3600)
+    return(invisible(0L))
+  .cops_update_jobs_retention_last <<- now
+  days <- days %||% (if (exists("COPS_JOBS_JOURNAL_MAX_AGE_DAYS"))
+    COPS_JOBS_JOURNAL_MAX_AGE_DAYS else 30L)
+  cutoff <- format(now - days * 86400, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
+  terminal <- paste(sprintf("'%s'", AGENT_UPDATE_TERMINAL), collapse = ",")
+  purged <- 0L
+  repeat {
+    n <- tryCatch(cops_registry_exec(con, sprintf(
+      "DELETE FROM update_jobs WHERE job_id IN (
+         SELECT job_id FROM update_jobs WHERE state IN (%s)
+           AND COALESCE(finished_at, created_at) < ?
+         LIMIT %d)", terminal, batch), list(cutoff)),
+      error = function(e) -1L)
+    if (!isTRUE(n > 0L)) break
+    purged <- purged + n
+    if (n < batch) break
+  }
+  invisible(purged)
+}
+
 cops_agent_update_jobs_reconcile <- function(max_assets = 200L,
                                              budget_s = 120L) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
+  tryCatch(cops_update_jobs_retention(con), error = function(e) NULL)
   # FIFO by oldest open job per asset — an unordered DISTINCT returns the
   # same 32 rows every pass, so beyond-cap assets starve forever.
   open <- tryCatch(cops_registry_query(con, sprintf(

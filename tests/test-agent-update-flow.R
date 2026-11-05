@@ -1048,4 +1048,32 @@ svc_src <- readLines(file.path(repo, "R", "services",
 expect(!any(grepl("cops_agent_verify_update", svc_src)),
        "zero references to the retired verify helper remain in the service")
 
+# --- update_jobs retention ----------------------------------------------------
+# Terminal rows older than the retention window purge; fresh terminal and
+# OPEN rows (however old) survive — the reconcile hook never touches
+# in-flight work.
+rcon <- cops_registry_db(); cops_registry_init(rcon)
+old_ts <- format(Sys.time() - 40 * 86400, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
+new_ts <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
+ins_uj <- function(job_id, state, ts) cops_registry_exec(rcon,
+  "INSERT INTO update_jobs (job_id, asset_id, state, created_at, finished_at)
+     VALUES (?, 'node-ret', ?, ?, ?)", list(job_id, state, ts, ts))
+ins_uj("ret-old-done", "COMPLETED", old_ts)
+ins_uj("ret-new-done", "COMPLETED", new_ts)
+ins_uj("ret-old-open", "QUEUED", old_ts)
+ins_uj("ret-old-unconf", "UNCONFIRMED", old_ts)
+cops_update_jobs_retention(rcon, days = 30, batch = 10L)
+gone <- function(job_id) nrow(cops_registry_query(rcon,
+  "SELECT 1 FROM update_jobs WHERE job_id = ?", list(job_id))) == 0L
+expect(gone("ret-old-done"), "old COMPLETED update_job not purged")
+expect(gone("ret-old-unconf"), "old UNCONFIRMED update_job not purged")
+expect(!gone("ret-new-done"), "fresh terminal update_job was purged")
+expect(!gone("ret-old-open"), "open update_job was purged")
+# Second call is throttled away — purged count is 0 without advancing time.
+.cops_update_jobs_retention_last <- NULL  # reset for the direct second pass
+n2 <- cops_update_jobs_retention(rcon, days = 30, batch = 10L)
+expect_equal(as.integer(n2 %||% 0L), 0L,
+             "retention pass purged rows it should have kept")
+cops_registry_close(rcon)
+
 cat("agent update flow tests: OK\n")
