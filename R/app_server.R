@@ -727,7 +727,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("overview")
   rack_page <- reactiveVal(1)
-  rack_page_size <- reactiveVal(8L)
+  rack_page_size <- reactiveVal(4L)
   rack_pdu_trigger <- reactiveVal(0)
   rack_pdu_selected <- reactiveVal(NULL)
 
@@ -1548,7 +1548,7 @@ server <- function(input, output, session) {
 
   observeEvent(input$rack_page_size, {
     page_size <- suppressWarnings(as.integer(input$rack_page_size))
-    if (is.na(page_size) || !page_size %in% c(2L, 4L, 6L, 8L)) page_size <- 8L
+    if (is.na(page_size) || !page_size %in% c(2L, 4L, 6L, 8L)) page_size <- 4L
     if (!identical(page_size, rack_page_size())) {
       rack_page_size(page_size)
       rack_page(1)
@@ -2126,8 +2126,10 @@ server <- function(input, output, session) {
     } else NULL
 
     per_page <- suppressWarnings(as.integer(rack_page_size()))
-    if (!is.finite(per_page) || per_page < 1L) per_page <- 8L
-    rows <- min(2L, per_page)
+    if (!is.finite(per_page) || per_page < 1L) per_page <- 4L
+    # One balanced row: the panel body scrolls horizontally when the page
+    # outgrows the viewport, so racks never stack vertically.
+    rows <- 1L
     cols <- max(1L, as.integer(ceiling(per_page / rows)))
     overview <- identical(rack_mode(), "overview")
     wrap_class <- paste("cops-rack-view-wrap cops-rack-view-balanced",

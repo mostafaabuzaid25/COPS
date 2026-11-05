@@ -186,8 +186,9 @@ for (id in c("racks_kpis", "mode_buttons", "rack_search", "rack_page_size",
 expect(!grepl("rack_rows", workspace, fixed = TRUE) &&
        all(vapply(c("2", "4", "6", "8"), function(size)
          grepl(sprintf('value="%s"', size), workspace, fixed = TRUE), logical(1))) &&
-       grepl("Balanced in 2 rows", workspace, fixed = TRUE),
-       "rack layout must offer 2/4/6/8 page sizes and no row toggle")
+       grepl('value="4" selected', workspace, fixed = TRUE) &&
+       grepl("Balanced in one row", workspace, fixed = TRUE),
+       "rack layout must offer 2/4/6/8 page sizes, default to 4, and no row toggle")
 
 app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE),
                readLines("R/cache.R", warn = FALSE)), collapse = "\n")
@@ -203,14 +204,14 @@ expect(grepl('"racks.css"', app, fixed = TRUE) &&
        "the rack workspace stylesheet ships in the deferred manifest with a stable content fingerprint")
 expect(grepl("#racks_kpis", css, fixed = TRUE) && grepl("cops-rack-view-tab-groups", css, fixed = TRUE),
        "rack styling must cover the Shiny KPI wrapper and grouped view tabs")
-expect(grepl('rack_page_size <- reactiveVal(8L)', app, fixed = TRUE) &&
+expect(grepl('rack_page_size <- reactiveVal(4L)', app, fixed = TRUE) &&
        grepl('c(2L, 4L, 6L, 8L)', app, fixed = TRUE) &&
-       grepl('rows <- min(2L, per_page)', app, fixed = TRUE) &&
+       grepl('rows <- 1L', app, fixed = TRUE) &&
        grepl("cops-rack-view-balanced", app, fixed = TRUE) &&
        grepl("minmax(380px, 450px)", app, fixed = TRUE) &&
        grepl("min-width: 380px", css, fixed = TRUE) &&
        grepl("max-width: 450px", css, fixed = TRUE),
-       "rack cards must default to eight and balance every supported page size across two rows")
+       "rack cards must default to four and lay out every supported page size in one balanced row")
 expect(grepl(".cops-rack-grid .cops-slot-hostname", base_css, fixed = TRUE) &&
        grepl("text-overflow: clip", base_css, fixed = TRUE),
        "rack hostnames must use the non-truncating label style")
