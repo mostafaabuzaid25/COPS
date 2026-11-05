@@ -2286,3 +2286,16 @@ Start with:
 7. provider-specific docs (`slurm.md`, `ipmi.md`, `gpu.md`)
 
 Historical changelog/review documents can describe older SSH-era designs and should be read as history, not as current runtime truth.
+
+## 2026-11-05 — cluster-exporter hardening round 2 + latent cops_or_dash crash
+
+- `49942385` — `cops_cluster_exporter`/`cops_cluster_display` now
+  `unname()+trimws()` cluster args (snapshot fields can carry whitespace
+  that prints identically). All 6 "no exporter host" emit sites render
+  the raw arg via `encodeString()` so hidden chars are visible in the
+  banner itself if resolution still fails.
+- `f1846398` — `workload_ui.R:765` latent crash: 3-arg `cops_or_dash`
+  (helper takes 2). Pre-existing since `83aa1045`; fired on failed
+  userdir opens.
+- Both deployed to mgm1/2/3 (hash-verified), shiny restarted clean —
+  login 200, zero errors on new PID.
