@@ -29,19 +29,7 @@ For the exact execution model and command matrix, start with [`docs/data-acquisi
 
 ## Architecture
 
-```text
-Browser
-   |
-   v
-<COPS_FND>  (HTTPS access only)
-   |
-   v
-<COPS_MGMT> (Shiny + orchestration + merge/cache + agent API client)
-   |
-   +-- HTTP --> node agent -------------> local Linux commands
-   +-- HTTP --> Slurm head agent --------> local Slurm CLI
-   +-- HTTP --> node agent hw API -------> OS-native + out-of-band IPMI
-```
+![Request path](docs/infographics/readme-request-path.svg)
 
 The frontend host is not a compute jump host and does not run collectors.
 
@@ -49,30 +37,9 @@ The frontend host is not a compute jump host and does not run collectors.
 
 COPS still relies on native Linux and Slurm tools. The difference is where they run.
 
-Old model:
+![Collection transports](docs/infographics/readme-transports.svg)
 
-```text
-COPS -> SSH -> node -> command
-```
-
-Current default:
-
-```text
-COPS -> HTTP API -> local exporter -> local command / kernel file
-```
-
-For Slurm:
-
-```text
-COPS -> HTTP API -> head exporter -> local sinfo/scontrol/squeue/sacct
-```
-
-For hardware:
-
-```text
-COPS service -> BMC binding + credential profile -> FreeIPMI adapter
-            -> remote IPMI 2.0 LAN -> target BMC
-```
+The retired SSH collector path (`COPS -> SSH -> node -> command`) is deleted — `cops-collect --ssh`/`--ipmi` refuse with a retirement error. Hardware evidence reaches COPS through the BMC binding + credential profile into the FreeIPMI adapter over remote IPMI 2.0 LAN.
 
 ## Data collection
 
@@ -155,12 +122,7 @@ The Development branch does **not yet** have a production SNMP provider for swit
 
 The intended provider model is:
 
-```text
-NodeProvider     -> node agent HTTP(S)
-SlurmProvider    -> head-node agent HTTP
-HardwareProvider -> agent /api/v1/hardware/* (out-of-band per node)
-SnmpProvider     -> switches / PDUs / UPSs / environmental devices
-```
+![Provider model](docs/infographics/readme-providers.svg)
 
 Do not document switch/PDU SNMP polling as implemented until the provider exists in code and tests.
 

@@ -45,74 +45,53 @@ The frontend is intentionally outside the collection path. Compromise or outage 
 
 ## Hardware acquisition model
 
-```
-ONLINE HOST
+![Hardware acquisition model](infographics/architecture-acquisition.svg)
 
-    COPS (<COPS_MGMT>)
-       |
-       v  HTTPS/mTLS
-    Target Agent API  (GET /api/v1/hardware/<capability>)
-       |
-       +-- OS-native collectors  (/proc, /sys, DMI, lscpu, lsblk, hwmon, nvidia-smi, ...)
-       |
-OOB BMC COLLECTION (management-side, FreeIPMI)
-                  |
-                  +-- ipmi-sensors / ipmi-sel / ipmi-fru / ipmi-chassis
-                  +-- ipmi-dcmi / bmc-info / ipmipower --stat
-                  +-- remote IPMI 2.0 LAN → bound BMC endpoint
+**Offline host:** no Target Agent → telemetry/hardware honestly unavailable
+(never an OOB fallback). The OOB control plane may still be AVAILABLE:
+verified BMC endpoint + credential profile + `oob.*` permission → explicit
+operator action only.
 
-OFFLINE HOST
+**OOB control plane** (explicit, audited, journaled): user action →
+capability/authorization (`oob.*` permissions) → `CopsOobProvider`
+(`R/services/oob_service.R`) → FreeIPMI tools over remote IPMI 2.0 LAN
+(allowlisted ops only) → BMC — chassis power status/on/off/reset/cycle,
+SEL list/elist/info/clear, SOL info/activate/deactivate.
 
-    no Target Agent
-       -> telemetry/hardware honestly unavailable (never an OOB fallback)
-       -> the OOB CONTROL PLANE may still be AVAILABLE:
-          verified BMC endpoint + credential profile + oob.* permission
-          -> explicit operator action only
+Server-class assets additionally expose OPEN BMC / VNC CONSOLE as two
+distinct console session types inside the shared COPS noVNC popup:
 
-OOB CONTROL PLANE (explicit, audited, journaled)
+- `bmc_web` = Xvfb + Chromium → `https://<verified-bmc>/` + x11vnc (the
+  BMC's own web UI embedded in the popup)
+- `vnc` = native VNC client (vncviewer) on the management host → the
+  BMC's real VNC endpoint → Xvfb → x11vnc → websockify → noVNC popup.
+  The VNC password resolves server-side from the bound credential
+  profile into a per-session 0600 password file — it never reaches the
+  browser (noVNC is presentation only). Requires an explicit
+  `vnc{enabled,port,password}` profile block — never vendor-inferred —
+  and never an alias for `bmc_web`. Operator paste (Shift+Insert /
+  PASTE TEXT) is xdotool keystroke injection into the session's own X
+  display, not the VNC clipboard protocol.
 
-    User action
-       -> capability/authorization (oob.* permissions)
-       -> CopsOobProvider  (R/services/oob_service.R)
-       -> FreeIPMI tools over remote IPMI 2.0 LAN   (allowlisted ops only)
-       -> BMC
-          +-- chassis power status/on/off/reset/cycle
-          +-- sel list / elist / info / clear
-          +-- sol info / activate / deactivate
+Session keys are node + console_type, so BMC Web and VNC coexist on the
+same asset; popup titles carry the type label.
 
-    Server-class assets additionally expose OPEN BMC / VNC CONSOLE as two
-    distinct console session types inside the shared COPS noVNC popup:
-       bmc_web = Xvfb + Chromium -> https://<verified-bmc>/ + x11vnc
-                 (the BMC's own web UI embedded in the popup)
-       vnc     = native VNC client (vncviewer) on the management host ->
-                 the BMC's real VNC endpoint -> Xvfb -> x11vnc ->
-                 websockify -> noVNC popup.  The VNC password resolves
-                 server-side from the bound credential profile into a
-                 per-session 0600 password file — it never reaches the
-                 browser (noVNC is presentation only).  Requires an
-                 explicit vnc{enabled,port,password} profile block —
-                 never vendor-inferred — and never an alias for bmc_web.
-                 Operator paste (Shift+Insert / PASTE TEXT) is xdotool
-                 keystroke injection into the session's own X display,
-                 not the VNC clipboard protocol.
-    Session keys are node + console_type, so BMC Web and VNC coexist on
-    the same asset; popup titles carry the type label.
+Capability dependencies are split per tier:
 
-    Capability dependencies are split per tier:
-       BMC web console           = verified endpoint + console permission
-       VNC console               = verified endpoint + console permission
-                                   + explicit VNC credential profile
-       FreeIPMI power/SEL/SOL   = verified endpoint + credential + permission
-    `cops_oob_capabilities()` reports each capability's availability and
-    reason (endpoint_missing / credential_missing / vnc_not_configured /
-    vnc_disabled / vnc_port_missing / vnc_password_missing /
-    vnc_client_missing / provider_missing / permission_denied); the
-    Maintenance UI renders
-    the Out-of-Band Management section for every server-class asset with
-    disabled controls + reasons — capabilities are never silently hidden.
-    User-facing capability surfaces are declared in
-    R/capability_registry.R and enforced by tests/test-capability-registry.R.
-```
+| Capability | Requires |
+|---|---|
+| BMC web console | verified endpoint + console permission |
+| VNC console | verified endpoint + console permission + explicit VNC credential profile |
+| FreeIPMI power/SEL/SOL | verified endpoint + credential + permission |
+
+`cops_oob_capabilities()` reports each capability's availability and
+reason (`endpoint_missing` / `credential_missing` / `vnc_not_configured` /
+`vnc_disabled` / `vnc_port_missing` / `vnc_password_missing` /
+`vnc_client_missing` / `provider_missing` / `permission_denied`); the
+Maintenance UI renders the Out-of-Band Management section for every
+server-class asset with disabled controls + reasons — capabilities are
+never silently hidden. User-facing capability surfaces are declared in
+`R/capability_registry.R` and enforced by `tests/test-capability-registry.R`.
 
 Retired transports — **removed, not fallback**: Redfish, network
 IPMI telemetry over raw `ipmitool -H` argv, management-side
@@ -221,14 +200,7 @@ Node/agent unreachability and stale telemetry suppress dependent service checks 
 SNMP infrastructure polling is implemented as a dedicated management-side
 collector, kept strictly separate from the node agent:
 
-```text
-snmp_assets.csv + snmp_creds.json (credential refs)
-  -> bin/cops-snmp-poll (per-asset, cadence class fast/normal/slow)
-  -> cops_snmp_poll_asset() in R/services/snmp_service.R
-  -> vendor profile (config/snmp_profiles/*.yml) selects OIDs + tables
-  -> R/snmp_normalize.R normalizes into provenance-bearing metrics/events
-  -> per-asset snapshots + PDU drawer in the Racks view
-```
+![SNMP infrastructure polling](infographics/architecture-snmp.svg)
 
 - Only infrastructure device classes are eligible (`pdu`, `switch`,
   `router`, `fabric`, `ups`, `environmental`, `cooling`, `rack_sensor`,

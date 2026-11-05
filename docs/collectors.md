@@ -67,10 +67,7 @@ The exporter may locally read `/proc`, `/sys`, and DMI files and execute bounded
 
 That is the architectural distinction:
 
-```text
-old: COPS -> SSH -> node -> command
-new: COPS -> HTTP API -> exporter -> local command
-```
+![Transport: SSH retired, HTTP API](infographics/collectors-transport.svg)
 
 ## HTTP collection failure behavior
 

@@ -9,11 +9,7 @@ the existing local `sendmail` interface.
 
 Every notification flows through the same pipeline:
 
-```text
-event → normalize → classify → incident → feed/rule match
-      → suppression / cooldown / escalation / priority
-      → render (HTML + plain text) → outbox → sendmail → audit
-```
+![Notification pipeline](infographics/notifications-pipeline.svg)
 
 - **Event sources** — merged snapshot diffs (including Slurm state changes),
   the watched-service cache, audit and operator action events, workload-policy

@@ -24,10 +24,7 @@ membership never moves an individual's score.
 
 ## Incident lifecycle
 
-```
-detected (pending) → under_review → confirmed | dismissed
-confirmed → appealed → upheld | overturned → closed | resolved
-```
+![Incident lifecycle](infographics/reputation-lifecycle.svg)
 
 Only **confirmed** incidents move credits. Raw detection events, dry-run
 or suppressed findings, unverified signatures, and unattributed telemetry

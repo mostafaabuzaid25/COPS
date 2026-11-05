@@ -9,11 +9,7 @@ identity, chassis status, sensors/SDR, FRU, SEL, DCMI power, power state —
 is produced by the management-side FreeIPMI collector talking remote IPMI
 2.0 LAN directly to each asset's bound BMC endpoint.
 
-```text
-COPS service → authorization/policy → BMC binding resolution
-            → credential profile resolution → CopsFreeIpmiAdapter
-            → out-of-band management network → target BMC
-```
+![Out-of-band BMC chain](infographics/ipmi-oob-chain.svg)
 
 Nothing routes through a managed node, its OS, Slurm, or the Target
 Agent.  The Target Agent still serves OS/workload telemetry; it has **no

@@ -8,6 +8,8 @@ GPU telemetry uses the same verified-HTTPS Target Agent architecture as ordinary
 
 Normal GPU monitoring does not require COPS to open an SSH session to the node.
 
+![GPU telemetry collection](infographics/gpu-collection.svg)
+
 See [Data Acquisition and Command Execution](data-acquisition.md) for the complete transport/command model.
 
 ## Collection
