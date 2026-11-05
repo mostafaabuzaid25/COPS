@@ -60,7 +60,8 @@ def firmware_reference(value):
 
 
 def prepare(iso, sha256, workspace, vnc_port, qemu=None,
-            firmware_code=None, firmware_vars_template=None, answer_image=None):
+            firmware_code=None, firmware_vars_template=None, answer_image=None,
+            allow_host_net=False):
     """Validate all launch inputs without creating files or starting a VM."""
     image = safe_path(iso)
     work = safe_path(workspace)
@@ -116,7 +117,8 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None,
             "-qmp", f"unix:{work / 'qmp.sock'},server=on,wait=off",
             "-drive", f"file={work / 'disk.raw'},format=raw,if=virtio",
             "-drive", f"file={image},media=cdrom,readonly=on", "-boot", "d",
-            "-netdev", "user,id=isolated,restrict=on", "-device", "virtio-net-pci,netdev=isolated",
+            "-netdev", "user,id=isolated,restrict=off" if allow_host_net else "user,id=isolated,restrict=on",
+            "-device", "virtio-net-pci,netdev=isolated",
             "-monitor", "none", "-serial", f"file:{work / 'serial.log'}"]
     if firmware:
         argv.extend(["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware['code']['path']}",

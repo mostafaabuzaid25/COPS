@@ -73,7 +73,8 @@ def cmd_install(args):
     plan = prepare(args.iso, args.sha256, args.workspace, args.vnc_port,
                    firmware_code=args.firmware_code,
                    firmware_vars_template=args.firmware_vars_template,
-                   answer_image=args.answer_image)
+                   answer_image=args.answer_image,
+                   allow_host_net=args.allow_host_net)
     plan = start(plan)
     powered_off = wait_poweroff(args.workspace)
     print(json.dumps({"console_ready": plan["console_ready"],
@@ -139,6 +140,8 @@ def main():
     install.add_argument("--firmware-code", required=True)
     install.add_argument("--firmware-vars-template", required=True)
     install.add_argument("--answer-image", required=True)
+    install.add_argument("--allow-host-net", action="store_true",
+                         help="slirp restrict=off — required when answer.toml fetches the first-boot hook from-url (10.0.2.2)")
 
     boot = sub.add_parser("boot")
     boot.add_argument("--workspace", required=True)
