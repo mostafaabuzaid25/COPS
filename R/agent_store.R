@@ -2658,13 +2658,23 @@ cops_agent_set_group <- function(asset_id, group, actor = "operator") {
   list(ok = TRUE, asset_id = aid, group = grp)
 }
 
-#' Group vocabulary for assignment pickers — union of configured groups
-#' (clusters.json) and groups already in use on assets.  Sorted, deduped.
+#' Group vocabulary for assignment pickers — the SAME entries the
+#' Hardware chassis groups table renders (clusters.json), labelled by
+#' public_name and keyed by the internal `name` that joins node$cluster
+#' to the group record.  Groups already assigned on assets but not yet
+#' configured follow, labelled by their raw name.
 cops_group_choices <- function() {
   cfg <- tryCatch(cops_load_clusters(), error = function(e) NULL)
-  cfg_names <- names(cfg$clusters %||% list())
-  in_use <- tryCatch(cops_asset_clusters(), error = function(e) character(0))
-  sort(unique(c(cfg_names, in_use)))
+  cls <- cfg$clusters %||% list()
+  vals <- vapply(cls, function(cl) cops_or_dash(cl$name, ""), character(1))
+  labs <- vapply(cls, function(cl) cops_or_dash(cl$public_name, ""),
+                 character(1))
+  keep <- nzchar(vals)
+  vals <- vals[keep]; labs <- labs[keep]
+  names(vals) <- ifelse(nzchar(labs), labs, vals)
+  in_use <- setdiff(tryCatch(cops_asset_clusters(),
+                             error = function(e) character(0)), vals)
+  c(vals, sort(in_use))
 }
 
 #' Resolve an asset's group state by hostname — used by the layout modal

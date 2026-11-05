@@ -616,7 +616,7 @@ cops_load_local_racks <- function(path) {
       bmc_ip = as.character(db_frame$bmc_ip),
       bmc_user = as.character(db_frame$bmc_user),
       bmc_check = as.character(db_frame$bmc_check),
-      cluster = as.character(cops_or_dash(db_frame$cluster, "")),
+      cluster = cops_rack_text_vec(db_frame$cluster),
       line_no = seq_len(nrow(db_frame)),
       stringsAsFactors = FALSE)
     parsed$kind <- cops_kind_from_profile_vec(parsed$profile,
