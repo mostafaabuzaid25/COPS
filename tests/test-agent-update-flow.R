@@ -618,6 +618,12 @@ cops_registry_upsert_asset(list(
   agent_id = "agent-skip",
   installed_version = "1.1.0.dev15", status = "inventory_only",
   last_seen = iso()))
+# Ghost record — a cluster-level identity row that never enrolled: no
+# installed build, never heartbeated, status 'stale'.  It must never be
+# dispatched (the node-72956ae3 class: 'no agent route' on every sweep).
+cops_registry_upsert_asset(list(
+  asset_id = "node-ghost", agent_id = "cluster",
+  status = "stale"))
 
 calls <- character(0)
 clean_flags <- logical(0)
@@ -642,15 +648,19 @@ expect(is.list(res) && identical(res$state, "waiting"),
        "the engine parent goes waiting on heartbeat-verified children")
 expect(!"node-skip" %in% calls,
        "an inventory_only asset is never dispatched")
+expect(!"node-ghost" %in% calls,
+       "a never-enrolled ghost row is never dispatched")
 expect(all(c("node-good", "node-two", "node-alias", "node-noca") %in%
              calls),
        "every agent-bearing asset dispatches — no policy/version skips")
 expect(all(clean_flags),
        "Update-All dispatches a clean reprovision to every asset")
-expect_equal(as.integer(res$result$skipped %||% 0L), 1L,
-             "the unreachable class is the only skip")
+expect_equal(as.integer(res$result$skipped %||% 0L), 2L,
+             "ineligible + never-enrolled classes are the only skips")
 expect_equal(as.integer(res$result$by_reason$status_ineligible %||% 0L),
              1L, "the skip reason names the surviving exclusion class")
+expect_equal(as.integer(res$result$by_reason$never_enrolled %||% 0L),
+             1L, "ghost rows report never_enrolled, not a dispatch failure")
 
 # A legacy upd-all-* journal row reports INTERRUPTED — the spawn path is
 # gone, so a 'running' row can only be a dead worker.

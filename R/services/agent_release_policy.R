@@ -98,18 +98,26 @@ cops_update_eligibility <- function(asset, version, release_channel,
 # instead of materializing a data.frame per row.  Same reason order as
 # the scalar contract.
 .cops_update_eligibility_vec <- function(agent_id, status,
-                                         installed_version, version) {
+                                         installed_version, version,
+                                         last_seen = NULL) {
   n <- max(length(agent_id), length(status),
            length(installed_version), 1L)
   take <- function(x) rep_len(as.character(x %||% ""), n)
-  agid <- take(agent_id)
-  st <- tolower(take(status))
+  agid <- take(agent_id); agid[is.na(agid) | agid == "NA"] <- ""
+  st <- tolower(take(status)); st[is.na(st) | st == "na"] <- ""
+  iv <- take(installed_version); iv[is.na(iv) | iv == "NA"] <- ""
+  seen <- take(last_seen); seen[is.na(seen) | seen == "NA"] <- ""
   reason <- rep("ok", n)
   set <- function(mask, value) {
     pending <- reason == "ok"
     reason[pending & mask] <<- value
   }
   set(is.na(agid) | !nzchar(agid), "no_agent")
+  # A row that never enrolled — no installed build AND never heartbeated
+  # — can never accept an update whatever its status label says (ghost
+  # records land here: status 'stale' with an agent_id that names a
+  # cluster-level identity, not a node agent).
+  set(!nzchar(iv) & !nzchar(seen), "never_enrolled")
   set(st %in% c("enrollment_pending", "inventory_only", "slurm_only"),
       "status_ineligible")
   list(eligible = reason == "ok", reason = reason)
@@ -157,7 +165,7 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
     el <- .cops_update_eligibility_vec(
       agent_id = col("agent_id"), status = col("status"),
       installed_version = col("installed_version"),
-      version = version)
+      version = version, last_seen = col("last_seen"))
     # Channel pin: a stored channel that is set and != release_channel
     # excludes the row from the sweep.  Reachability reasons
     # (no_agent/status_ineligible) win — a row already excluded keeps its
