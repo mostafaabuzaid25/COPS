@@ -224,6 +224,9 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
 
   ldap_ok <- FALSE
   ldap_rec <- NULL
+  # Function-scope: the stale-fallback below reads `existing` even when
+  # directory sync is disabled or the config call itself failed.
+  existing <- NULL
   dcfg <- tryCatch(cops_directory_cfg(), error = function(e) NULL)
   if (!is.null(dcfg) && isTRUE(dcfg$enabled)) {
     existing <- cops_user_get(network_id = username)
