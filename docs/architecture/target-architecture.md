@@ -101,11 +101,11 @@ intent on reduced lab resources. See `cops-os/scripts/kvm_lab.py`.
 Host conversion is applied to the lab node by the versioned
 `cops-os/installer/branding/apply-branding.sh` patch set: "COPS OS"
 title/version slot, canonical Brand Kit v1.1 logo/mark/favicon assets
-(vendored by `sync-brandkit.sh`), forced dark theme retuned to kit
-tokens, a `/cops/` pveproxy route serving `cops-os/host-console/` — a
-host-level status page backed by the live PVE API that stays available
-while service containers are down. All patches are idempotent with
-`.cops-orig` backups; upstream attribution is kept.
+(vendored by `sync-brandkit.sh`), and a forced dark theme retuned to
+kit tokens. All patches are idempotent with `.cops-orig` backups;
+upstream attribution is kept. Shell branding only — the standard PVE
+navigation is left untouched (an earlier `/cops/` host-console page
+and header button were retired).
 `cops-os/firstboot/cops-firstboot.py` converges the host toward the
 allocation intent on every boot (systemd unit; AWAITING_TEMPLATE until
 an LXC template exists), including container destroy/recreate cycles

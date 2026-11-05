@@ -105,6 +105,7 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None,
     if type(vnc_port) is not int or not 5900 <= vnc_port <= 65535:
         raise ValueError("VNC port must be between 5900 and 65535")
     with socket.socket() as reservation:
+        reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         reservation.bind(("127.0.0.1", vnc_port))
     if not os.access("/dev/kvm", os.R_OK | os.W_OK):
         raise ValueError("/dev/kvm must be readable and writable")
