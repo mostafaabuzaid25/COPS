@@ -20,11 +20,11 @@ import re
 import sys
 
 SERVICES = (
-    ("core", 100, 4, 8192, 16, ("configuration",)),
-    ("database", 110, 2, 4096, 8, ("database",)),
-    ("telemetry", 120, 2, 4096, 8, ("telemetry",)),
-    ("workers", 130, 2, 2048, 8, ("worker-state",)),
-    ("ai", 140, 4, 8192, 16, ("models", "cache", "index")),
+    ("core", 100, 4, 8192, 24, ("configuration",)),
+    ("database", 110, 2, 4096, 16, ("database",)),
+    ("telemetry", 120, 2, 4096, 16, ("telemetry",)),
+    ("workers", 130, 2, 2048, 12, ("worker-state",)),
+    ("ai", 140, 4, 8192, 32, ("models", "cache", "index")),
     ("gateway", 150, 2, 1024, 8, ("certificates",)),
 )
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
@@ -38,7 +38,9 @@ VOLUME_PATHS = {
     ("ai", "cache"): "/var/lib/cops-ai/cache",
     ("ai", "index"): "/var/lib/cops-ai/index",
 }
-DEFAULT_PERSISTENT_GIB = {"ai": 64}
+# Spec capacity table (docs/architecture/cops-os-1.0-design.md §5) — starting
+# points; persistent_gib overrides adjust after inspecting real data volume.
+DEFAULT_PERSISTENT_GIB = {"database": 100, "telemetry": 200, "ai": 100}
 AI_MODES = ("local-fast", "cpu", "remote")
 # NVIDIA control nodes every GPU-capable LXC needs; compute devices
 # (/dev/nvidiaN) are enumerated on the host at dispatch and must match the

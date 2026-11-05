@@ -2,6 +2,12 @@
 
 Target release: 1.0.0. Current status: pre-Alpha; no COPS OS ISO or LXC installation evidence. Upstream Proxmox KVM/UEFI installer boot is observed.
 
+The complete product specification (15 sections: topology, six LXC service
+roles, networking, storage, AI, branding, ISO lifecycle, HA, backup/upgrade,
+repository layout, roadmap, acceptance criteria) is incorporated as
+[cops-os-1.0-design.md](cops-os-1.0-design.md). This file keeps the
+implementation-boundary view — what exists now versus what is planned.
+
 ## Preserve the application and engine
 
 COPS currently uses SQLite through R DBI/RSQLite and Python sqlite3. Preserve
