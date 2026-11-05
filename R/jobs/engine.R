@@ -918,9 +918,9 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
   cfg <- cops_jobs_cfg()
   if (is.null(batch)) batch <- cfg$retention_batch
   terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
-  # Terminal children of a STILL-ACTIVE parent must survive the purge —
-  # they are the parent's rollup input; deleting them orphans the parent
-  # in running/waiting/cancelling forever.
+  # Terminal rows purge regardless of parent state — a live parent keeps
+  # at least one non-terminal child for its rollup; childless parents get
+  # a post-delete refresh (mirror resync or cancel seal).
   purg <- cops_jobs_purgeable_where(terminal)
   purged <- 0L
   repeat {
@@ -934,13 +934,18 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
     if (n < batch) break
   }
   repeat {
+    victims <- tryCatch(DBI::dbGetQuery(con, sprintf(
+      "SELECT j.id, j.parent_job_id FROM jobs j WHERE %s LIMIT %d",
+      purg, batch)), error = function(e) NULL)
+    if (is.null(victims) || !nrow(victims)) break
     n <- tryCatch(DBI::dbExecute(con, sprintf(
-      "DELETE FROM jobs WHERE id IN (
-         SELECT j.id FROM jobs j WHERE %s
-         LIMIT %d)", purg, batch)), error = function(e) {
-      cops_swallow_log("job clear jobs purge", e); -1L })
+      "DELETE FROM jobs WHERE id IN (%s)",
+      paste(DBI::dbQuoteString(con, victims$id), collapse = ","))),
+      error = function(e) {
+        cops_swallow_log("job clear jobs purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
+    cops_jobs_refresh_parents(con, victims$parent_job_id)
     if (n < batch) break
   }
   repeat {
@@ -985,15 +990,20 @@ cops_jobs_retention <- function(con) {
     if (n < batch) break
   }
   repeat {
-    n <- tryCatch(DBI::dbExecute(con, sprintf(
-      "DELETE FROM jobs WHERE id IN (
-         SELECT j.id FROM jobs j WHERE %s
+    victims <- tryCatch(DBI::dbGetQuery(con, sprintf(
+      "SELECT j.id, j.parent_job_id FROM jobs j WHERE %s
          AND COALESCE(j.completed_at, j.finished_at, j.updated_at) < ?
-         LIMIT %d)", cops_jobs_purgeable_where(terminal), batch),
-      list(job_cut)), error = function(e) {
-      cops_swallow_log("job retention jobs purge", e); -1L })
+         LIMIT %d", cops_jobs_purgeable_where(terminal), batch),
+      list(job_cut)), error = function(e) NULL)
+    if (is.null(victims) || !nrow(victims)) break
+    n <- tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM jobs WHERE id IN (%s)",
+      paste(DBI::dbQuoteString(con, victims$id), collapse = ","))),
+      error = function(e) {
+        cops_swallow_log("job retention jobs purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
+    cops_jobs_refresh_parents(con, victims$parent_job_id)
     if (n < batch) break
   }
   # Orphaned events (job row already purged) — bounded too.

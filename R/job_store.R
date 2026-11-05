@@ -465,17 +465,31 @@ cops_job_active_for <- function(type, target, jobs = NULL) {
 COPS_JOBS_JOURNAL_KEEP      <- 500L
 COPS_JOBS_JOURNAL_MAX_AGE_DAYS <- 30L
 
-#' SQL predicate selecting terminal jobs rows EXCEPT children whose
-#' parent row is still non-terminal.  Those children are the parent's
-#' rollup input — every purge path (journal compact, retention sweep,
-#' operator clear-terminal) must keep them or the parent orphans in a
-#' live state forever.  Returns a WHERE fragment over alias `j`.
+#' SQL predicate selecting terminal jobs rows — regardless of parent
+#' state.  Terminal children of a live parent used to be exempted as
+#' rollup input, but that stranded "clear finished" on any stuck or
+#' long-lived parent.  A genuinely live parent always retains at least
+#' one non-terminal child (parent_refresh seals when done == total),
+#' so the rollup still has input; parents left childless get a
+#' post-delete cops_jobs_parent_refresh pass, which resyncs mirror
+#' ledgers or seals cancelling parents per the recover_children
+#' contract.  Returns a WHERE fragment over alias `j`.
 cops_jobs_purgeable_where <- function(terminal_csv, alias = "j") {
-  sprintf(paste0("lower(COALESCE(%s.state,%s.status)) IN (%s) ",
-                 "AND NOT EXISTS (SELECT 1 FROM jobs p ",
-                 "WHERE p.id = %s.parent_job_id ",
-                 "AND lower(COALESCE(p.state,p.status)) NOT IN (%s))"),
-          alias, alias, terminal_csv, alias, terminal_csv)
+  sprintf("lower(COALESCE(%s.state,%s.status)) IN (%s)",
+          alias, alias, terminal_csv)
+}
+
+#' Refresh every distinct parent that lost rows to a purge — parents
+#' driven childless get recover_children (mirror resync or cancel seal);
+#' parents with surviving children just recompute their rollup early.
+cops_jobs_refresh_parents <- function(con, parent_ids) {
+  pids <- unique(parent_ids[nzchar(parent_ids %||% "")])
+  if (!length(pids) ||
+      !exists("cops_jobs_parent_refresh", mode = "function"))
+    return(invisible(FALSE))
+  for (pid in pids)
+    tryCatch(cops_jobs_parent_refresh(con, pid), error = function(e) NULL)
+  invisible(TRUE)
 }
 
 cops_jobs_journal_compact <- function(con) {
@@ -483,22 +497,34 @@ cops_jobs_journal_compact <- function(con) {
     return(invisible(FALSE))
   terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
   purg <- cops_jobs_purgeable_where(terminal)
-  tryCatch(DBI::dbExecute(con, sprintf(
-    "DELETE FROM jobs WHERE id IN (
-       SELECT j.id FROM jobs j WHERE %s
-       ORDER BY j.started_at DESC LIMIT -1 OFFSET %d)",
+  victims <- tryCatch(DBI::dbGetQuery(con, sprintf(
+    "SELECT j.id, j.parent_job_id FROM jobs j WHERE %s
+       ORDER BY j.started_at DESC LIMIT -1 OFFSET %d",
     purg, COPS_JOBS_JOURNAL_KEEP)), error = function(e) NULL)
+  if (!is.null(victims) && nrow(victims)) {
+    tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM jobs WHERE id IN (%s)",
+      paste(DBI::dbQuoteString(con, victims$id), collapse = ","))),
+      error = function(e) NULL)
+    cops_jobs_refresh_parents(con, victims$parent_job_id)
+  }
   # Terminal rows also expire by age — count-based trimming alone leaves
   # stale records forever when job volume stays below KEEP for weeks.
   # datetime() normalizes the stored ISO-8601 "T...Z" stamps for a correct
   # comparison; a terminal row's retention clock starts at finish.
-  tryCatch(DBI::dbExecute(con, sprintf(
-    "DELETE FROM jobs WHERE id IN (
-       SELECT j.id FROM jobs j WHERE %s
+  victims <- tryCatch(DBI::dbGetQuery(con, sprintf(
+    "SELECT j.id, j.parent_job_id FROM jobs j WHERE %s
        AND datetime(COALESCE(j.finished_at, j.updated_at, j.created_at))
-           < datetime('now', ?))", purg),
+           < datetime('now', ?)", purg),
     params = list(sprintf("-%d days", COPS_JOBS_JOURNAL_MAX_AGE_DAYS))),
     error = function(e) NULL)
+  if (!is.null(victims) && nrow(victims)) {
+    tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM jobs WHERE id IN (%s)",
+      paste(DBI::dbQuoteString(con, victims$id), collapse = ","))),
+      error = function(e) NULL)
+    cops_jobs_refresh_parents(con, victims$parent_job_id)
+  }
   # Drop child rows orphaned by the deletions above — job_id links carry
   # no foreign key, so children of expired parents would leak otherwise.
   for (tbl in c("job_events", "job_metrics", "job_workers")) {

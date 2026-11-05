@@ -384,7 +384,7 @@ gone <- nrow(DBI::dbGetQuery(con, "SELECT 1 FROM jobs WHERE id = ?",
 expect(gone, "old terminal job not purged")
 DBI::dbDisconnect(con)
 
-# --- terminal-purge guard: children of ACTIVE parents survive -----------------
+# --- terminal purge: done children removed regardless of parent state ---------
 
 con <- cops_job_db()
 cops_engine_job_insert(con, list(id = "par-purge", job_type = "",
@@ -404,10 +404,14 @@ expect(isTRUE(res$ok), "clear-terminal errored")
 gone_orphan <- nrow(DBI::dbGetQuery(con,
   "SELECT 1 FROM jobs WHERE id='purge-orphan'")) == 0L
 expect(gone_orphan, "clear-terminal kept an orphaned terminal row")
-kept_child <- nrow(DBI::dbGetQuery(con,
-  "SELECT 1 FROM jobs WHERE id='par-purge-c1'")) == 1L
-expect(kept_child,
-       "clear-terminal purged a child of a still-active parent")
+gone_child <- nrow(DBI::dbGetQuery(con,
+  "SELECT 1 FROM jobs WHERE id='par-purge-c1'")) == 0L
+expect(gone_child,
+       "clear-terminal kept a terminal child of a still-active parent")
+# The childless post-delete refresh leaves non-cancelling parents alone —
+# the same contract cops_jobs_parent_refresh applies everywhere.
+expect_equal(tolower(jrow("par-purge")$state), "waiting",
+             "childless waiting parent was sealed spuriously")
 DBI::dbDisconnect(con)
 
 # --- childless-parent recovery -----------------------------------------------
