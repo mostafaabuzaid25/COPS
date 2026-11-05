@@ -180,6 +180,18 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
       cops_or_dash(cls$confidence, ""),
       cops_or_dash(cls$workload, "")))
   }
+  # Process rows are a current-state projection — every reader joins on
+  # MAX(sample_id) per node over ok=1 samples, so older samples' per-PID
+  # rows are write-only (history already lives in workload_users' per-user
+  # aggregates).  Bound the table to ~one sample's rows per node instead
+  # of all of history — only on ok samples, so a failed sweep never
+  # blanks the node's last-known process list.
+  if (isTRUE(payload_ok)) {
+    DBI::dbExecute(con,
+      paste0("DELETE FROM workload_processes WHERE node = ? ",
+             "AND sample_id != ?"),
+      params = list(as.character(node), sid))
+  }
   sid
 }
 
