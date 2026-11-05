@@ -2091,6 +2091,16 @@ helper removal needs call-site checking *within the module scope*,
 not just repo-wide grep — the removed names collided with common
 identifiers (`selected`, `refresh`, `card`, `fmt_*`) elsewhere.
 
+Transitive sweep `749f75a8` (22 R fns, 6 Py consts, orphan CSS):
+audited same-session before deploy — all 22 removed functions have
+zero call sites AND zero string-dispatch refs; per-file partial-
+removal scan clean (sole hit was base-R `c()` false positive).
+Deployed 13 files to mgm1 + both standbys (11 R + 2 CSS, all
+sha256-verified); shiny restarted → PID 3615019, zero errors,
+login 200 / api 401.  Swept-area tests green: rule-engine,
+service-rules, network-report, report, node-drawer-ui.  Pre-deploy
+state = `ee263982` (committed) — rollback via `git show` restore.
+
 Registry cleanup (operator-authorized, 2026-11-05 ~04:40Z): deleted
 **10 dead tombstone rows** from `agent-registry.sqlite` — the 4
 `merged` stubs behind hpc5–8 (`node-985ca329/-d5f49480/-672ebd76/
