@@ -517,8 +517,11 @@ cops_exporter_token <- function() {
 #' The Slurm extension runs on the configured login/head node; an explicit
 #' cluster$exporter_host / cluster$exporter_port overrides both.
 cops_cluster_exporter <- function(cluster) {
-  cfg <- if (exists("COPS_CLUSTERS_CFG") && !is.null(COPS_CLUSTERS_CFG)) COPS_CLUSTERS_CFG
-         else cops_load_clusters()
+  # Always resolve against the live load (mtime-cached): the source-time
+  # COPS_CLUSTERS_CFG pin can be empty — this file is sourced before
+  # site.R under shiny autoload, so the pin once froze the missing-path
+  # defaults and "no exporter host" fired for every cluster.
+  cfg <- cops_load_clusters()
   cl <- NULL
   # Cluster args arrive from snapshot data (e.g. data$nodes[[n]]$cluster)
   # and can carry a names attribute, surrounding whitespace, a display

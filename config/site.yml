@@ -10,7 +10,7 @@ from_name: COPS Cluster Operations
 from_address: cops@example.edu
 superusers: root,admin
 bootstrap_admins: root,admin
-clusters_config: /etc/cops-hpc/clusters/clusters.json
+clusters_config: /etc/cops-hpc-ops/clusters/clusters.json
 bmc_creds_file: /etc/cops-hpc/bmc_creds.json
 racks_file: /opt/COPS/config/racks.csv
 bmc_map_file: /opt/COPS/config/bmc_map.txt
