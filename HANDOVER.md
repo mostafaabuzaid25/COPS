@@ -2070,11 +2070,29 @@ live `registered` row (1.3.3, heartbeating).  Latest
 `workload_samples` for all four: `ok=1`, ~2 min old — the sweep
 reaches live agents and the earlier STALE chips predated the fix.
 `compt390`–`compt394` show `registered`+`inventory_only` pairs; one
-hostname-less `slurm_only` pair exists.  Retiring the `merged`
-tombstones is an operator data decision — code dedupes correctly
-either way; rows left untouched.  `cops-serve` showing `activating`
-on mgm3 is **by design**: the single-writer lease is held by
-cops-mgmt1 and the unit parks until failover — not a fault.
+hostname-less `slurm_only` pair exists.  `cops-serve` showing
+`activating` on mgm3 is **by design**: the single-writer lease is
+held by cops-mgmt1 and the unit parks until failover — not a fault.
+
+Registry cleanup (operator-authorized, 2026-11-05 ~04:40Z): deleted
+**10 dead tombstone rows** from `agent-registry.sqlite` — the 4
+`merged` stubs behind hpc5–8 (`node-985ca329/-d5f49480/-672ebd76/
+-9b5d073e`), 5 field-empty `inventory_only` orphans whose `registered`
+sibling carries strictly more data (compt390–394), and 1 lone `merged`
+row (`node-f33ffce6`/class25t, merged by correlation at 03:08Z).
+Deletes were `status`-guarded inside `BEGIN IMMEDIATE` with
+`busy_timeout` (first attempt without it lost the COMMIT to a lock —
+the live app heartbeats constantly).  Backups: full DB + `assets`
+table dump + post-hpc snapshot under
+`/var/backups/cops/manual-20261105-registry-cleanup/`.
+`asset_history`/`provenance` audit rows deliberately retained.
+**Post-cleanup duplicate-hostname scan: zero.**  Verified live:
+hpc5/6/7 wrote fresh `ok=1` samples (04:38:31Z) after the delete;
+shiny `active` throughout.  Left in place by design: 286 singleton
+`inventory_only` records (legit non-agent inventory), 15 `stale`
+agents (managed lifecycle — they may re-register), 1 `retired`
+(compt217), 2 distinct `slurm_only` records (unenrolled slurm nodes,
+not duplicates).
 
 Standby parity (same session): `cops-mgm2` (first-boot setup in
 progress — no app services running) and `cops-mgm3` (full unit set,
