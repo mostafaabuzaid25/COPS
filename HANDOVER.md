@@ -2101,6 +2101,19 @@ login 200 / api 401.  Swept-area tests green: rule-engine,
 service-rules, network-report, report, node-drawer-ui.  Pre-deploy
 state = `ee263982` (committed) — rollback via `git show` restore.
 
+Jobs purge semantics (`0a99a44e`, same session): terminal job rows now
+purge **regardless of parent state** — the `NOT EXISTS` parent
+exemption in `cops_jobs_purgeable_where` stranded Clear finished and
+both retention sweeps whenever a parent sat stuck.  All three purge
+paths (journal compact, operator clear-terminal, retention) reselect
+victims per batch and post-refresh affected parents — childless
+parents resolve per the `recover_children` contract (mirror resync /
+cancel seal / waiting left alone).  Test contract flipped in
+`tests/test-jobs-engine.R` (done child of live parent now purged;
+waiting parent unsealed).  Deployed to all 3 nodes, hashes verified;
+shiny restart clean, 0 errors.  jobs-engine / http-api / pagination /
+p3-scale all OK.
+
 Registry cleanup (operator-authorized, 2026-11-05 ~04:40Z): deleted
 **10 dead tombstone rows** from `agent-registry.sqlite` — the 4
 `merged` stubs behind hpc5–8 (`node-985ca329/-d5f49480/-672ebd76/
