@@ -1,0 +1,95 @@
+# COPS OS target architecture and implementation boundary
+
+Target release: 1.0.0. Current status: pre-Alpha; no ISO or LXC installation evidence.
+
+## Preserve the application and engine
+
+COPS currently uses SQLite through R DBI/RSQLite and Python sqlite3. Preserve
+that engine. CT 110 must eventually become the sole owner of all durable database
+files. Existing direct consumers remain active; the lifecycle service is not a
+remote SQL implementation and does not replace these consumers. See
+[database-isolation.md](database-isolation.md) for the transaction and migration
+boundary. Do not share active SQLite files across containers or network mounts.
+
+## Service allocation contract
+
+`cops-os/containers/plan.py` implements a pure allocation planner:
+
+```bash
+python3 cops-os/containers/plan.py configuration.json --existing-ids occupied.json
+```
+
+Configuration requires explicit `storage`, distinct `backend_bridge` and
+`application_bridge`, and `images` entries for `core`, `database`, `telemetry`,
+`workers` and `gateway`. Each image entry requires an immutable SHA-256 and a
+version. Optional `ai: true` requires an additional `ai` image. These are references,
+not proof the images exist. Resource and persistent-volume size overrides are
+validated. Occupied IDs must include both VMs and containers.
+
+Output is explicitly `allocation-intent`, with `deployed: false`. It assigns
+conflict-free proposed IDs, CPU/memory limits, unprivileged rootfs, and managed
+persistent mount-point intent. Database storage is never mounted into Core.
+Default-deny network intent is not an enforced firewall. Dispatch must separately
+validate storage capabilities/capacity, image contents/digests, UID mapping,
+addresses, network rules, available IDs and service readiness. ID planning is not
+an atomic reservation. The planner performs no host operations.
+
+## First-boot controller contract
+
+`cops-os/firstboot/orchestrator.py` supplies `Controller(directory, callbacks)`.
+The directory must be private and owned by the invoking user. Every step requires
+an explicit callback receiving a stable installation/step operation key:
+
+```text
+UNCONFIGURED → HOST_READY → NETWORK_READY → STORAGE_READY
+→ DATABASE_READY → TELEMETRY_READY → WORKERS_READY → CORE_READY
+→ GATEWAY_READY → SETUP_REQUIRED → READY
+```
+
+Network validation precedes storage provisioning to match the initialization
+order, rather than the unordered state enumeration in the product specification.
+Callbacks must implement idempotent operations, their own bounded operation
+timeouts, and real readiness checks. The controller itself is synchronous and
+must run outside the Shiny event loop. There are no production callbacks yet.
+
+The controller persists an owner-only, fsynced, atomic journal and excludes
+concurrent controllers with a file lock. Confirmed steps survive process reload.
+An exception or process interruption leaves an inflight operation; restart refuses
+to replay it until explicit reconciliation confirms completion. A false readiness
+result pauses as DEGRADED and consumes a bounded attempt budget. Waiting for the
+wizard stays SETUP_REQUIRED without exhausting that budget. READY requires its
+own affirmative callback; a planner or lifecycle health response cannot prove it.
+An inconsistent/corrupt journal is rejected without resetting installation state.
+
+This is a tested controller library, not an installed first-boot service. Storage,
+LXC creation, secrets, networking, DNS, TLS provisioning and wizard completion
+must be implemented and connected before it can initialize an appliance.
+
+## Database transport and recovery evidence
+
+The lifecycle client confines credentials to its configured endpoint: it rejects
+redirects, ignores environment proxies, verifies TLS trust and hostname, validates
+endpoints and caps response bodies at 1 MiB. The server bounds accepted-socket TLS
+handshakes to three seconds, so a silent TCP peer cannot indefinitely block its
+single worker. Repeated stalled clients can still reduce availability; network
+policy and admission/rate controls remain deployment requirements.
+
+Real process fixtures cover trusted TLS, untrusted certificates, hostname
+mismatch, denied authentication, redirect rejection, response bounds, online
+backup and fresh-path restore. These use temporary synthetic SQLite data. They
+do not establish cross-store backup consistency, firewall isolation, database
+container replacement, or application integration. The client timeout bounds
+individual blocking I/O, not total request wall-clock time.
+
+## Physical topology and release gate
+
+Planning targets remain cops-mgm2 for installation validation and cops-mgm1 for
+management/optional AI. No host's present OS, workloads, cluster membership,
+GPU or installation safety has been discovered by these modules. Production
+cops.case.edu is unchanged. Two nodes are not a production HA proof.
+
+The Alpha gate still requires functional Core-to-database domain transactions,
+real managed LXC volumes, offline images and package closure, compatible pinned
+Proxmox installation media, complete branding, installer deployment, and actual
+virtual installation/backup/recovery evidence. No release ISO, checksum, SBOM or
+successful release report is manufactured from these library tests.

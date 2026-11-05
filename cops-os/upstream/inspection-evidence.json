@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/debian/changelog",
+      "sha256": "dad9bc97e919e797b95830f3d011a16ea67e4ed39a0abfa576232594df9a17d5"
+    },
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "proxmox-auto-install-assistant/src/main.rs",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/proxmox-auto-install-assistant/src/main.rs",
+      "sha256": "5353420d39a0967afb65ba4f74bf1129a7cff925b7815db4df8864d34ad63254"
+    },
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "proxmox-auto-installer/tests/resources/parse_answer/first_boot.toml",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/proxmox-auto-installer/tests/resources/parse_answer/first_boot.toml",
+      "sha256": "138dc95745ea5af16e61c0be91a8077ab7a10bdd0e1cdb3e2ecc5e329c723df6"
+    },
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "proxmox-first-boot/etc/proxmox-first-boot-network-online.service",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/proxmox-first-boot/etc/proxmox-first-boot-network-online.service",
+      "sha256": "7a78488b9847c1f1091e7dbb37fd88ee2a1dcf0aec601b3a7c88c5a994705281"
+    },
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "proxmox-post-hook/src/main.rs",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/proxmox-post-hook/src/main.rs",
+      "sha256": "dd84809bfa5b1cfd4e0b46380a4132248aa76f81c8c8e2971f6be23c4fc1ef58"
+    },
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "Makefile",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/Makefile",
+      "sha256": "5193659199ee6ed2ca17a7b33e1917c039c0abac5c4abf4e99ea03f65ee6b17f"
+    },
+    {
+      "repository": "pve-installer",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "path": "proxmox-low-level-installer",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-installer/6fe9e8080879ada35e551719ec4b00a5ebb68da2/proxmox-low-level-installer",
+      "sha256": "b0101a3a0bc4131d4f42a87dd69f3b0305fcc65ec8b57ee18e3f9cdabd9dc348"
+    },
+    {
+      "repository": "pve-manager",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-manager/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/debian/changelog",
+      "sha256": "2902f92d9e49c9f37332832854aa354990e1e4b00a35a6ffba0f8df4f5de878b"
+    },
+    {
+      "repository": "pve-manager",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "path": "www/index.html.tpl",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-manager/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/www/index.html.tpl",
+      "sha256": "0ca56fa695fdffb8529f25dd6a780b833b04f2f7d83e971944b5948ff0be98c5"
+    },
+    {
+      "repository": "pve-manager",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "path": "www/manager6/window/LoginWindow.js",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-manager/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/www/manager6/window/LoginWindow.js",
+      "sha256": "a9c58ec7282dcbb73399b26e48c24a9810f829fcf9ec84f0eba02edd0578b3c1"
+    },
+    {
+      "repository": "pve-manager",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "path": "www/manager6/Workspace.js",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-manager/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/www/manager6/Workspace.js",
+      "sha256": "d0dbe82ec79570b43a2b4eebd55cee8d859e78fe2a4ed8e0f5416859075c7b77"
+    },
+    {
+      "repository": "pve-manager",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "path": "www/Makefile",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-manager/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/www/Makefile",
+      "sha256": "def16382633ef611af257ba146647be39da6d875ced477ad30e07d4f79620c8d"
+    },
+    {
+      "repository": "pve-manager",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "path": "debian/control",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-manager/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/debian/control",
+      "sha256": "0f526e595d74bd88bb01b97f14247afa56a1c10bcafe012c3bcf9c3a72dc5a73"
+    },
+    {
+      "repository": "pve-container",
+      "revision": "00dd7c8d8befb2ca90dd16a9143a0c67f2a8b7f8",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-container/00dd7c8d8befb2ca90dd16a9143a0c67f2a8b7f8/debian/changelog",
+      "sha256": "72074f90dd99b68372ad6656eade001adbe18687817c0d5f4cadc3760b8dc544"
+    },
+    {
+      "repository": "pve-storage",
+      "revision": "f66f6a83b2322c5ac4292cd0bd4d489477bd3ce4",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-storage/f66f6a83b2322c5ac4292cd0bd4d489477bd3ce4/debian/changelog",
+      "sha256": "c08b4e530ca5d0b892f6735224e06a348773258378e7cdcbe82c5899c2194dc8"
+    },
+    {
+      "repository": "pve-cluster",
+      "revision": "f79e17b6e0ba21c3da937c7ed1272f27f3946d5e",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-cluster/f79e17b6e0ba21c3da937c7ed1272f27f3946d5e/debian/changelog",
+      "sha256": "c32272897597db5482d9b7086fff64c18ee172e433852e51b2e00f67603ea0d0"
+    },
+    {
+      "repository": "pve-ha-manager",
+      "revision": "36e82fa8dc7986089928d6de578861202be82a49",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-ha-manager/36e82fa8dc7986089928d6de578861202be82a49/debian/changelog",
+      "sha256": "3fa5006f75d664ff983c003c40df4039aed79ae3f9a2b0a3e786eb9b4048cce1"
+    },
+    {
+      "repository": "pve-access-control",
+      "revision": "bbc4ed63427249f98c86efd64054dabcca77bd9d",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-access-control/bbc4ed63427249f98c86efd64054dabcca77bd9d/debian/changelog",
+      "sha256": "b4ff221a8c6c37a164a09b40aad9c2948f96ea929be36d2a5000f7f0c56624d6"
+    },
+    {
+      "repository": "pve-common",
+      "revision": "a00b23bbac107f739b3eb554090733b5a50bcc34",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-common/a00b23bbac107f739b3eb554090733b5a50bcc34/debian/changelog",
+      "sha256": "f1649b6db6b80b79dc047e3198558d2d618ca8cb968de103ff3f227d048b5e70"
+    },
+    {
+      "repository": "pve-network",
+      "revision": "4529016c03589b2fa44ba22b5401a73a6aabe08e",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-network/4529016c03589b2fa44ba22b5401a73a6aabe08e/debian/changelog",
+      "sha256": "50d0e7d510fe2e6157ab0ec650478326099a5d48d772e4e5c6b45481b2b708bd"
+    },
+    {
+      "repository": "pve-docs",
+      "revision": "5be56f53ae6cbaa82e87ccecc732eee5e2e3a3f9",
+      "path": "debian/changelog",
+      "url": "https://raw.githubusercontent.com/proxmox/pve-docs/5be56f53ae6cbaa82e87ccecc732eee5e2e3a3f9/debian/changelog",
+      "sha256": "972ef3874a7b37e98f427de0bf35950c9ed3f0a7ab93b8981b262a4d952e957a"
+    }
+  ]
+}

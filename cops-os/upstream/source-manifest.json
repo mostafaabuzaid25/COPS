@@ -1,0 +1,361 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-11-05T07:26:48.688343+00:00",
+  "purpose": "Source audit snapshot; not a release compatibility assertion",
+  "components": [
+    {
+      "repository": "https://github.com/proxmox/pve-installer",
+      "name": "pve-installer",
+      "default_branch": "master",
+      "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2",
+      "commit_date": "2026-09-11T11:26:37Z",
+      "archived": false,
+      "pushed_at": "2026-09-11T11:27:01Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "proxmox-installer (9.2.8) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "6fe9e8080879ada35e551719ec4b00a5ebb68da2"
+        },
+        {
+          "name": "stable-3",
+          "revision": "498a8de5575130ff166d9a27e7df31cff295cfab"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-manager",
+      "name": "pve-manager",
+      "default_branch": "master",
+      "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b",
+      "commit_date": "2026-11-04T22:02:14Z",
+      "archived": false,
+      "pushed_at": "2026-11-04T22:46:02Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "pve-manager (9.2.26) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "41a0e2e09b9e6f9da5a19b580a38db2b45ece97b"
+        },
+        {
+          "name": "stable-3",
+          "revision": "d26a7c43ed4a057558f569ac0aa751d65c6a8601"
+        },
+        {
+          "name": "stable-4",
+          "revision": "789b4067befc61dcc1387084c868c6c742516813"
+        },
+        {
+          "name": "stable-5",
+          "revision": "b80838a2fcec3ec44af6747e82ced2fed4edcdae"
+        },
+        {
+          "name": "stable-6",
+          "revision": "b31a318d0c96c78baf557bda8ce96fd20d79fb40"
+        },
+        {
+          "name": "stable-7",
+          "revision": "5d6e3351c9405a769e0b2686bcd45dedfd6da9db"
+        },
+        {
+          "name": "stable-8",
+          "revision": "5aee9c094b1d5608e36fec9cf35c6f71c38a1bdc"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-container",
+      "name": "pve-container",
+      "default_branch": "master",
+      "revision": "00dd7c8d8befb2ca90dd16a9143a0c67f2a8b7f8",
+      "commit_date": "2026-11-03T14:15:34Z",
+      "archived": false,
+      "pushed_at": "2026-11-03T14:20:08Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "pve-container (6.1.18) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "00dd7c8d8befb2ca90dd16a9143a0c67f2a8b7f8"
+        },
+        {
+          "name": "stable-4",
+          "revision": "5629d565fcd13ee2c78b8dc467b00fe678690d8c"
+        },
+        {
+          "name": "stable-5",
+          "revision": "760f754fda0e634313ff5ba963981a26e85b1f6d"
+        },
+        {
+          "name": "stable-6",
+          "revision": "5eb3363d574d80bb3046d2422e6d2082d2b3454e"
+        },
+        {
+          "name": "stable-7",
+          "revision": "016fffc3121f520f25aa4b3bad11c7f80cbd37fc"
+        },
+        {
+          "name": "stable-bookworm",
+          "revision": "3799ada6b0f778d6f6bbcb900709d2a59733ba3c"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-storage",
+      "name": "pve-storage",
+      "default_branch": "master",
+      "revision": "f66f6a83b2322c5ac4292cd0bd4d489477bd3ce4",
+      "commit_date": "2026-11-03T13:43:35Z",
+      "archived": false,
+      "pushed_at": "2026-11-03T13:44:42Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "libpve-storage-perl (9.1.13) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "f66f6a83b2322c5ac4292cd0bd4d489477bd3ce4"
+        },
+        {
+          "name": "stable2.3-fixes",
+          "revision": "5c73d309a6137ad899841fc7688237bcf52519df"
+        },
+        {
+          "name": "stable-3",
+          "revision": "509d787eefe2652fc1c8b6d305eae3bb0102b006"
+        },
+        {
+          "name": "stable-4",
+          "revision": "89cf42d41113a44c40cd42c81857bb2baa18dcf5"
+        },
+        {
+          "name": "stable-5",
+          "revision": "1d467cf85ad6cb61ba87487e43bf23f4f01994ac"
+        },
+        {
+          "name": "stable-6",
+          "revision": "0b08583f7fdd3928b489cad7ac41d522598c337d"
+        },
+        {
+          "name": "stable-7",
+          "revision": "13f8b110bd90ecfddb9a84fb599ff08dbd3b1079"
+        },
+        {
+          "name": "stable-8",
+          "revision": "9aab8f6f52b314fda5e2aceef6472ffd21b7d5b3"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-cluster",
+      "name": "pve-cluster",
+      "default_branch": "master",
+      "revision": "f79e17b6e0ba21c3da937c7ed1272f27f3946d5e",
+      "commit_date": "2026-11-04T21:29:16Z",
+      "archived": false,
+      "pushed_at": "2026-11-04T22:44:06Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "pve-cluster (9.1.9) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "f79e17b6e0ba21c3da937c7ed1272f27f3946d5e"
+        },
+        {
+          "name": "stable-3",
+          "revision": "52a7bcb246fc65b9b79b8cc5fdb7119d00cb7632"
+        },
+        {
+          "name": "stable-4",
+          "revision": "6d14344d6d08b9fd087e4c15540956b0a440dc59"
+        },
+        {
+          "name": "stable-5",
+          "revision": "5d42655639738ef6ebcd9c6ccade8d31758b332e"
+        },
+        {
+          "name": "stable-bookworm",
+          "revision": "e18c7928d447ef1450246d944ba5b28a1c5c75ac"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-ha-manager",
+      "name": "pve-ha-manager",
+      "default_branch": "master",
+      "revision": "36e82fa8dc7986089928d6de578861202be82a49",
+      "commit_date": "2026-10-19T20:25:42Z",
+      "archived": false,
+      "pushed_at": "2026-10-19T20:25:49Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "pve-ha-manager (5.2.5) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "36e82fa8dc7986089928d6de578861202be82a49"
+        },
+        {
+          "name": "stable-4",
+          "revision": "20f1235205849a5e5061f338aac9db0dd88ff2fe"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-access-control",
+      "name": "pve-access-control",
+      "default_branch": "master",
+      "revision": "bbc4ed63427249f98c86efd64054dabcca77bd9d",
+      "commit_date": "2026-11-02T23:50:08Z",
+      "archived": false,
+      "pushed_at": "2026-11-02T23:51:08Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "libpve-access-control (9.2.0) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "bbc4ed63427249f98c86efd64054dabcca77bd9d"
+        },
+        {
+          "name": "stable-4",
+          "revision": "e1aa2485808d98fb7a7b182692194dc5ee4117ab"
+        },
+        {
+          "name": "stable-5",
+          "revision": "47041622fe8ec8ba214546a84bf34704a99d2274"
+        },
+        {
+          "name": "stable-6",
+          "revision": "50b26582c8b7deee0498bbb9cb1c1386026f9ccb"
+        },
+        {
+          "name": "stable-7",
+          "revision": "f96a4de50d5120bbb42f57b972c886ce76a1643d"
+        },
+        {
+          "name": "stable-bookworm",
+          "revision": "0f258e710ec5a7dfd23d054a29cf0ba65fec2362"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-common",
+      "name": "pve-common",
+      "default_branch": "master",
+      "revision": "a00b23bbac107f739b3eb554090733b5a50bcc34",
+      "commit_date": "2026-11-02T22:47:56Z",
+      "archived": false,
+      "pushed_at": "2026-11-02T22:48:21Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "libpve-common-perl (9.2.7) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "a00b23bbac107f739b3eb554090733b5a50bcc34"
+        },
+        {
+          "name": "stable2.3-fixes",
+          "revision": "efe7093bf52c522577f04f772659a6657ff500e6"
+        },
+        {
+          "name": "stable-3",
+          "revision": "26d8533d1d024721b7837a43233f0ef68f6d1e27"
+        },
+        {
+          "name": "stable-4",
+          "revision": "16636719581d8cc5557638cc7a7551249e4b7a02"
+        },
+        {
+          "name": "stable-5",
+          "revision": "d880d8517e8cb004482bd9fe39dc66613a742f01"
+        },
+        {
+          "name": "stable-6",
+          "revision": "16da4ebd58817bcf54fe0a5d9c04cc74e3b92dc8"
+        },
+        {
+          "name": "stable-7",
+          "revision": "c89e056e1dbdb91d5b98651293355a87f5548b43"
+        },
+        {
+          "name": "stable-bookworm",
+          "revision": "91962804ffce2cdb70261f03b2df5c0b7a0a2c4d"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-network",
+      "name": "pve-network",
+      "default_branch": "master",
+      "revision": "4529016c03589b2fa44ba22b5401a73a6aabe08e",
+      "commit_date": "2026-11-03T00:00:12Z",
+      "archived": false,
+      "pushed_at": "2026-11-03T00:17:14Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "libpve-network-perl (1.6.8) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "4529016c03589b2fa44ba22b5401a73a6aabe08e"
+        },
+        {
+          "name": "stable-bookworm",
+          "revision": "2e32df101a586e7e18be90f08009b039d1f1ba8d"
+        }
+      ],
+      "reference_page_limit": 100
+    },
+    {
+      "repository": "https://github.com/proxmox/pve-docs",
+      "name": "pve-docs",
+      "default_branch": "master",
+      "revision": "5be56f53ae6cbaa82e87ccecc732eee5e2e3a3f9",
+      "commit_date": "2026-11-04T22:54:01Z",
+      "archived": false,
+      "pushed_at": "2026-11-04T22:54:28Z",
+      "tags": [],
+      "compatibility": "NOT_VALIDATED",
+      "changelog_head": "pve-docs (9.2.13) trixie; urgency=medium",
+      "branches": [
+        {
+          "name": "master",
+          "revision": "5be56f53ae6cbaa82e87ccecc732eee5e2e3a3f9"
+        },
+        {
+          "name": "stable-4",
+          "revision": "c969050e4e63b5dacfb693faa371d8f4f466e2bc"
+        },
+        {
+          "name": "stable-5",
+          "revision": "1e09451236c00ed8b2ce98c014a47ac9ba58faaf"
+        },
+        {
+          "name": "stable-6",
+          "revision": "ce54f48cadc3acdc6da448c3c3ed88c184d68de9"
+        },
+        {
+          "name": "stable-bookworm",
+          "revision": "fa0b4f6ba0eb7c6a77dec8cb6713bb3bbcd83ebc"
+        }
+      ],
+      "reference_page_limit": 100
+    }
+  ]
+}

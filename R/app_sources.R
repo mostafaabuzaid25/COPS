@@ -144,6 +144,7 @@ COPS_R_SOURCES <- c(
 # agent-reported BMC IP is the only agent-inventory key;
 # placement lives in rack_placements, racks.csv is the derived export,
 # and the operator BMC assignment lives on assets.bmc_ip_assigned.
+"R/data_service_client.R",
 "R/inventory_live_sync.R",
 # Active Inventory row-editor helpers: canonical profile/rack choices,
 # rack-name validation, save-preview diff, snapshot conflict contract —

@@ -1,0 +1,22 @@
+--- a/www/index.html.tpl
++++ b/www/index.html.tpl
+@@ -4,7 +4,7 @@
+     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+     <meta http-equiv="X-UA-Compatible" content="IE=edge">
+     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+-    <title>[% nodename %] - Proxmox Virtual Environment</title>
++    <title>[% nodename %] - COPS OS</title>
+     <link rel="icon" sizes="128x128" href="/pve2/images/logo-128.png" />
+     <link rel="apple-touch-icon" sizes="128x128" href="/pve2/images/logo-128.png" />
+     <link rel="stylesheet" type="text/css" href="/pve2/ext6/theme-crisp/resources/theme-crisp-all.css?ver=7.0.0" />
+--- a/www/manager6/Workspace.js
++++ b/www/manager6/Workspace.js
+@@ -9,7 +9,7 @@
+ Ext.define('PVE.Workspace', {
+     extend: 'Ext.container.Viewport',
+ 
+-    title: 'Proxmox Virtual Environment',
++    title: 'COPS OS',
+ 
+     loginData: null, // Data from last login call
+ 
