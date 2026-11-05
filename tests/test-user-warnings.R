@@ -74,8 +74,10 @@ expect_equal(as.integer(orient$manual_enabled), 1L,
 expect(!grepl("{{incident_id}}", orient$body_text, fixed = TRUE) &&
        !grepl("{{violation_description}}", orient$body_text, fixed = TRUE),
        "orientation must not depend on an incident")
-expect(grepl("{{deduction_schedule}}", orient$body_text, fixed = TRUE),
-       "orientation explains the deduction schedule")
+expect(!grepl("{{deduction_schedule}}", orient$body_text, fixed = TRUE) &&
+       !grepl("credit|deduct|reputation", orient$body_text,
+              ignore.case = TRUE),
+       "orientation never exposes the credit system to users")
 sched <- cops_uwarn_deduction_schedule()
 expect(grepl("WARNING", sched, fixed = TRUE) &&
        grepl("HIGH", sched, fixed = TRUE) &&
@@ -91,6 +93,18 @@ for (tid in names(COPS_USER_WARNING_DEFAULTS)) {
   b <- COPS_USER_WARNING_DEFAULTS[[tid]]$body_text
   expect(!grepl("_url}}", b) && !grepl("#workloads", b, fixed = TRUE),
          sprintf("template %s must not link users into COPS", tid))
+}
+
+# Credit is an internal mechanic — no shipped user-facing name, subject,
+# or body may mention credit, deductions, balances, or the reputation
+# system, and none may bind a credit-derived placeholder.
+for (tid in names(COPS_USER_WARNING_DEFAULTS)) {
+  d <- COPS_USER_WARNING_DEFAULTS[[tid]]
+  s <- paste(d$name, d$subject, d$body_text, sep = "\n")
+  expect(!grepl("credit|deduct|reputation", s, ignore.case = TRUE),
+         sprintf("template %s keeps credit language internal", tid))
+  expect(!grepl("\\{\\{(credit|deduction|signed_credit|credits_restored)",
+                s), sprintf("template %s binds no credit placeholder", tid))
 }
 crit <- cops_user_warning_template_get("user_critical_violation")
 expect_equal(as.integer(crit$require_admin_confirm), 1L,
@@ -110,8 +124,8 @@ data <- cops_user_warning_data(u, inc, NULL,
                                  "user_cpu_violation"))
 r <- cops_user_warning_render("user_cpu_violation", data)
 expect(grepl("\\[COPS\\]\\[HIGH\\]", r$subject), "severity-tagged subject")
-expect(grepl("Balance after this notice: 100 / 100", r$text, fixed = TRUE),
-       "plaintext shows current authoritative balance")
+expect(!grepl("credit|deduct", r$text, ignore.case = TRUE),
+       "rendered plaintext keeps the balance internal")
 expect(grepl("Hello WUSER1", r$text, fixed = TRUE), "display name rendered")
 expect(grepl("<html", r$html, ignore.case = TRUE), "html document rendered")
 expect(!grepl("\\{\\{", r$text), "no unresolved placeholders in text")
@@ -171,10 +185,12 @@ expect_equal(nrow(ob), 1L, "one outbox row queued")
 body <- DBI::dbGetQuery(outbox,
   "SELECT body_text FROM outbox WHERE message_id = ?",
   list(snd$data$message_id))$body_text[1]
-expect(grepl("Credit impact: 6 points deducted", body, fixed = TRUE),
-       "email body shows the ledger deduction")
-expect(grepl("Balance after this notice: 94 / 100", body, fixed = TRUE),
-       "email body shows the committed remaining credit")
+# Credit is internal — user-facing copy carries the incident facts only.
+expect(!grepl("credit|deduct", body, ignore.case = TRUE),
+       "email body never mentions credit or deductions")
+expect(grepl("Incident ID:", body, fixed = TRUE) &&
+         grepl("login1", body, fixed = TRUE),
+       "email body still carries the incident/policy facts")
 
 # Manual sends are deliberate: same incident+template+recipient queues a
 # fresh notice on every click (dedupe/cooldown only gate automatic ones).
@@ -270,10 +286,12 @@ expect_equal(nrow(rst_notice), 1L, "reset notice queued automatically")
 rst_body <- DBI::dbGetQuery(outbox,
   "SELECT body_text FROM outbox WHERE message_id = ?",
   list(rst_notice$message_id[1]))$body_text[1]
-expect(grepl("Previous credit: 70 / 100", rst_body, fixed = TRUE),
-       "reset email shows previous balance")
-expect(grepl("Balance after this notice: 100 / 100", rst_body, fixed = TRUE),
-       "reset email shows new balance")
+# The lifecycle notice still goes out, but credit stays internal —
+# the user sees an account-standing update, not balances.
+expect(!grepl("credit|deduct", rst_body, ignore.case = TRUE),
+       "reset email never mentions credit")
+expect(grepl("term reset", rst_body, fixed = TRUE),
+       "reset email still carries the operator reason")
 
 # --- resend: new id, resend_of, audited ----------------------------------------
 rs <- cops_svc_warn_resend(actor, rst_notice$notice_id[1], "user missed it")

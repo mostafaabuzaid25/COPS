@@ -39,7 +39,8 @@ async function navigate(page,value){
     await page.screenshot({path:path.join(destination,'hero.png'),fullPage:false});captures.push({mode,width,tab:'hero',path:mode+'/'+width+'/hero.png'});
     check(mode+'/'+width+': real username opens canonical user',await drawer.getAttribute('data-cops-user-drawer')===reference.user.canonical_user_id);
     const identity=await drawer.innerText();
-    check(mode+'/'+width+': identity/reputation facts match canonical store',[reference.user.display_name,reference.user.email,reference.user.department,'Reputation Credit','88','Pending review','Credits deducted'].every(s=>identity.includes(String(s))),identity.slice(0,1500));
+    const idText=identity.toLowerCase();
+    check(mode+'/'+width+': identity/reputation facts match canonical store',[reference.user.display_name,reference.user.email,reference.user.department,'Reputation Credit','88','Pending review','Credits deducted'].every(s=>idText.includes(String(s).toLowerCase())),identity.slice(0,1500));
     for(const tab of ['profile','warnings','history']){
      await drawer.locator('.nav a[data-value='+JSON.stringify(tab)+']').click();
      await page.waitForFunction(t=>document.querySelector('.modal.in [id$="userdir_ptab"] li.active a')?.dataset.value===t,tab);

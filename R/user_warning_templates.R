@@ -11,13 +11,13 @@
 COPS_USER_WARNING_DEFAULTS <- list(
 
   user_orientation = list(
-    name = "Account Orientation — Usage Policy & Credit", severity = "INFO",
+    name = "Account Orientation — Usage Policy", severity = "INFO",
     default_deduction = 0L, auto_mode = "manual",
-    subject = "[COPS][INFO] Your HPC Account — Usage Policy, Violations & Reputation Credit",
+    subject = "[COPS][INFO] Your HPC Account — Usage Policy & Violations",
     body_text = paste0(
 "Hello {{display_name}},
 
-This is an orientation notice from RCCI explaining how the shared HPC login nodes are governed, what counts as a policy violation, and how your reputation credit works.
+This is an orientation notice from RCCI explaining how the shared HPC login nodes are governed and what counts as a policy violation.
 
 No violation has been recorded against your account — this message is informational only.
 
@@ -25,7 +25,6 @@ Your account
 - Username: {{username}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
-- Current credit balance: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 
 How login nodes may be used
 The login nodes are shared entry points for preparing and submitting work.  Interactive editing, file transfer, job submission, and light compilation are acceptable use.
@@ -46,20 +45,9 @@ What counts as a violation
 - AI inference servers, agents, or LLM tooling running on login nodes (for example ollama, llama.cpp, vLLM, or similar)
 - Aggregate per-user usage across sessions that exceeds the account limit
 
-Violations are detected automatically, reviewed by an operator, and confirmed before any penalty applies.  You may request a review or appeal if a confirmed finding is incorrect.
+Violations are detected automatically and reviewed by an operator before they are confirmed.  You may request a review or appeal if a confirmed finding is incorrect.
 
-How reputation credit works
-- Every account starts at {{credit_max}} points.
-- Informational notices and advisories deduct nothing.
-- Your current balance is {{credit_after}} / {{credit_max}} ({{reputation_category}}).
-- Sustained clean usage restores credit toward the maximum; repeated confirmed violations deduct further and may lead to an account review.
-
-- Deductions apply only after operator confirmation — detection alone never costs credit.
-
-Deduction schedule
-{{deduction_schedule}}
-
-Points return gradually with sustained policy-compliant usage.
+Confirmed violations may result in follow-up notices and, for repeated issues, an account review by RCCI staff.
 
 If you believe a finding is incorrect, you may request an administrative review or appeal by replying to this notice or contacting RCCI.
 
@@ -92,13 +80,7 @@ Resource information
 - Advisory threshold: {{threshold}}
 - Observed at: {{incident_time}}
 
-Reputation credit
-- Severity: INFO
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Account reputation: {{reputation_category}}
-
-No policy violation has been confirmed, and no credits have been deducted.
+No policy violation has been confirmed — this notice is informational only.
 
 Recommended action
 {{recommended_action}}
@@ -139,12 +121,6 @@ Process detected
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
 
-Credit assessment
-- Previous credit: {{credit_before}} / 100
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
-
 Required corrective action
 {{recommended_action}}
 
@@ -184,18 +160,12 @@ Incident details
 - Observed duration: {{duration}}
 - Confirmed impact: {{impact_summary}}
 - Incident ID: {{incident_id}}
+- Severity: HIGH
 
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
-
-Reputation credit
-- Severity: HIGH
-- Credit before incident: {{credit_before}} / 100
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Current category: {{reputation_category}}
 
 Recommended correction
 Stop initiating unauthorized computational workloads on login nodes and use the appropriate Slurm partition for subsequent work.
@@ -231,17 +201,12 @@ Incident details
 - Observation duration: {{duration}}
 - Confirmed shared-system impact: {{impact_summary}}
 - Incident ID: {{incident_id}}
+- Severity: HIGH
 
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
-
-Reputation credit
-- Severity: HIGH
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
 
 Recommended action
 Review the memory requirements of your workload and submit it through a Slurm job requesting an appropriate memory allocation.
@@ -277,17 +242,12 @@ Incident details
 - Applicable allocation: {{allocation_reference}}
 - Confirmed policy issue: {{violation_description}}
 - Incident ID: {{incident_id}}
+- Severity: HIGH
 
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
-
-Reputation credit
-- Severity: HIGH
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
 
 Recommended action
 Use GPUs only through permitted reservations, partitions, or allocation procedures.
@@ -324,17 +284,12 @@ Incident details
 - Confirmed policy issue: {{violation_description}}
 - Observed resource usage: {{measured_value}}
 - Incident ID: {{incident_id}}
+- Severity: HIGH
 
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
-
-Reputation credit
-- Severity: HIGH
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
 
 Recommended action
 {{recommended_action}}
@@ -377,12 +332,6 @@ Process detected
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
 
-Reputation credit
-- Previous credit: {{credit_before}} / 100
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
-
 Recommended next steps
 Please review the earlier notices, confirm that your workloads follow the appropriate Slurm usage procedures, and contact RCCI support if additional guidance is needed.
 A staff member may review repeated incidents to determine whether training or other assistance would be useful.
@@ -414,12 +363,6 @@ Incident information
 - Confirmed operational impact: {{impact_summary}}
 - Date and time: {{incident_time}}
 
-Reputation credit
-- Previous credit: {{credit_before}} / 100
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
-
 Required action
 {{recommended_action}}
 
@@ -431,79 +374,65 @@ RCCI Research Computing Operations
 Case Western Reserve University")),
 
   user_credit_adjustment = list(
-    name = "Credit Adjustment Notification", severity = "INFO",
+    name = "Account Standing Update", severity = "INFO",
     default_deduction = 0L, auto_mode = "automatic",
-    subject = "[COPS][INFO] Your HPC Reputation Credit Has Been Updated",
+    subject = "[COPS][INFO] Your HPC Account Standing Has Been Updated",
     body_text = paste0(
 "Hello {{display_name}},
 
-An approved reputation-credit adjustment has been recorded on your account.
+An administrative update has been applied to your account following a review of a reported policy incident.
 
-Credit summary
-- Adjustment type: {{adjustment_type}}
+Update summary
+- Update type: {{adjustment_type}}
 - Related incident: {{incident_id}}
-- Reason: {{adjustment_reason}}
 - Original incident severity: {{incident_severity}}
-- Previous credit: {{credit_before}} / 100
-- Credit change: {{signed_credit_change}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
+- Reason: {{adjustment_reason}}
 
-You can request the complete history and supporting reason for any credit transaction from RCCI.
+You can request the supporting details and history for this update from RCCI.
 
-If you believe this adjustment is incorrect, contact RCCI or use the available review process.
+If you believe this update is incorrect, contact RCCI or use the available review process.
 
 Regards,
 RCCI Research Computing Operations
 Case Western Reserve University")),
 
   user_credit_reset = list(
-    name = "Administrative Credit Reset", severity = "INFO",
+    name = "Administrative Account Standing Reset", severity = "INFO",
     default_deduction = 0L, auto_mode = "automatic",
-    subject = "[COPS][INFO] HPC Reputation Credit Reset Confirmation",
+    subject = "[COPS][INFO] HPC Account Standing Reset Confirmation",
     body_text = paste0(
 "Hello {{display_name}},
 
-An authorized RCCI administrator has reset your HPC reputation-credit balance.
+An authorized RCCI administrator has updated the standing of your HPC account.
 
-Credit reset summary
+Update summary
 - Severity: INFO
-- Previous credit: {{credit_before}} / 100
-- Credit adjustment: {{signed_credit_change}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
-- Reset date: {{adjustment_time}}
+- Date: {{adjustment_time}}
 - Reason: {{adjustment_reason}}
 
-This reset updates your current credit balance. It does not erase historical incidents or audit records.
-No action is required unless you have questions about the adjustment.
+This update does not erase historical incidents or audit records.
+No action is required unless you have questions about the update.
 
 Regards,
 RCCI Research Computing Operations
 Case Western Reserve University")),
 
   user_violation_overturned = list(
-    name = "Violation Overturned / Credit Restored", severity = "INFO",
+    name = "Violation Overturned", severity = "INFO",
     default_deduction = 0L, auto_mode = "automatic",
-    subject = "[COPS][INFO] HPC Violation Review Completed — Credit Restored",
+    subject = "[COPS][INFO] HPC Violation Review Completed — Overturned",
     body_text = paste0(
 "Hello {{display_name}},
 
 The administrative review of your reported HPC policy incident has been completed.
 
-The incident was overturned, and the associated credit deduction has been reversed.
+The incident was overturned and is no longer counted against your account.
 
 Review details
 - Original incident ID: {{incident_id}}
 - Original severity: {{incident_severity}}
 - Review outcome: OVERTURNED
 - Resolution reason: {{review_reason}}
-
-Updated reputation credit
-- Credit before correction: {{credit_before}} / 100
-- Credits restored: {{credits_restored}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
 
 The incident remains in the audit history with its corrected status.
 No additional action is required.
@@ -529,13 +458,7 @@ Incident details
 - Resolution date: {{resolved_at}}
 - Resolution summary: {{resolution_summary}}
 
-Current reputation credit
-- Severity of this notice: INFO
-- Credit impact: {{credit_impact}}
-- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
-- Reputation category: {{reputation_category}}
-
-Resolution means the incident is no longer open. Any earlier credit deduction remains recorded unless it has been separately reversed or adjusted.
+Resolution means the incident is no longer open; it remains in the incident history.
 
 Thank you for addressing the issue and helping maintain reliable shared research computing services.
 
