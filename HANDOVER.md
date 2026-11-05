@@ -2324,3 +2324,13 @@ Historical changelog/review documents can describe older SSH-era designs and sho
 - Verified under true alphabetical autoload emulation on mgm1 (182
   files): pin=4 clusters, all name forms -> hpcmaster1:3835. Restart
   clean, 0 errors.
+
+## 2026-11-05 — agent script endpoint mTLS parity (pending agent rollout)
+
+- Drawer "job script requires X-COPS-Token": `/api/v1/slurm/jobs/<id>/script`
+  checked `token_ok` only; siblings use `action_authenticated` (mTLS or
+  token). Management mTLS reaches the endpoint fine — verified by replay
+  — but is ignored by the token-only guard.
+- Patched to `action_authenticated` (server.py). 59 agent tests pass.
+- PENDING: agent package rollout to hpcmaster1 (and other slurm heads)
+  via the update path — needs named-node operator approval.
