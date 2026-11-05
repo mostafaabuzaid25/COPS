@@ -762,7 +762,7 @@ cops_workload_server <- function(id, authenticated, session_user,
       if (!isTRUE(res$ok)) {
         shiny::showNotification(
           paste("Cannot open profile:",
-                cops_or_dash(res$error$message, res$error, "unknown error")),
+                cops_or_dash(res$error$message %||% res$error, "unknown error")),
           type = "error", duration = 8)
         return()
       }
