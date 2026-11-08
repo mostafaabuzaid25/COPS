@@ -4,6 +4,7 @@ Documentation=https://github.com/cops-hpc-ops/cops
 After=network.target
 
 [Service]
+Environment=LANG=C.UTF-8
 Type=simple
 # Override COPS_AUDIT_LOG in /etc/cops/cops.env.
 EnvironmentFile=-/etc/cops/cops.env

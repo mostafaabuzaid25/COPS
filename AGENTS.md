@@ -37,6 +37,10 @@ that touches real infrastructure.
 
 - **Never reboot any server or VM.**
 - **Never shut down or power-cycle any server or VM.**
+- **Never reboot, reset, or power-cycle any `hpcmgmt*` node**
+  (`hpcmgmt1`, `hpcmgmt2`/`hpcmgmt2x`, etc.) — even when a
+  provisioning task would normally call for `rpower`.  Power actions
+  on these hosts are strictly off-limits.
 - No wildcard `compt*`, no pdsh/xdsh/dsh, no broad probes, no
   unapproved fleet-wide rollout or update-all against production.
 - There is **no live-test verification gate** — never

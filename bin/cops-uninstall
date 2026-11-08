@@ -171,7 +171,7 @@ if [ "$MODE" = "full-reset" ]; then
   done
   shopt -s nullglob
   for pat in "${COPS_DEPLOY_UNIT_GLOBS[@]}"; do
-    for u in $pat; do do_rm "$u"; done
+    for u in $PREFIX$pat; do do_rm "${u#$PREFIX}"; done
   done
   shopt -u nullglob
   if [ "$DRY_RUN" != "1" ] && [ -z "$PREFIX" ]; then

@@ -3,6 +3,7 @@ Description=Ollama inference service (COPS AI provider - Mr. Kelvin)
 After=network.target
 
 [Service]
+Environment=LANG=C.UTF-8
 Type=simple
 ExecStart=/opt/ollama/bin/ollama serve
 # Local-only inference: the model serves this appliance's own GPU and is

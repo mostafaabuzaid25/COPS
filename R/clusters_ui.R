@@ -159,16 +159,27 @@ cops_cluster_cards_ui <- function(cards, selected = "all") {
     tags$button(
       type = "button",
       class = paste("cops-cluster-card", if (active) "is-selected" else NULL,
-                    if (card$attention > 0L) "has-attention" else NULL),
+                    if (card$attention > 0L || identical(card$collect_state, "failed") ||
+                        identical(card$collect_state, "partial")) "has-attention" else NULL),
       style = sprintf("--cluster-color:%s;", card$color),
       onclick = sprintf("Shiny.setInputValue('clusters_card_select','%s',{priority:'event'});",
                         cops_js_string(card$name)),
       div(class = "cops-cluster-card-head",
         span(class = "cops-cluster-card-mark"),
         div(strong(card$name), span(cops_or_dash(card$head, "No head configured"))),
-        cops_config_badge(if (card$attention > 0L) sprintf("%s attention", card$attention) else "Healthy",
-                          if (card$attention > 0L) "exclamation-circle" else "check-circle",
-                          if (card$attention > 0L) "warn" else "good")
+        # A failed/partial exporter renders its real collection state — never
+        # a Healthy badge over zeros, and attention counts only qualify a
+        # cluster whose data actually arrived.
+        if (identical(card$collect_state, "failed"))
+          cops_config_badge("Unreachable", "plug-circle-xmark", "bad")
+        else if (card$attention > 0L)
+          cops_config_badge(sprintf("%s attention", card$attention), "exclamation-circle", "warn")
+        else if (identical(card$collect_state, "partial"))
+          cops_config_badge("Partial", "circle-half-stroke", "warn")
+        else if (identical(card$collect_state, "missing") || identical(card$collect_state, "unknown"))
+          cops_config_badge("Not collected", "circle-question", "neutral")
+        else
+          cops_config_badge("Healthy", "check-circle", "good")
       ),
       div(class = "cops-cluster-card-metrics",
         div(span("Nodes"), strong(format(card$nodes, big.mark = ","))),

@@ -23,6 +23,7 @@ Before=cops-hpc-ops-api.service cops-hpc-ops-shiny.service \
        cops-hpc-ops-audit-tailer.service cops-ollama.service
 
 [Service]
+Environment=LANG=C.UTF-8
 Type=notify
 # 'all', not 'main' — the READY datagram is sent by a forked
 # systemd-notify child, never by the main PID itself.

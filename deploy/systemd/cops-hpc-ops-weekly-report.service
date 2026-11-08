@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Environment=LANG=C.UTF-8
 Type=oneshot
 User=root
 # Override paths in /etc/cops/cops.env.

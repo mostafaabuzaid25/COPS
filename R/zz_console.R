@@ -407,6 +407,22 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
        target = paste0("127.0.0.1:", port))
 }
 
+#' Resolve the kiosk browser binary for the embedded BMC web console.
+#' Candidate order matches cops_bmc_console_runtime_available() —
+#' chromium-browser (EL), chromium (Debian), google-chrome — so the
+#' capability check and the launcher can never disagree about which binary
+#' name the host provides.  Returns the absolute path or NULL.
+cops_console_chromium_bin <- function(which_fn = NULL) {
+  if (is.null(which_fn)) which_fn <- Sys.which
+  for (bin in c("chromium-browser", "chromium", "google-chrome")) {
+    path <- tryCatch(which_fn(bin), error = function(e) "")
+    if (is.character(path) && length(path) >= 1L && nzchar(path[1L])) {
+      return(path[1L])
+    }
+  }
+  NULL
+}
+
 #' Allocate a 1920x1080 display for Chromium + x11vnc (embedded BMC web UI).
 #'
 #' TLS posture: by default Chromium shows its normal certificate warning for
@@ -416,6 +432,10 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
 #' COPS_BMC_CONSOLE_INSECURE_TLS=1) after documenting the policy; the flag
 #' is otherwise never emitted.
 cops_console_start_x_session_url <- function(session_id, url) {
+  browser <- cops_console_chromium_bin()
+  if (is.null(browser)) {
+    stop("BMC console unavailable: no Chromium/Chrome browser binary on the management host")
+  }
   res <- cops_console_find_resources()
   display <- res$display
   port <- res$port
@@ -423,8 +443,8 @@ cops_console_start_x_session_url <- function(session_id, url) {
   dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
 
   # Per-session Chromium profile dir — doubles as a scoped teardown marker:
-  # cops_console_kill_processes() targets chromium-browser argv carrying
-  # this exact sid, never a host-wide pattern.  It also keeps concurrent
+  # cops_console_kill_processes() targets chromium argv carrying this
+  # exact sid, never a host-wide pattern.  It also keeps concurrent
   # bmc_web sessions off each other's profile singleton lock.
   tok_dir <- dirname(cops_site()$console_token_file)
   dir.create(tok_dir, showWarnings = FALSE, recursive = TRUE)
@@ -462,7 +482,7 @@ cops_console_start_x_session_url <- function(session_id, url) {
   chromium_cmd <- paste0(
     "export DISPLAY=", dpy, "; ",
     "export HOME=/root; ",
-    "nohup /usr/bin/chromium-browser --no-sandbox --disable-gpu --disable-dev-shm-usage ",
+    "nohup ", shQuote(browser), " --no-sandbox --disable-gpu --disable-dev-shm-usage ",
     "--no-first-run --no-default-browser-check --disable-extensions ",
     tls_flags,
     "--user-data-dir=", chrome_profile, " ",
@@ -771,11 +791,13 @@ cops_console_kill_processes <- function(token_line) {
   # Chromium for the BMC web console carries no DISPLAY on argv — it is
   # scoped by the per-session --user-data-dir marker instead.  NEVER a
   # host-wide pkill: other sessions (and the operator's own browser) run
-  # the same binary name.
+  # the same binary name.  The pattern matches any chromium-family binary
+  # name ("chromium" is a substring of "chromium-browser") plus the
+  # session-unique profile marker.
   sid <- sub(":.*$", "", token_line)
   if (grepl("^[A-Za-z0-9_-]+$", sid)) {
     try(system2("pkill", c("-9", "-f",
-                           paste0("[c]hromium-browser.*\\.chromium-", sid)),
+                           paste0("[c]hromium.*\\.chromium-", sid)),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
   }
   # Remove this session's protected VNC credential file, session meta, and

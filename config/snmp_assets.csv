@@ -1,4 +1,4 @@
-# COPS SNMP infrastructure asset inventory — production.
+# COPS SNMP infrastructure asset inventory - production.
 #
 # Each row declares ONE infrastructure device polled by
 # bin/cops-snmp-poll (via the cops-snmp service scheduler).
@@ -12,12 +12,12 @@
 #   vendor / model       display metadata
 #   serial / firmware    inventory metadata (polled OIDs win when present)
 #   snmp_profile         config/snmp_profiles/<name>.yml
-#   snmp_version         1 | 2c | 3  (per-device firmware version — wins
+#   snmp_version         1 | 2c | 3  (per-device firmware version - wins
 #                        over the credential's version when set)
-#   snmp_credential_ref  key into site$snmp_creds_file — NEVER put the
+#   snmp_credential_ref  key into site$snmp_creds_file - NEVER put the
 #                        community string or SNMPv3 secret in this file
 #   enabled              1/true/yes to poll; anything else skips the row
-#   rack / bay           rack binding + vertical PDU bay (1.1-1.4) — a
+#   rack / bay           rack binding + vertical PDU bay (1.1-1.4) - a
 #                        bound PDU opens the operational drawer in Racks
 #
 asset_id,hostname,management_ip,device_class,vendor,model,serial,firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,rack,bay

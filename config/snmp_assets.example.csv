@@ -1,4 +1,4 @@
-# COPS SNMP infrastructure asset inventory — EXAMPLE.
+# COPS SNMP infrastructure asset inventory - EXAMPLE.
 #
 # Copy to snmp_assets.csv next to racks.csv (or point COPS_SNMP_ASSETS_FILE
 # at it).  Each row declares ONE infrastructure device polled by
@@ -16,10 +16,10 @@
 #                        (generic|vertiv_liebert|cisco|nvidia_mellanox|
 #                         ups_generic|environmental)
 #   snmp_version         2c | 3
-#   snmp_credential_ref  key into site$snmp_creds_file — NEVER put the
+#   snmp_credential_ref  key into site$snmp_creds_file - NEVER put the
 #                        community string or SNMPv3 secret in this file
 #   enabled              1/true/yes to poll; anything else skips the row
-#   rack / bay           rack binding + vertical PDU bay (1.1-1.4) — a
+#   rack / bay           rack binding + vertical PDU bay (1.1-1.4) - a
 #                        bound PDU opens the operational drawer in Racks
 #
 asset_id,hostname,management_ip,device_class,vendor,model,serial,firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,rack,bay

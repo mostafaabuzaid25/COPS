@@ -1,4 +1,4 @@
-# Site / deployment topology for COPS — APPLIANCE TEMPLATE.
+# Site / deployment topology for COPS - APPLIANCE TEMPLATE.
 #
 # This is the sanitized template shipped in the appliance payload.  It is
 # copied to config/site.yml by bin/cops-first-install when no site.yml
@@ -6,7 +6,7 @@
 # site identity.  These values are loaded by cops_site() in R/site.R and
 # may be overridden by COPS_* environment variables.
 #
-# NEVER put secrets, live inventory, or site credentials in this file —
+# NEVER put secrets, live inventory, or site credentials in this file -
 # it ships inside the distributable appliance image.
 
 # --- Deployment identity (setup wizard replaces these) --------------------
@@ -53,7 +53,7 @@ lib_dir: "/var/lib/cops"
 # BMC web consoles (iDRAC etc.) may present self-signed certificates the
 # kiosk Chromium cannot click through interactively.  Default FALSE: COPS
 # never silently bypasses BMC TLS.  A site may opt in ("true") as an
-# explicit documented policy — it is recorded in the audit log per session.
+# explicit documented policy - it is recorded in the audit log per session.
 bmc_console_insecure_tls: "false"
 
 # Target Agent / API transport (agent_port also honours COPS_AGENT_PORT;
@@ -82,10 +82,10 @@ mgmt_priv_domain: "priv.local"
 
 node_hosts_file: "/opt/COPS/config/node_hosts.json"
 
-# cluster_prefix_map: intentionally absent — site-specific hostname-prefix
+# cluster_prefix_map: intentionally absent - site-specific hostname-prefix
 # hints belong in the generated site.yml, not the distributed template.
 
-# Reputation credit engine — scoring rules are versioned; every ledger row
+# Reputation credit engine - scoring rules are versioned; every ledger row
 # records the policy version that produced it.  observe_only records the
 # would-be deduction without moving balances until policy sign-off.
 reputation:

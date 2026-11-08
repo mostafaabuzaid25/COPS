@@ -3047,6 +3047,22 @@ cops_write_slurm_attempt <- function(record, out_dir) {
   invisible(record)
 }
 
+#' Read one cluster's latest collection attempt state ("collected",
+#' "partial", "failed", "missing" when never attempted, "unknown" on an
+#' unreadable record).  UI surfaces use this so a failed/exporter-unreachable
+#' cluster renders its real state instead of silently degrading to zeros.
+cops_slurm_attempt_state <- function(cluster) {
+  name <- cops_validate_slurm_cluster_name(cluster)
+  if (is.null(name)) return(list(state = "unknown", message = ""))
+  p <- file.path(COPS_SLURM_DIR, name, "last_attempt.json")
+  if (!file.exists(p)) return(list(state = "missing", message = ""))
+  rec <- tryCatch(jsonlite::fromJSON(p, simplifyVector = FALSE),
+                  error = function(e) NULL)
+  if (is.null(rec)) return(list(state = "unknown", message = ""))
+  list(state = cops_or_dash(rec$state, "unknown"),
+       message = cops_or_dash(rec$message, ""))
+}
+
 # Fetch the framed Slurm command batch from the exporter on a head/login
 # node.  The exporter's GET /slurm emits the same ---COPS_<SECTION>_START---
 # / _STATUS / _END_ markers the R-side parser expects, so the output feeds

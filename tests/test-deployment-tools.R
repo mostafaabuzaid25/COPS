@@ -181,6 +181,25 @@ expect(length(missing_cov) == 0L,
 expect(length(setdiff(del_paths[is_glob], cov_paths)) == 0L,
        "unit-file deletion globs are covered by the backup plan")
 
+# Every unit first-install can lay down must appear in COPS_DEPLOY_UNITS —
+# uninstall stops units by exact name, so a name that drifts (e.g. the
+# notify-worker rename) leaves a running service behind while its files
+# are deleted.  Unit names with/without the suffix both count.
+units_probe <- paste(
+  "cd", shQuote(base), "&& source bin/cops-deployment-paths;",
+  'printf "%s\n" "${COPS_DEPLOY_UNITS[@]}"')
+deploy_units <- run(units_probe)$out
+deploy_units <- deploy_units[nzchar(deploy_units)]
+packaged <- basename(Sys.glob(file.path(base, "deploy", "systemd",
+                                        "*.service")))
+packaged <- c(packaged, basename(Sys.glob(file.path(
+  base, "deploy", "systemd", "*.timer"))))
+norm <- function(x) sub("\\.(service|timer)$", "", x)
+missing_units <- setdiff(norm(packaged), norm(deploy_units))
+expect(length(missing_units) == 0L,
+       sprintf("every packaged unit is stopped by uninstall (missing: %s)",
+               paste(missing_units, collapse = ", ")))
+
 # Path preservation: /etc/<tree>/x lands at files/etc/<tree>/x — never a
 # basename-flattened files/etc-tree/<x>.
 bk2_dir <- dirname(Sys.glob(file.path(bk_root2, "*", "backup-report.json"))[1])

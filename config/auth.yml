@@ -14,7 +14,7 @@ default:
       validation_path: "/p3/serviceValidate"
       logout_path: "/logout"
 
-      # Public HTTPS URL of this deployment — must be a stable, CAS-registered
+      # Public HTTPS URL of this deployment - must be a stable, CAS-registered
       # service. Explicit value wins over request-derived URLs; ephemeral
       # entry paths (e.g. OnDemand /rnode/<node>/<port>/) can never receive
       # service tickets, so they must not become the service URL.

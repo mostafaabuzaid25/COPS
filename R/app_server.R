@@ -4848,10 +4848,14 @@ server <- function(input, output, session) {
       capacity <- cops_cluster_capacity(node_rows)
       color <- if (!is.null(cluster$color) && length(cluster$color) && nzchar(cluster$color[1]))
         cluster$color[1] else cops_cluster_color(cluster$name)
+      attempt <- tryCatch(cops_slurm_attempt_state(cluster$name),
+                          error = function(e) list(state = "unknown", message = ""))
       list(
         name = display,
         head = cops_or_dash(cluster$head_node, ""),
         color = color,
+        collect_state = attempt$state,
+        collect_message = attempt$message,
         nodes = if (is.null(node_rows)) 0L else nrow(node_rows),
         ready = sum(!attention),
         attention = sum(attention),

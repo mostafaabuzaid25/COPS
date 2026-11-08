@@ -37,7 +37,7 @@ lib_dir: /var/lib/cops
 # Local-authoritative state + replica offload. When enabled, lib_dir
 # lives on the node's own filesystem and cops-refresh publishes a
 # consistent copy (sqlite via the online backup API, rest via rsync) to
-# state_replica_dir — the shared path a standby seeds from on promotion.
+# state_replica_dir - the shared path a standby seeds from on promotion.
 state_offload: no
 state_replica_dir: ""
 state_offload_interval_s: 120
@@ -62,7 +62,7 @@ cluster_prefix_map:
 directory:
   # Cluster user names come from protected-node user lookup (agent
   # getent/id resolves through the node's SSSD -> IDM).  The CWRU LDAP
-  # sync is not needed — keep the adapter configured but disabled.
+  # sync is not needed - keep the adapter configured but disabled.
   enabled: no
   provider: cwru_ldap
   host: ldap.case.edu

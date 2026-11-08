@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Environment=LANG=C.UTF-8
 Type=simple
 # Privilege separation target: run as cops-ui once the four root
 # dependencies in docs/privilege-separation.md are closed (console SSH
