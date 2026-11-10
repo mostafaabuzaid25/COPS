@@ -10,13 +10,13 @@ COPS is a privileged HPC/GPU datacenter operations platform (R Shiny UI + Python
 
 Boundaries (from `docs/security.md` § Trust boundaries and `deploy/`):
 
-1. **Browser → public HTTPS frontend (nginx, `deploy/nginx/cops-ssl.conf`)** — the only public HTTP boundary. Terminates TLS, overwrites `X-Forwarded-*` and injects `X-COPS-Proxy-Secret`, denies source/config paths, proxies to the Shiny reverse tunnel on `127.0.0.1:8388` and websockify on `127.0.0.1:6080` (`/kvm/`).
+1. **Browser → public HTTPS frontend (nginx, `deploy/nginx/cops-ssl.conf`)** — the only public browser-facing HTTP boundary (the agent edge, boundary 4, is also publicly exposed on `:3836`). Terminates TLS, overwrites `X-Forwarded-*` and injects `X-COPS-Proxy-Secret`, denies source/config paths, proxies to the Shiny reverse tunnel on `127.0.0.1:8388` and websockify on `127.0.0.1:6080` (`/kvm/`).
 2. **Frontend host → management host** — sshd reverse tunnel (`cops-hpc-ops-tunnel.service`) initiated by the management host; Shiny/console/API bind loopback.
 3. **Shiny → management API (`bin/cops-api`, loopback `127.0.0.1:8000`)** — service token (`COPS_API_TOKEN`) plus per-user identity via `X-COPS-Session` or HMAC `X-COPS-Actor-Assertion`.
-4. **Nodes → agent edge (`bin/cops-api` second listener `:3836`, nginx stream passthrough `deploy/nginx/cops-agent-edge.conf`)** — mTLS with enrollment CA; plaintext bootstrap lane limited to installer/CA fetch and `POST /api/v1/bootstrap/begin`.
+4. **Nodes → agent edge (`bin/cops-api` second listener `:3836`, nginx stream passthrough `deploy/nginx/cops-agent-edge.conf`)** — publicly exposed on the frontend (`:3836` stream passthrough). TLS with *optional* client certificates: bootstrap and enrollment can use TLS without one, while enrolled-agent heartbeats require mTLS (`certificate_required`). A plaintext bootstrap lane on the same listener is limited to installer/CA fetch and `POST /api/v1/bootstrap/begin` (`COPS_AGENT_EDGE_ALLOW_HTTP=0` disables it).
 5. **Management → node updater (`agent/cops_updater`)** — mTLS, management-CA client cert (`CN=cops-mgmt`) required for privileged update operations.
 6. **Management → BMCs** — FreeIPMI over IPMI 2.0 LAN with credentials from root-only `/etc/cops-hpc/bmc_creds.json`; SNMP reads to PDUs.
-7. **Management → external services** — CWRU CAS (server-side ticket validation), SMTP outbox, optional AI provider (local Ollama by default; external only with `ai.egress_allowed` + allowlist).
+7. **Management → external services** — CWRU CAS (server-side ticket validation), SMTP outbox, optional AI provider (disabled when unset in `cops_ai_config()`; the committed `config/site.yml` selects `remote` Ollama on the private network; `external` only with `ai.egress_allowed` + allowlist).
 
 ## Components
 
@@ -27,7 +27,7 @@ Boundaries (from `docs/security.md` § Trust boundaries and `deploy/`):
 | **Management API** | `bin/cops-api` (loopback listener), `R/api/`, `R/services/` (non-OOB), `R/api_client.R`, `R/data_service_client.R` | Token + actor-assertion authenticated service API |
 | **Agent Edge** | `bin/cops-api` agent-edge listener, enrollment/bootstrap/heartbeat routes, `cops-agent.sh`, `R/agent_store.R`, `R/identity/`, `bin/cops-repo-publish`, `packaging/agent-repo`, `packaging/pypi` | Node enrollment, CA issuance, heartbeat binding, package index |
 | **Node Agent** | `agent/cops_agent/`, `agent/cops_updater/`, `bin/cops-agent`, `bin/cops-updater` | Runs as root on every compute node; updater installs packages |
-| **OOB & Console** | `R/services/oob_service.R`, `freeipmi_service.R`, `bmc_*`, `sel_service.R`, `console_service.R`, `R/zz_console.R`, `R/power_safety.R`, `R/bmc_creds_ui.R`, `bin/cops-oob-collect`, `bin/cops-sel-*`, `bin/cops-console-attach`, `www/sol_terminal.js` | Power, SEL, SOL/VNC/BMC-web consoles, BMC credentials |
+| **OOB & Console** | `R/services/oob_service.R`, `oob_collect_service.R` (scheduled read-only BMC telemetry sweep with bound credentials), `freeipmi_service.R`, `bmc_*`, `sel_service.R`, `console_service.R`, `R/zz_console.R`, `R/power_safety.R`, `R/bmc_creds_ui.R`, `bin/cops-oob-collect`, `bin/cops-sel-*`, `bin/cops-console-attach`, `www/sol_terminal.js` | Power, SEL, SOL/VNC/BMC-web consoles, BMC credentials |
 | **Workers & Automation** | `R/jobs/`, `R/job_store.R`, `R/notification_*`, `R/rule_*` (incl. custom rules), `bin/cops-jobs-worker`, `bin/cops-notify`, `bin/cops-collect*`, `bin/cops-snmp-*`, `bin/cops-workload-poll`, other `bin/` daemons | Job engine, notification outbox, custom-rule fan-out (pdsh), collectors |
 | **Deployment** | `deploy/nginx`, `deploy/systemd`, `packaging/iso`, `cops-os/`, `bin/cops-first-install`, `bin/cops-setup*`, `bin/cops-iso-*` | Reverse proxy, units, appliance ISO, first install |
 
@@ -61,7 +61,7 @@ Boundaries (from `docs/security.md` § Trust boundaries and `deploy/`):
 
 Loopback binds + reverse tunnel; proxy shared secret and header overwrite; CAS with replay cache and XXE-free parser; local password only for root recovery; server-side capability checks with fresh exact decisions; snapshot slicing per cluster; fail-closed permission backend; separate enrollment vs management CAs with fingerprint pinning; reverse-cert lookup binding of heartbeats; credentials only via 0600 temp config files, never argv/env/logs; `cops_redact_secrets()`; power interlocks (drain, zero-job, evidence hash, nonce-bound confirmation, journal before dispatch); console grants bound to session with TTL; `/api/v1` body cap, content-type check, mutation rate limit; custom-rule manage/execute grants with owner revalidation; durable notification outbox with flood caps; AI egress gate.
 
-## Documented residual / accepted risk (from `docs/security.md` § Threat and control summary)
+## Documented residual / accepted risk (from `docs/security.md`: § Threat and control summary, § Target Agent and management API trust, § Power, maintenance, and console controls)
 
 These are the repository authors' own statements and count as user-provided facts:
 
