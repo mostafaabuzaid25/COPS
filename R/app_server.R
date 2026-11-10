@@ -7651,17 +7651,20 @@ server <- function(input, output, session) {
       div(class = "cops-config-kv-grid",
         setting_row("History retention", sprintf("%d days", eff$history_days), eff$history_days_src),
         setting_row("Restore-point retention", sprintf("%d days", eff$restore_days), eff$restore_days_src),
-        setting_row("Restore-point interval", cops_ds_uptime(eff$restore_interval_s), eff$restore_interval_s_src),
-        setting_row("Metric heartbeat", cops_ds_uptime(eff$heartbeat_s), eff$heartbeat_s_src),
-        setting_row("Metric row cap", fmt_stat(eff$max_metric_rows), eff$max_metric_rows_src),
-        setting_row("Payload byte cap",
-                    if (eff$max_payload_bytes > 0L)
-                      cops_history_format_bytes(eff$max_payload_bytes) else "unlimited",
-                    eff$max_payload_bytes_src),
-        setting_row("Prune batch size", fmt_stat(eff$prune_batch), eff$prune_batch_src),
         cops_ds_kv("Settings file", eff$settings_path, wide = TRUE),
         cops_ds_kv("History database", eff$db_path, wide = TRUE),
-        cops_ds_kv("Restore staging", eff$time_machine_dir, wide = TRUE))
+        cops_ds_kv("Restore staging", eff$time_machine_dir, wide = TRUE)),
+      tags$details(class = "cops-admin-tm-advanced",
+        tags$summary("Advanced"),
+        div(class = "cops-config-kv-grid",
+          setting_row("Restore-point interval", cops_ds_uptime(eff$restore_interval_s), eff$restore_interval_s_src),
+          setting_row("Metric heartbeat", cops_ds_uptime(eff$heartbeat_s), eff$heartbeat_s_src),
+          setting_row("Metric row cap", fmt_stat(eff$max_metric_rows), eff$max_metric_rows_src),
+          setting_row("Payload byte cap",
+                      if (eff$max_payload_bytes > 0L)
+                        cops_history_format_bytes(eff$max_payload_bytes) else "unlimited",
+                      eff$max_payload_bytes_src),
+          setting_row("Prune batch size", fmt_stat(eff$prune_batch), eff$prune_batch_src)))
     )
   })
 
@@ -7683,16 +7686,18 @@ server <- function(input, output, session) {
                      value = eff$history_days, min = 1, max = 3650, width = "200px"),
         numericInput("cfg_tm_restore_days", "Restore-point retention (days)",
                      value = eff$restore_days, min = 1, max = 365, width = "200px"),
-        numericInput("cfg_tm_restore_interval", "Restore-point interval (seconds)",
-                     value = eff$restore_interval_s, min = 60, width = "200px"),
-        numericInput("cfg_tm_heartbeat", "Metric heartbeat (seconds)",
-                     value = eff$heartbeat_s, min = 30, width = "200px"),
-        numericInput("cfg_tm_max_metric_rows", "Metric row cap (per table)",
-                     value = eff$max_metric_rows, min = 1, width = "200px"),
-        numericInput("cfg_tm_max_payload_bytes", "Payload byte cap (0 = unlimited)",
-                     value = eff$max_payload_bytes, min = 0, width = "200px"),
-        numericInput("cfg_tm_prune_batch", "Prune batch size",
-                     value = eff$prune_batch, min = 1, width = "200px"),
+        tags$details(class = "cops-admin-tm-advanced",
+          tags$summary("Advanced"),
+          numericInput("cfg_tm_restore_interval", "Restore-point interval (seconds)",
+                       value = eff$restore_interval_s, min = 60, width = "200px"),
+          numericInput("cfg_tm_heartbeat", "Metric heartbeat (seconds)",
+                       value = eff$heartbeat_s, min = 30, width = "200px"),
+          numericInput("cfg_tm_max_metric_rows", "Metric row cap (per table)",
+                       value = eff$max_metric_rows, min = 1, width = "200px"),
+          numericInput("cfg_tm_max_payload_bytes", "Payload byte cap (0 = unlimited)",
+                       value = eff$max_payload_bytes, min = 0, width = "200px"),
+          numericInput("cfg_tm_prune_batch", "Prune batch size",
+                       value = eff$prune_batch, min = 1, width = "200px")),
         div(class = "cops-muted",
             sprintf("Saved to %s (mode 0600).", cops_snapshot_settings_path()))
         )
