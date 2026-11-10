@@ -2381,3 +2381,16 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   agent lookup always hit no_route.
 - Verified live on mgm1: focus('yxs1432','hpc7') -> canonical_user_id.
   Both suites green; restart clean.
+
+## 2026-11-09 — Time Machine settings simplified + prod architecture note
+
+- Modal: 7 numeric fields -> 2 primary (history days, restore days)
+  + collapsed <details>Advanced</details> with interval/heartbeat/row
+  cap/payload cap/prune batch.  Read panel split the same way.
+- Retention verified NOT 48h: 3,988 history records Nov 1->10 (~8.5d,
+  toward the 30d tier), 164 restorable points Nov 3->10 (=7d tier).
+- ARCHITECTURE CHANGED over the weekend: cops-mgm1 is now a Proxmox
+  host; app runs inside LXC CT 100 (cops-core) as cops-app.service —
+  bound 10.77.10.100:3838.  /opt/COPS inside CT 100 is the live tree
+  (host tree is separate).  Deploy = pct push into CT 100.
+  cops-mgm2/mgm3 currently unreachable.
