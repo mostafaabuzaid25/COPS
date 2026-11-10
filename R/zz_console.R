@@ -366,7 +366,7 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
 
   # Start the virtual X server with no access control so local xterm can connect.
   system2("/usr/bin/Xvfb",
-          c(dpy, "-ac", "-screen", "0", "1280x800x24", "+extension", "RANDR", "-nolisten", "tcp"),
+          shQuote(c(dpy, "-ac", "-screen", "0", "1280x800x24", "+extension", "RANDR", "-nolisten", "tcp")),
           wait = FALSE,
           stdout = file.path(log_dir, "console-Xvfb.log"),
           stderr = file.path(log_dir, "console-Xvfb.log"))
@@ -379,9 +379,9 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
   # The 140x53 9x15 geometry fills the 1280x800 Xvfb, and black/white matches
   # a classic terminal look (MobaXterm style).
   system2("/usr/bin/xterm",
-          c("-hold", "+sb", "-fn", "9x15", "-geometry", "140x53+0+0",
-            "-bg", "black", "-fg", "white", "-cr", "white",
-            "-display", dpy, term_args),
+          shQuote(c("-hold", "+sb", "-fn", "9x15", "-geometry", "140x53+0+0",
+                    "-bg", "black", "-fg", "white", "-cr", "white",
+                    "-display", dpy, term_args)),
           wait = FALSE,
           stdout = file.path(log_dir, "console-xterm.log"),
           stderr = file.path(log_dir, "console-xterm.log"))
@@ -389,8 +389,8 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
   # Start x11vnc sharing the display. -onetile keeps MIT-SHM segment use low
   # so repeated console sessions do not exhaust kernel.shmmni.
   system2("/usr/bin/x11vnc",
-          c("-display", dpy, "-rfbport", as.character(port),
-            "-localhost", "-nopw", "-forever", "-xkb", "-onetile"),
+          shQuote(c("-display", dpy, "-rfbport", as.character(port),
+                    "-localhost", "-nopw", "-forever", "-xkb", "-onetile")),
           wait = FALSE,
           stdout = file.path(log_dir, "console-x11vnc.log"),
           stderr = file.path(log_dir, "console-x11vnc.log"))
@@ -454,7 +454,7 @@ cops_console_start_x_session_url <- function(session_id, url) {
 
   # Start a 1920x1080 virtual X server.
   system2("/usr/bin/Xvfb",
-          c(dpy, "-ac", "-screen", "0", "1920x1080x24", "+extension", "RANDR", "-nolisten", "tcp"),
+          shQuote(c(dpy, "-ac", "-screen", "0", "1920x1080x24", "+extension", "RANDR", "-nolisten", "tcp")),
           wait = FALSE,
           stdout = file.path(log_dir, "console-Xvfb.log"),
           stderr = file.path(log_dir, "console-Xvfb.log"))
@@ -485,10 +485,10 @@ cops_console_start_x_session_url <- function(session_id, url) {
     "nohup ", shQuote(browser), " --no-sandbox --disable-gpu --disable-dev-shm-usage ",
     "--no-first-run --no-default-browser-check --disable-extensions ",
     tls_flags,
-    "--user-data-dir=", chrome_profile, " ",
+    "--user-data-dir=", shQuote(chrome_profile), " ",
     "--window-size=1920,1080 --start-fullscreen --kiosk ",
-    "--app=", url, " ",
-    "> ", file.path(log_dir, "console-chromium.log"), " 2>&1 &"
+    "--app=", shQuote(url), " ",
+    "> ", shQuote(file.path(log_dir, "console-chromium.log")), " 2>&1 &"
   )
   # Wrap the whole command in shQuote because system2 does not automatically
   # quote args, and the semicolons/ampersands would otherwise be parsed by sh.
@@ -497,8 +497,8 @@ cops_console_start_x_session_url <- function(session_id, url) {
 
   # Start x11vnc sharing the display. -onetile keeps MIT-SHM segment use low.
   system2("/usr/bin/x11vnc",
-          c("-display", dpy, "-rfbport", as.character(port),
-            "-localhost", "-nopw", "-forever", "-xkb", "-onetile"),
+          shQuote(c("-display", dpy, "-rfbport", as.character(port),
+                    "-localhost", "-nopw", "-forever", "-xkb", "-onetile")),
           wait = FALSE,
           stdout = file.path(log_dir, "console-x11vnc.log"),
           stderr = file.path(log_dir, "console-x11vnc.log"))
@@ -586,7 +586,7 @@ cops_console_start_x_session_vnc <- function(session_id, host, port, credential,
                                              listener_probe = NULL) {
   if (is.null(spawn)) {
     spawn <- function(bin, args, env = NULL, wait = FALSE, log = NULL) {
-      system2(bin, args, wait = wait,
+      system2(bin, shQuote(args), wait = wait,
               stdout = if (!is.null(log)) log else FALSE,
               stderr = if (!is.null(log)) log else FALSE)
     }
@@ -657,7 +657,7 @@ cops_console_find_resources <- function() {
     display <- sample(100:999, 1)
     # Xvfb :<display> listens on 6000 + display (port 6000 is not used).
     # We only need to avoid a running Xvfb with the same number.
-    dpy_used <- system2("pgrep", c("-f", paste0("[X]vfb :", display, "\\b")),
+    dpy_used <- system2("pgrep", shQuote(c("-f", paste0("[X]vfb :", display, "\\b"))),
                         stdout = FALSE, stderr = FALSE, wait = TRUE)
     if (identical(as.integer(dpy_used), 0L)) next
 
@@ -769,23 +769,23 @@ cops_console_kill_processes <- function(token_line) {
   display <- NULL
   try({
     info <- suppressWarnings(
-      system2("pgrep", c("-a", "-f", paste0("[x]11vnc.*-rfbport.*", port)),
+      system2("pgrep", shQuote(c("-a", "-f", paste0("[x]11vnc.*-rfbport.*", port))),
               stdout = TRUE, stderr = FALSE, wait = TRUE))
     m <- regmatches(info, regexpr("-display :([0-9]+)", info, perl = TRUE))
     if (length(m) > 0 && !identical(m, character(0))) {
       display <- sub("-display :", "", m[1])
     }
   }, silent = TRUE)
-  try(system2("pkill", c("-9", "-f", paste0("[x]11vnc.*-rfbport.*", port)),
+  try(system2("pkill", shQuote(c("-9", "-f", paste0("[x]11vnc.*-rfbport.*", port))),
               stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
   if (!is.null(display)) {
-    try(system2("pkill", c("-9", "-f", paste0("[X]vfb :", display, "\\b")),
+    try(system2("pkill", shQuote(c("-9", "-f", paste0("[X]vfb :", display, "\\b"))),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
-    try(system2("pkill", c("-9", "-f", paste0("[x]term -display :", display)),
+    try(system2("pkill", shQuote(c("-9", "-f", paste0("[x]term -display :", display))),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
     # vncviewer carries -display on argv — scoped to THIS session's display.
-    try(system2("pkill", c("-9", "-f",
-                           paste0("[v]ncviewer.*-display :", display, "\\b")),
+    try(system2("pkill", shQuote(c("-9", "-f",
+                                   paste0("[v]ncviewer.*-display :", display, "\\b"))),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
   }
   # Chromium for the BMC web console carries no DISPLAY on argv — it is
@@ -796,8 +796,8 @@ cops_console_kill_processes <- function(token_line) {
   # session-unique profile marker.
   sid <- sub(":.*$", "", token_line)
   if (grepl("^[A-Za-z0-9_-]+$", sid)) {
-    try(system2("pkill", c("-9", "-f",
-                           paste0("[c]hromium.*\\.chromium-", sid)),
+    try(system2("pkill", shQuote(c("-9", "-f",
+                                   paste0("[c]hromium.*\\.chromium-", sid))),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
   }
   # Remove this session's protected VNC credential file, session meta, and
@@ -882,13 +882,18 @@ cops_vnc_paste_available <- function(which_fn = NULL) {
   !is.null(key) && grepl(paste0("_s", key, "_"), session_id, fixed = TRUE)
 }
 
-#' Structured argv runner for xdotool — every argument is passed verbatim
-#' through system2 (no shell, no interpolation).  `display` sets the
-#' session-scoped DISPLAY so keystrokes can only land in that Xvfb.
+#' Structured argv runner for xdotool — processx passes the argument vector
+#' directly to execve without a shell or interpolation.  Never use system2
+#' here: it runs through /bin/sh.  `display` scopes DISPLAY to this Xvfb.
 .cops_console_xdotool_runner <- function(bin, args, display = "") {
-  env <- if (nzchar(cops_or_dash(display, ""))) paste0("DISPLAY=", display) else NULL
-  suppressWarnings(
-    system2(bin, args, env = env, stdout = TRUE, stderr = TRUE, wait = TRUE))
+  env <- if (nzchar(cops_or_dash(display, ""))) {
+    c("current", DISPLAY = display)
+  } else NULL
+  res <- processx::run(bin, as.character(args), env = env,
+                       error_on_status = FALSE, stderr_to_stdout = TRUE,
+                       echo = FALSE)
+  if (!nzchar(res$stdout)) return(character(0))
+  strsplit(res$stdout, "\n", fixed = TRUE)[[1L]]
 }
 
 #' Inject `text` as keystrokes into the viewer window on X display

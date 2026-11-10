@@ -305,6 +305,55 @@ expect(identical(vres$display, 77L) && identical(vres$rfb_port, 15151L) &&
        grepl("^sess-vnc-x:", vres$token),
        "the launcher returns session token + display metadata")
 
+# --- 12. real runner passes shell metacharacters as one argv element ---------
+run_real_runner_regression <- function() {
+  original_path <- Sys.getenv("PATH")
+  on.exit(Sys.setenv(PATH = original_path), add = TRUE)
+
+  stub_dir <- file.path(root, "bin")
+  dir.create(stub_dir)
+  stub_log <- normalizePath(file.path(root, "xdotool.log"), mustWork = FALSE)
+  stub <- file.path(stub_dir, "xdotool")
+  writeLines(c(
+    "#!/bin/sh",
+    paste0("printf 'DISPLAY=%s\\n' \"$DISPLAY\" >> ", shQuote(stub_log)),
+    paste0("for a in \"$@\"; do printf 'ARG:%s\\n' \"$a\"; done >> ",
+           shQuote(stub_log)),
+    "if [ \"$1\" = search ]; then printf '12345\\n'; fi"
+  ), stub)
+  Sys.chmod(stub, mode = "0755")
+  Sys.setenv(PATH = paste(stub_dir, original_path, sep = .Platform$path.sep))
+
+  pwned <- file.path(root, c("pwned", "pwned2", "pwned3", "pwned4"))
+  payloads <- c(
+    paste0("$(touch ", pwned[1L], ")"),
+    paste0("; touch ", pwned[2L]),
+    paste0("`touch ", pwned[3L], "`"),
+    paste0("| touch ", pwned[4L]))
+  results <- lapply(payloads, function(payload) {
+    cops_console_vnc_paste(sid, payload, actor = "operator",
+                           auth_session = "valid-session", runner = NULL,
+                           tool_available = TRUE)
+  })
+
+  expect(all(vapply(results, function(result) isTRUE(result$ok), logical(1))),
+         "the real xdotool runner accepts shell metacharacters as paste data")
+  expect(!any(file.exists(pwned)),
+         "shell metacharacters in paste data never execute commands")
+
+  logged <- readLines(stub_log, warn = FALSE)
+  expect(any(logged == "DISPLAY=:42"),
+         "the real runner sets the fixture session's DISPLAY")
+  for (payload in payloads) {
+    payload_line <- paste0("ARG:", payload)
+    at <- which(logged == payload_line)
+    expect(length(at) == 1L && at[1L] > 1L &&
+           identical(logged[at[1L] - 1L], "ARG:--"),
+           "each paste payload is logged verbatim after its -- separator")
+  }
+}
+run_real_runner_regression()
+
 # cleanup kills only this session's viewer + removes the credential file
 .test_env$pkill <- list()
 # cops_console_kill_processes shells out via system2; intercept by
