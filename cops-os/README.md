@@ -1,7 +1,11 @@
 # COPS OS development
 
 Target: Case Operations Platform for Servers, 1.0.0, based on Proxmox VE.
-**Status: pre-Alpha implementation; no COPS OS ISO has been built or booted.**
+**Status: appliance development; complete offline COPS OS release not established.**
+
+Reconciled 2026-11-10. Upstream boot, lab LXC provisioning and the recorded
+Core CT 100 deployment are separate evidence from full appliance acceptance.
+See [COPS OS & Deployment](../docs/deployment-architecture.md).
 
 Application development remains in the primary `/opt/COPS` checkout on `main`.
 Use `/mnt/labdata` for build inputs and large scratch artifacts. This directory
@@ -41,11 +45,11 @@ QEMU installation, and replacement-container restore evidence. Required build,
 installation and release targets will be added with their working implementation;
 there are no placeholder targets that fabricate an ISO or a passing report.
 
-Physical planning targets are `cops-mgm2` (installation validation) and
-`cops-mgm1` (management plus optional AI). No current OS, cluster membership,
-GPU compatibility or install safety is inferred from those roles. No physical
-host was contacted or changed by these tools. Physical installation, cluster
-join and production publication require separate explicit authorization.
+Earlier physical planning roles are historical intent, not current host discovery.
+The latest handover records Core on a Proxmox host inside CT 100, using
+`cops-app.service`. Host and container source trees are separate. This refresh
+performed no host operation. Physical installation, cluster join and production
+publication require separate explicit authorization.
 
 The validated allocation planner and durable first-boot controller contracts,
 including their unimplemented host-operation boundaries, are documented in
@@ -96,8 +100,8 @@ runtime in separate chroots and explicitly does not claim LXC execution.
 both signing fingerprints, plus the Debian template and signed catalog. Source
 snapshot compatibility with the ISO's binary package BOM is still unvalidated.
 The upstream ISO reached the graphical installer under KVM using Q35/UEFI;
-the legacy i440fx/BIOS attempt stopped before the installer kernel. No physical
-host was installed and no COPS OS installation is established by that boot.
+the legacy i440fx/BIOS attempt stopped before the installer kernel. That boot alone did not establish a COPS OS installation. Later lab
+provisioning and the handover deployment are described in the current architecture.
 
 `test-kvm-boot` launches a new isolated fixture only with explicit ISO/hash,
 private empty workspace and VNC port. Use `FIRMWARE_CODE` and

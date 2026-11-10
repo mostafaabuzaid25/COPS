@@ -28,6 +28,29 @@ assert(all(c("Start Here", "Operations", "Infrastructure", "Administration",
        "documentation categories are incomplete")
 assert(sum(vapply(docs, function(doc) isTRUE(doc$featured), logical(1))) == 3L,
        "exactly three quick-start guides should be featured")
+assert(isTRUE(cops_docs_find("architecture", docs)$featured),
+       "current architecture must be a quick-start guide")
+for (id in c("deployment-architecture", "inventory-canonical", "target-agent",
+             "workload-monitoring", "target-architecture", "database-isolation",
+             "ai-service")) {
+  doc <- cops_docs_find(id, docs)
+  assert(!is.null(doc), paste("current architecture reference missing:", id))
+  markup <- as.character(cops_doc_reader(doc$path, doc))
+  assert(grepl("<h1", markup, fixed = TRUE),
+         paste("new guide does not render:", id))
+}
+assert(any(vapply(cops_docs_search(docs, "proxmox"), function(doc)
+                   doc$id == "deployment-architecture", logical(1))),
+       "Proxmox search must expose the deployment boundary")
+for (link in c("architecture/target-architecture.md",
+               "architecture/database-isolation.md", "architecture/ai-service.md")) {
+  assert(!is.null(cops_docs_resolve_link("docs/documentation-center.md", link, docs)),
+         paste("documentation map link must resolve in both readers:", link))
+}
+assert(identical(cops_docs_resolve_link("docs/architecture/target-architecture.md",
+                                       "../deployment-architecture.md", docs)$id,
+                 "deployment-architecture"),
+       "nested architecture guide must link back to the deployment overview")
 
 about <- cops_docs_find("about-cops", docs)
 assert(!is.null(about), "catalog must include about-cops")

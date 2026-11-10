@@ -1,6 +1,8 @@
 // Public documentation is a shared consumer of the real Docs/design assets.
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {chromium}=require('playwright');
+const {execFileSync}=require('child_process');
+const sourceIds=JSON.parse(execFileSync('Rscript',['--vanilla','-e','source("R/docs_ui.R"); cat(jsonlite::toJSON(vapply(cops_docs_catalog(), function(d) d$id, character(1))))'],{cwd:process.env.COPS_APP_DIR,encoding:'utf8'}));
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
 if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Private loopback fixture required');
 const baseline=/baseline$/.test(process.env.COPS_MCP_PHASE||'');
@@ -22,7 +24,7 @@ if(crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw 
   await page.waitForSelector('#public-doc-article .cops-public-article',{timeout:90000});
   check('public documentation loads without authentication token',await page.evaluate(()=>!localStorage.getItem('cops_session_token')));
   const catalog=await page.locator('#cops-public-doc-catalog').textContent().then(JSON.parse);
-  check('public library exposes full source catalog',catalog.length===32,catalog.length);
+  check('public library exposes full source catalog',JSON.stringify(catalog.map(d=>d.id))===JSON.stringify(sourceIds),catalog.length);
   for(const theme of ['light','dark']){
    if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
    for(const width of [1920,1440,768,390]){

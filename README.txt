@@ -1,45 +1,14 @@
-COPS 10-SECOND PRE-LOGIN BOOT
+COPS — Cluster Operations Platform & Services
 
-Behavior
---------
-1. User opens COPS.
-2. The normal login form is initially hidden.
-3. The COPS red/blue server mark animates for exactly 10 seconds.
-4. A countdown shows:
-      Preparing secure login · 10s
-      ...
-      Preparing secure login · 1s
-5. The boot mark fades out.
-6. The existing login card fades in and the password field receives focus.
-7. Authentication logic is unchanged.
+The maintained project overview is README.md.
+The complete guide index is docs/documentation-center.md.
+Current runtime architecture is docs/architecture.md.
+Proxmox/LXC deployment and appliance boundaries are in
+docs/deployment-architecture.md and docs/architecture/target-architecture.md.
 
-Important
----------
-This is a frontend presentation delay only.
-Do NOT use Sys.sleep(10) in Shiny/R. Blocking the server for 10 seconds would
-delay other sessions and is unnecessary.
+The Documentation tab and curated public /documentation/ site render the same
+cataloged Markdown. Start with architecture and user guides, then select the
+relevant administration or engineering reference.
 
-The existing server-side password verification and role authorization remain
-the source of truth. The delay does not grant access and does not weaken auth.
-
-Files modified
---------------
-- app.R
-- www/styles.css
-
-Apply
------
-From the repository root:
-
-    git apply cops_prelogin_10s.patch
-
-Then restart/reload the Shiny application.
-
-To validate:
-- open a fresh private/incognito browser session
-- confirm no password field is visible for the first 10 seconds
-- confirm the animated red/blue server mark remains visible during countdown
-- confirm login box appears after 10 seconds
-- confirm password input automatically receives focus
-- confirm Enter still submits login
-- confirm failed/successful login behavior is unchanged
+This file replaces obsolete one-off login animation patch instructions.
+Do not apply historical patches or restart services as a documentation step.

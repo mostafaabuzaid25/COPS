@@ -13,7 +13,7 @@ produces native SVG without a browser/runtime dependency.
 
 The Shiny application exposes this directory at `/documentation-assets/`.
 `R/docs_ui.R` rewrites Markdown image links such as
-`infographics/data-flow.svg` to that protected static path, so replacing a
+`infographics/data-flow.svg` to that static asset path, so replacing a
 published SVG **at the same filename** updates both repository Markdown and the
 internal Documentation Center without a second asset copy.
 
@@ -24,6 +24,7 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 
 | Infographic | Current meaning |
 |---|---|
+| `cops-current-architecture.svg` | Current Core LXC/runtime, local stores, independent Agent/OOB/SNMP providers and appliance release boundary; paired dark variant |
 | `architecture-overview.svg` | Browser → frontend → management → HTTP exporters / BMC boundaries; SSH shown only as an explicit limited-use path |
 | `architecture-stack.svg` | Access, operations, and managed-infrastructure responsibilities |
 | `data-flow.svg` | Node agent provider (OS telemetry) + management-side FreeIPMI OOB BMC sweep + Slurm agent provider → normalized merge → consumers |

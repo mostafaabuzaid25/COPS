@@ -247,8 +247,8 @@ On confirmation COPS performs one guarded archive transaction:
 1. writes a root-protected JSON record containing the canonical inventory row
    and final normalized node snapshot;
 2. redacts password, secret, token, private-key, and credential fields;
-3. removes every matching canonical/high-bandwidth/low-bandwidth/SSH alias from
-   the active inventory CSV;
+3. decommissions the canonical asset and removes active placement through the
+   registry mutation service, refreshing projection and controlled CSV export;
 4. excludes the asset from collection, rack/network views, health totals, and
    active inventory; and
 5. writes an `asset_retire` audit event.
@@ -262,11 +262,11 @@ those changes do not alter collected telemetry or enable node actions.
 
 ## Node not in snapshot
 
-If a clicked node exists in the rack CSV but not in the current snapshot
-(powered off, undiscovered, or decommissioned), the drawer shows:
+If an active placed asset exists in the registry but not in the current snapshot
+(for example, an uncollected node), the drawer shows:
 
 - "NOT IN SNAPSHOT" pill
-- Location & Identity section from the rack CSV
+- Location & Identity section from canonical registry placement
 - Edit layout and Retire Asset buttons
 - Status: "Node not found in current snapshot"
 

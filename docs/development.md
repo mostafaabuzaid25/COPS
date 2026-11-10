@@ -2,146 +2,125 @@
 
 > [← Back to README](../README.md)
 
-## Repository map
+All development and verification run on `main` in the primary checkout.
+Read `RULE.md`, `AGENTS.md` and `HANDOVER.md` first, inspect the current diff
+and coordinate file/runtime ownership. Do not create parallel source trees or
+automatically commit, push, merge or rebase.
 
-```text
-app.R                     Shiny composition and application server
-R/                        source modules (auth, collection, UI, network, rules, reports)
-bin/                      collection, service, notification, report, and auth CLIs
-config/                   sample/base non-secret configuration
-deploy/nginx/             server-authenticated HTTPS frontend template
-deploy/systemd/           services, timers, and environment template
-docs/                     public and operator documentation
-docs/infographics/        published SVGs and Mermaid regeneration sources
-reports/                  R Markdown/Quarto report templates and styles
-tests/                    R and JavaScript-adjacent tests
-www/                      browser assets, styles, topology components, email templates
-archive/python/           inactive historical Python collector stubs
-```
+## Source map
 
-`R/app_sources.R` is the authoritative source order for modules loaded before
-`app.R`. Preserve dependencies when adding or moving a source file.
+| Path | Purpose |
+| --- | --- |
+| `app.R`, `R/app_sources.R`, `R/app_server.R` | Shiny composition, explicit module load order and server wiring |
+| `R/services/`, `R/api/`, `R/http_api.R` | Business operations, REST routes and authorization |
+| `R/identity/`, inventory modules | Registry identity, placement, projection and controlled CSV export |
+| `agent/cops_agent/`, `agent/cops_updater/` | Modular Target Agent and privileged updater |
+| `bin/` | Collection, edge, workers, report, setup and lifecycle CLIs |
+| `www/` | Shared design system and browser assets |
+| `config/`, `deploy/` | Configuration examples and conventional deployment templates |
+| `cops-os/` | Proxmox/LXC appliance integration; not another application copy |
+| `docs/`, `docs/infographics/` | Guides and native SVG diagrams |
+| `tests/` | Standalone R, Python, shell and browser fixture checks |
 
-## Development environment
+Headless CLIs have explicit source lists as well. Register dependencies in each
+runtime that uses them; an unused function on disk is not application wiring.
 
-Restore R dependencies from `renv.lock` according to project/site policy:
+## Dependencies and isolated runtime
 
-```bash
-Rscript --vanilla -e 'install.packages("renv")'
-Rscript --vanilla -e 'renv::restore()'
-```
+Use the R version and package pins in `renv.lock`; restore according to site
+policy. Do not install system dependencies or change services as an incidental
+verification step.
 
-Never point a development checkout at production credentials, authentication
-databases, server PKI, inventory, caches, reports, or managed networks.
+Use `bin/cops-ui-verify` for a real loopback Shiny fixture. It creates temporary
+config, registry, authorization/runtime databases, inventory artifact, collection,
+cache, audit and report paths, seeds synthetic data and cleans up its own process.
+The harness discovers Playwright and accepts `COPS_UI_NODE_PATH`,
+`COPS_UI_BROWSER` and `COPS_UI_RESULTS` when supplied.
 
-## Run locally
+Never start a bare development `runApp(".")` against default production paths.
+`cops_fixture_guard()` must reject production writable paths; there is no bypass.
+Mocks are injected providers, not production environment switches.
 
-```bash
-COPS_ENV=development \
-COPS_ALLOW_INSECURE_DEV=true \
-COPS_SHINY_HOST=127.0.0.1 \
-COPS_SHINY_PORT=3838 \
-Rscript --vanilla -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
-```
+## Contracts to preserve
 
-Browse to `http://127.0.0.1:3838` only from the development host or a local SSH
-forward. `COPS_ALLOW_INSECURE_DEV` is rejected as a production security model;
-real deployments use the trusted HTTPS proxy path.
+- OS/Slurm data uses verified Target Agent APIs; BMC uses management-side OOB
+  FreeIPMI; infrastructure uses read-only SNMP. No SSH telemetry fallback.
+- `asset_id` is identity; `rack_placements` is placement truth;
+  `inventory_rows` is a projection; `racks.csv` is a four-column artifact.
+- Profile vocabulary is centralized; virtualization is independent.
+- Unknown, stale, unavailable and real zero remain distinct.
+- Renderers read published evidence; long I/O runs outside Shiny's event loop.
+- Server-side session, auth-mode and capability checks authorize mutations.
+- Sensitive actions use the shared nonce-bound confirmation overlay.
+- Secrets stay out of argv, logs, browser payloads and snapshots.
+- Themes preserve data palettes, permissions, units, exports and interactions.
+- Finished jobs are terminal; new attempts require new request IDs.
 
-## Design invariants
+## Verification sequence
 
-- Shiny renders the atomic merged snapshot and does not run remote collection
-  during page rendering.
-- IPMI, SSH, and Slurm remain independent; a failure cannot erase other
-  last-known-good sources.
-- Explicit power-off suppresses SSH; unknown/unreachable BMC state does not
-  automatically hide a potentially running host.
-- Missing data is unavailable with source/freshness metadata, never invented as
-  a live zero.
-- Every mutation is validated, authorized on the server, and audited.
-- BMC passwords never appear in arguments, source, snapshots, or browser data.
-- Network discovery and reports are read-only.
-- Custom command rules are explicitly privileged remote execution and must use
-  validated scopes, bounded fan-out, timeouts, and escaped table output.
-- Color is never the only state signal; preserve text and accessible labels.
-- Mounted topology/progress UI should update in place rather than flicker or
-  reset navigation state.
-- Selectize and bootstrap-datepicker menus are parented on `<body>` globally
-  (set in the `app.R` head script) so panels/drawers/modals with
-  `overflow:hidden` cannot clip them. Scoped menu styling must ride on a
-  per-input `options = list(dropdownClass = "...")` hook — ancestor selectors
-  like `.cops-x .selectize-dropdown` no longer match once reparented.
-
-## Verification
-
-Parse all R sources:
+Select tests from the affected producer/consumer graph, then broaden to shared
+API/UI contracts and unrelated consumers. The authoritative command inventory is
+in `AGENTS.md`. Representative commands:
 
 ```bash
-for file in R/*.R app.R; do
-  Rscript --vanilla -e "invisible(parse('$file'))"
-done
-```
-
-Core regression tests:
-
-```bash
+Rscript --vanilla -e 'invisible(parse("app.R")); invisible(parse("R/docs_ui.R"))'
 Rscript --vanilla tests/test-collection.R
-Rscript --vanilla tests/test-rule-engine.R
-Rscript --vanilla tests/test-service-rules.R
-Rscript --vanilla tests/test-rule-suggested-name.R
-Rscript --vanilla tests/test-notifications.R
-Rscript --vanilla tests/test-runtime-hardening.R
-Rscript --vanilla tests/test-notification-ui.R
-Rscript --vanilla tests/test-custom-rules.R
-Rscript --vanilla tests/test-network-tree.R
-Rscript --vanilla tests/test-network-flow.R
-Rscript --vanilla tests/test-report.R
-Rscript --vanilla tests/test-network-report.R
-Rscript --vanilla tests/test-fetch-progress-ui.R
-Rscript --vanilla tests/test-theme-state.R
-Rscript --vanilla tests/test-brand-splash.R
-Rscript --vanilla tests/test-https-security.R
+Rscript --vanilla tests/test-inventory-fastpath.R
+Rscript --vanilla tests/test-http-api.R
 Rscript --vanilla tests/test-docs.R
-Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
-node --check www/network-topology.js
-node --check www/fetch-progress.js
+Rscript --vanilla tests/test-docs-ui.R
+Rscript --vanilla tests/test-public-docs.R
+./bin/cops-ui-verify --driver documentation-architecture.js
+./bin/cops-ui-verify
+./bin/cops-sanity-check
 ```
 
-`cops-sanity-check` also verifies that direct packages discovered in application
-and test source are installed and recorded in `renv.lock`, and that the running
-R version matches the lockfile. A package present only in a host-wide library
-is not a reproducible dependency declaration.
+Order: unit → mock API → fixture integration → browser fixture →
+software-wide regression → sanity. There is no live-node or canary stage.
+Power/reset/reboot/shutdown and destructive controls use mocks or dry-run only.
+Check filesystem use before large artifacts; 60% is the hard quota, with large
+scratch on the approved scratch filesystem.
 
-On a deployed host, also run `./bin/cops-sanity-check` and relevant integration
-smoke tests. Do not run destructive IPMI/SEL actions merely as a generic test.
+For changed persistence, prove write → process/session reload → read → UI/export.
+For changed UI, exercise real controls, server responses, browser errors,
+light/dark, mobile and navigation/download behavior. A unit pass or screenshot
+alone cannot prove integration.
 
-## Documentation and diagrams
+## COPS OS checks
 
-Public Markdown belongs under `docs/` and should be added to `R/docs_ui.R` when
-it is useful offline in the application. Published diagrams live directly in
-`docs/infographics/`; canonical Mermaid sources live under
-`docs/infographics/regenerate/`.
+```bash
+make -C cops-os test
+```
 
-Run `tests/test-docs.R` after changing links or visuals. It verifies required
-public files, local Markdown links, published image references, and accessible
-SVG envelopes.
+This runs code/process fixtures; it does not install the appliance. Review the
+Makefile before selecting other targets: audit/preflight, image builds, KVM boots
+and host provisioning have different resource and mutation boundaries.
+Do not launch a VM, create LXC containers or stage large media merely to verify
+documentation. See [COPS OS & Deployment](deployment-architecture.md).
 
-## Change workflow
+Existing Shiny/edge/workers retain direct local SQLite consumers. A typed domain
+client registration is not full database migration. Never share active SQLite
+WAL files across containers/network mounts.
 
-1. Start from the repository's current integration branch.
-2. Inspect `git status`; deployed inventory can be updated by collection.
-3. Make a focused change with tests and documentation.
-4. Run the proportional test suite and review `git diff --check`.
-5. Record behavior, risk, verification, and rollback in the pull request.
-6. Deploy a reviewed commit/release to staging before production.
+## Documentation workflow
 
-Do not document branch names or remote topology as immutable project behavior;
-repositories can choose their own release workflow.
+Maintain public guides and stable catalog IDs in `R/docs_ui.R`; that same
+catalog drives the authenticated reader, download/link resolution and public
+static builder. Catalog changes therefore require both consumers to be checked.
+Public guides must contain no runtime secrets or generated operational data.
 
-## Related documentation
+Use native SVG light/dark pairs under `docs/infographics/`; no Mermaid files or
+runtime dependency. Update diagrams when architecture changes. Preserve dated
+reviews as historical records rather than rewriting their results.
 
-- [Contributing](../CONTRIBUTING.md)
-- [Architecture](architecture.md)
-- [Installation](installation.md)
-- [Configuration](configuration.md)
-- [Public Release Checklist](public-release-checklist.md)
+## Evidence and delivery
+
+Record source revision/diff, affected consumers, actual test results, browser
+screenshots/errors and outstanding limits. Missing required evidence means
+PARTIALLY VERIFIED. Separate source verification from publication.
+
+The recorded Core LXC tree is separate from the development/host tree.
+Deploying or restarting requires explicit authorization. An authorized release
+must verify the served revision, proxy/WebSockets, authentication, assets and
+available workflows read-only at the application URL. No source-only change
+establishes deployed visibility.

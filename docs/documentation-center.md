@@ -2,103 +2,108 @@
 
 > [← Back to README](../README.md)
 
-The in-application Documentation Center is the current, offline knowledge base
-for COPS. It renders the same reviewed Markdown files published with the source
-repository, so operators do not need a separate documentation server.
+The Documentation Center is the offline library for the COPS application and its
+developing Proxmox/LXC appliance. The in-app reader and public documentation site
+render the same curated Markdown catalog from `R/docs_ui.R`.
 
-The shareable public site is available at `/documentation/` on the COPS HTTPS
-host. It requires no COPS account and contains only the curated documentation
-catalog. Individual guides have stable `?doc=<guide-id>` links. Operational
-dashboards, configuration, reports, and runtime data remain behind normal COPS
-authentication and authorization.
+The architecture entry points were reconciled on **2026-11-10**. Current behavior,
+recorded deployment observations, target designs and historical evidence have
+different meanings; use the status stated in each guide.
 
-## Choose a starting point
+## Start with a goal
 
-| Goal | Start with |
-|---|---|
-| Understand what COPS is and why it was created | [About COPS](about-cops.md) |
-| Learn the interface and normal workflows | [User Guide](user-guide.md) |
-| Confirm whether a capability exists | [Feature Reference](feature-reference.md) |
-| Resolve an operational symptom | [Troubleshooting](troubleshooting.md) |
-| Deploy or reconfigure COPS | [Installation](installation.md) and [Configuration](configuration.md) |
-| Review trust boundaries and access | [Security](security.md) and [Authentication](auth.md) |
-| Understand data provenance | [Collectors](collectors.md) and [Data Flow](data-flow.md) |
-| Generate or interpret an assessment | [Reports](reports.md) |
+| Goal | Reading path |
+| --- | --- |
+| Understand the platform | [README](../README.md) → [Architecture](architecture.md) → [COPS OS & Deployment](deployment-architecture.md) |
+| Learn daily operations | [User Guide](user-guide.md) → [Feature Reference](feature-reference.md) → [Troubleshooting](troubleshooting.md) |
+| Trace telemetry and freshness | [Data Acquisition](data-acquisition.md) → [Collectors](collectors.md) → [Data Flow](data-flow.md) |
+| Manage assets and enrollment | [Canonical Inventory](inventory-canonical.md) → [Target Agent](target-agent.md) → [Configuration](configuration.md) |
+| Install or release | [Installation](installation.md) → [Development](development.md) → [Public Release Checklist](public-release-checklist.md) |
+| Review appliance engineering | [Target Architecture](architecture/target-architecture.md) → [Database Isolation](architecture/database-isolation.md) → [AI Service Design](architecture/ai-service.md) |
+| Review security | [Authentication](auth.md) → [Security](security.md) |
+| Monitor users and decisions | [Workload Monitoring](workload-monitoring.md) → [Reputation](reputation.md) → [Reports](reports.md) |
 
-## Use the in-application reader
+## Architecture map
 
-Open the main **Documentation** tab. The workspace provides:
+![Current application and appliance boundaries](infographics/cops-current-architecture.svg)
 
-- quick-start cards for the documentation map, User Guide, and Feature
-  Reference;
-- categorized navigation for operations, infrastructure, administration,
-  engineering, and project material;
-- local title, description, audience, keyword, and path search;
-- an inline reader with document metadata and an **On this page** outline;
-- working links between cataloged Markdown documents;
-- responsive diagrams and horizontally scrollable tables;
-- Markdown download and print controls.
+COPS uses verified HTTPS Target Agents for OS/Slurm evidence, management-side
+FreeIPMI for BMC evidence and read-only SNMP for infrastructure. Canonical
+placement is in the registry; `racks.csv` is a controlled artifact.
 
-Select **Public link** to open the unauthenticated site. Its **Copy link**
-control preserves the selected guide in the URL.
+The latest handover records Core inside LXC CT 100 on a Proxmox host. The
+six-role appliance allocation is not proof that every service has migrated.
+Existing application consumers still use local SQLite stores. Offline media,
+full database isolation, recovery and HA have separate acceptance gates.
 
-Search filters the library without changing the open document. Select a result
-to replace the reader content. Light and dark modes use the same application
-theme tokens as the rest of COPS.
+## Operations and infrastructure library
 
-## Documentation scope
+| Topic | Guides |
+| --- | --- |
+| Physical layout and details | [Rack View](rack-view.md), [Node Viewer](node-viewer.md), [Canonical Inventory](inventory-canonical.md) |
+| Scheduler and GPU | [Slurm Integration](slurm.md), [Running Jobs](slurm-job-guide.md), [GPU Monitoring](gpu.md) |
+| Hardware and network | [Out-of-band BMC](ipmi.md), [Network Topology](network-topology.md) |
+| Workloads and communications | [Workload Monitoring](workload-monitoring.md), [Reputation](reputation.md), [Notifications](notifications.md) |
+| Administration | [Administration Center](admin-center.md), [Configuration](configuration.md), [Authentication](auth.md) |
+| Results and recovery context | [Reports](reports.md), [Troubleshooting](troubleshooting.md) |
 
-The library deliberately separates operational guides from implementation
-history. The Documentation tab exposes current public material. Historical
-review notes and regeneration sources can remain in the repository without
-appearing as operating instructions.
+The nine application tabs are Racks, VMs, Clusters, Users & Workloads,
+Hardware Issues, Network Topology, Jobs, Documentation and Config.
+Reports are inside Config. Visibility and actions depend on server permissions.
 
-The application reads documentation files only. It does not edit Markdown,
-execute examples, or expose arbitrary repository paths through the browser.
-Only the published infographic directory is registered as a static asset.
+## Read, search and share
 
-## Evidence language
+Open **Documentation** for categorized navigation, metadata search, an inline
+reader, an **On this page** outline, light/dark diagrams, Markdown download and
+print. The three starting cards lead to this map, the User Guide and Architecture.
+Search matches titles, descriptions, audience, keywords and paths; it does not
+search arbitrary repository files or change the open article.
 
-COPS distinguishes evidence quality throughout the UI and documentation:
+Links between cataloged Markdown files stay in the reader. Tables scroll inside
+their own containers; diagrams fit the reading area. Download returns the selected
+source Markdown; it does not execute examples.
 
-- **Live** — directly observed in the current source record.
-- **Derived** — calculated from collected evidence.
-- **Inferred** — classified from indirect evidence and labeled accordingly.
-- **Stale** — valid source data older than its freshness policy.
-- **Unavailable** — unsupported, missing, or not collected.
+**Public link** opens the curated unauthenticated site, conventionally mounted
+at `/documentation/`. Guide URLs use `?doc=<guide-id>`; **Copy link** preserves
+the selected guide and section. Publishing documentation is separate from
+granting access to the application, configuration, operational reports or APIs.
+Use the site's configured proxy mapping for subpath deployments.
 
-Do not turn a derived or inferred report signal into a hardware retirement,
-power, or network-change decision without validating the underlying evidence.
+## Current, target and historical material
 
-## Markdown standards
+| Material | Meaning |
+| --- | --- |
+| Architecture, deployment overview and operator guides | Current implementation boundaries; deployment observations are explicitly dated |
+| Target Architecture, Database Isolation and AI Service Design | Implemented components plus remaining integration limits |
+| Complete COPS OS product specification | Proposed release design and acceptance criteria, not deployed capability |
+| Changelog, dated reviews and development evidence | Historical results at their recorded revision; do not treat old failures or passes as current |
 
-Repository documentation must remain valid CommonMark with GitHub-style tables,
-strikethrough, autolinks, and task lists. Every maintained document should:
+The library does not expose arbitrary repository paths. Adding a guide to the
+catalog also publishes it publicly, so exclude credentials, deployment state,
+personal information, private keys and generated operational reports.
+Internal handovers and audit artifacts remain in the repository outside the
+public catalog.
 
-1. contain exactly one level-one heading;
-2. use ordered heading levels without jumping over a level;
-3. place blank lines around headings, lists, tables, block quotes, and fenced
-   code blocks;
-4. close every fenced code block and label its language when practical;
-5. use repository-relative links and meaningful image alternative text;
-6. avoid live credentials, personal data, private keys, deployment databases,
-   and generated operational reports;
-7. describe current behavior as current and keep historical behavior in the
-   Changelog.
+## Maintain and verify
 
-Run the documentation integrity test before publishing:
+Keep one level-one heading, ordered heading levels, closed fenced code blocks,
+relative links, useful image alternatives and accessible native SVG figures.
+Maintain light/dark diagram pairs. Do not add Mermaid runtime dependencies.
+
+When behavior changes, update the owning guide and its diagrams, then check its
+catalog summary and linked consumers. Preserve stable guide IDs for shared URLs.
+New articles must be safe for both authenticated and public readers.
 
 ```bash
 Rscript --vanilla tests/test-docs.R
+Rscript --vanilla tests/test-docs-ui.R
+Rscript --vanilla tests/test-docs-api-first-diagrams.R
+Rscript --vanilla tests/test-public-docs.R
+./bin/cops-ui-verify --driver documentation-architecture.js
 ```
 
-The test renders every Markdown file, validates local links, verifies heading
-structure and fences, and checks published SVG envelopes and accessible titles.
-
-## Related documentation
-
-- [User Guide](user-guide.md)
-- [Feature Reference](feature-reference.md)
-- [Development](development.md)
-- [Public Release Checklist](public-release-checklist.md)
-- [Changelog](../CHANGELOG.md)
+The documentation integrity test checks Markdown, local links and SVGs.
+Browser fixtures verify selection, search, cross-links, outlines, downloads and
+themes against isolated runtime state. A source update does not establish
+publication; served revision and read-only URL evidence follow a separately
+authorized release.

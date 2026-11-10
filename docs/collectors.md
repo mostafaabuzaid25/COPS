@@ -22,6 +22,13 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 | Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
 | Slurm | `<COPS_MGMT>` → agent API → head-node `cops-agent` (HTTPS when enrolled) | locally on Slurm head | SSH head collection deleted | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
 
+## Deployment boundary
+
+Management-side means the configured collection runtime, which may run inside
+Core or a separately provisioned service. The current LXC deployment does not
+prove that all telemetry/worker roles have migrated. See
+[COPS OS & Deployment](deployment-architecture.md).
+
 ## Node collection
 
 `cops_collect_nodes()` uses `bin/cops-collect-http`. For each inventory node it builds a target list from the identity registry — verified agent aliases plus the canonical hostname — and stamps a route state (`enrolled`/`pending`/`unknown`) per row.  `ssh_host` is console routing only and never feeds agent targets; no transformed or guessed names.
@@ -82,7 +89,7 @@ Missing workers are published as current failure evidence and cause a `partial` 
 The collection schema predates the agent architecture. Existing normalized records and state files still use names such as:
 
 - `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json` — the **agent OS domain** (`agent.os`)
-- `ipmi`, `collection/ipmi/`, `state/ipmi.json` — the **agent hardware domain** (`agent.hardware`)
+- `ipmi`, `collection/ipmi/`, `state/ipmi.json` — **management-side OOB BMC evidence**; distinct from agent OS-native hardware
 
 These are payload-domain names, not transports. New code and UI provenance
 use the semantic `agent.*` concepts; on-disk file names remain as
@@ -187,7 +194,7 @@ One SEL path exists — the management-side OOB control plane:
 - `CopsSelService` (`R/services/sel_service.R`) is the single SEL boundary — `ipmi-sel` over remote IPMI 2.0 LAN to the verified bound BMC endpoint + bound credential + `oob.sel.*` permission;
 - `bin/cops-sel-live` fans the refresh out by dispatching `bin/cops-oob-collect --sel` (and `cops_svc_sel_clear()` per node for clears).
 
-The agent's `/api/v1/sel` answers an honest `unsupported` and `POST /api/v1/sel/clear` is gone — in-band IPMI is purged; there is no agent lane and no fallback. Every SEL read/clear is explicit and operator-triggered; an unreachable BMC is a failed target, reported honestly.
+The agent's `/api/v1/sel` answers an honest `unsupported` and `POST /api/v1/sel/clear` is gone — in-band IPMI is purged; there is no agent lane and no fallback. Scheduled read-only OOB sweeps may collect SEL evidence; explicit refresh and clear use the same OOB boundary. Clears are always operator-triggered. An unreachable BMC is reported honestly.
 
 ## Parallelism
 

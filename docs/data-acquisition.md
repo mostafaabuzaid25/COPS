@@ -14,7 +14,11 @@ The same OOB plane serves explicit **control** operations: `CopsOobProvider` (`R
 
 ## Runtime model
 
-![Browser](infographics/data-acquisition-browser-1.svg)
+![Current runtime and appliance boundaries](infographics/cops-current-architecture.svg)
+
+Management-side collection belongs to the configured application/collector
+runtime, including container deployments. See [Architecture](architecture.md)
+and [COPS OS & Deployment](deployment-architecture.md).
 
 `<COPS_FND>` is only the browser-access layer. It is not a collector and is not a compute-node jump host.
 
@@ -47,7 +51,9 @@ There is no legacy SSH collection mode: `COPS_USE_HTTP_COLLECTOR` and `COPS_LEGA
 
 ## Node exporter API
 
-`bin/cops-exporter` normally listens on `COPS_EXPORTER_PORT` (default `3835`). Collection uses the compatibility snapshot endpoint as well as structured `/api/v1` endpoints.
+`cops-agent` normally listens on the configured agent port (default `3835`);
+`bin/cops-exporter` is a compatibility wrapper, not a second installation path.
+Management clients use `cops_agent_port()`, with `COPS_EXPORTER_PORT` a legacy alias. Collection uses the compatibility snapshot endpoint as well as structured `/api/v1` endpoints.
 
 ### Compatibility endpoints
 
@@ -83,7 +89,9 @@ The exporter provides normalized `{ok, data, error}` JSON for:
 - `GET /api/v1/sel` — **retired**: answers an honest `unsupported` envelope; SEL is OOB-only
 - token-gated action endpoints such as Slurm drain/resume (the former `POST /api/v1/sel/clear` is retired and 404s)
 
-GET access is constrained by the exporter allow list. POST actions additionally require the exporter token and fail closed when no token is configured.
+Enrolled requests use verified HTTPS and peer authentication. Action endpoints
+require their supported mTLS/token authorization and fail closed when it is
+missing; untrusted access never silently downgrades transport.
 
 ## Commands executed on ordinary Linux nodes
 
@@ -352,8 +360,7 @@ SSH remains legitimate for:
 - an explicitly opened interactive operator terminal;
 - manual operator bootstrap/migration of a node via `install.sh`;
 - the reverse tunnel from `<COPS_MGMT>` to `<COPS_FND>`;
-- custom remote-command rules where the rule feature explicitly requires remote execution;
-- explicitly enabled legacy collection fallback.
+- custom remote-command rules where the rule feature explicitly requires remote execution.
 
 These paths must not be described as the default telemetry architecture.
 

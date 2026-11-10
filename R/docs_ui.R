@@ -14,7 +14,7 @@ cops_docs_catalog <- function() {
     list(id = "documentation-center", title = "Documentation Center",
          path = "docs/documentation-center.md", category = "Start Here",
          audience = "Everyone", icon = "compass", featured = TRUE,
-         summary = "How to navigate, search, print, and maintain the COPS guides.",
+         summary = "Reading paths for application architecture, Proxmox/LXC, operations and engineering.",
          keywords = "index help guide search markdown"),
     list(id = "user-guide", title = "User Guide",
          path = "docs/user-guide.md", category = "Start Here",
@@ -23,7 +23,7 @@ cops_docs_catalog <- function() {
          keywords = "login racks nodes topology reports config"),
     list(id = "feature-reference", title = "Feature Reference",
          path = "docs/feature-reference.md", category = "Start Here",
-         audience = "Everyone", icon = "list-check", featured = TRUE,
+         audience = "Everyone", icon = "list-check", featured = FALSE,
          summary = "Current capabilities, data sources, limits, and operational tooling.",
          keywords = "features capabilities overview data sources"),
 
@@ -94,7 +94,7 @@ cops_docs_catalog <- function() {
     list(id = "configuration", title = "Configuration",
          path = "docs/configuration.md", category = "Administration",
          audience = "Administrators", icon = "sliders",
-         summary = "Environment, inventory, clusters, notifications, reports, and HTTPS.",
+         summary = "Canonical site configuration, registry placement, BMC/SNMP credentials and cluster endpoints.",
          keywords = "config environment variables inventory yaml json"),
     list(id = "authentication", title = "Authentication and Access",
          path = "docs/auth.md", category = "Administration",
@@ -112,21 +112,78 @@ cops_docs_catalog <- function() {
          keywords = "admin center config section nav draft pending apply label table state feature flag"),
     list(id = "installation", title = "Installation", path = "docs/installation.md",
          category = "Administration", audience = "Deployers", icon = "download",
-         summary = "Host preparation, deployment, systemd, HTTPS, and verification.",
+         summary = "Application/LXC deployment paths, setup, supported agent bootstrap and media boundaries.",
          keywords = "install deploy systemd nginx packages setup"),
 
     list(id = "architecture", title = "Architecture", path = "docs/architecture.md",
-         category = "Engineering", audience = "Maintainers", icon = "sitemap",
-         summary = "API-first runtime, provider boundaries, trust zones, process model, and explicit SSH exceptions.",
-         keywords = "architecture components design service tunnel agent api provider out-of-band ipmi freeipmi os-native"),
+         category = "Engineering", audience = "Maintainers", icon = "sitemap", featured = TRUE,
+         summary = "Current application runtime, Proxmox/LXC deployment, data authority and provider boundaries.",
+         keywords = "architecture components design lxc proxmox api agent oob snmp sqlite"),
+    list(id = "deployment-architecture",
+         title = "COPS OS & Deployment",
+         path = "docs/deployment-architecture.md",
+         category = "Engineering",
+         audience = "Deployers",
+         icon = "cubes",
+         summary = "Recorded Core LXC deployment, six service roles, first-boot readiness and release limits.",
+         keywords = "proxmox lxc ct100 gateway core database telemetry workers deployment appliance ha"),
+    list(id = "inventory-canonical",
+         title = "Canonical Inventory",
+         path = "docs/inventory-canonical.md",
+         category = "Administration",
+         audience = "Administrators",
+         icon = "database",
+         summary = "Registry-owned identity and placement, BMC assignment, projection and four-column CSV outbox.",
+         keywords = "asset_id rack_placements inventory_rows hostname KH RU H bmc csv placement outbox"),
+    list(id = "target-agent",
+         title = "Target Agent",
+         path = "docs/target-agent.md",
+         category = "Infrastructure",
+         audience = "Maintainers",
+         icon = "satellite-dish",
+         summary = "Agent/updater packages, enrollment, mTLS, local collection and exact-version updates.",
+         keywords = "agent updater enrollment bootstrap install profile heartbeat mtls update"),
+    list(id = "workload-monitoring",
+         title = "Workload Monitoring",
+         path = "docs/workload-monitoring.md",
+         category = "Operations",
+         audience = "Operators",
+         icon = "users",
+         summary = "Protected-node samples, policy findings, suppression and warning review.",
+         keywords = "workload protected login processes findings policy warning user"),
+    list(id = "target-architecture",
+         title = "COPS OS Implementation Boundary",
+         path = "docs/architecture/target-architecture.md",
+         category = "Engineering",
+         audience = "Maintainers",
+         icon = "layer-group",
+         summary = "Implemented appliance libraries and lab tooling versus remaining service and release gates.",
+         keywords = "appliance target architecture planner controller firstboot lxc proxmox"),
+    list(id = "database-isolation",
+         title = "Database Isolation",
+         path = "docs/architecture/database-isolation.md",
+         category = "Engineering",
+         audience = "Maintainers",
+         icon = "database",
+         summary = "Typed inventory-domain proof, local SQLite consumers and remaining isolation/recovery work.",
+         keywords = "sqlite wal database domain isolation transaction schema backup recovery"),
+    list(id = "ai-service",
+         title = "AI Service Design",
+         path = "docs/architecture/ai-service.md",
+         category = "Engineering",
+         audience = "Maintainers",
+         icon = "microchip",
+         summary = "Target AI LXC isolation, optional inference and current provider integration boundaries.",
+         keywords = "ai kelvin model gpu inference provider ct140 lxc target"),
+
     list(id = "development", title = "Development", path = "docs/development.md",
          category = "Engineering", audience = "Contributors", icon = "code",
          summary = "Local development, source layout, tests, and contribution workflow.",
          keywords = "development tests code source contributing"),
     list(id = "production-readiness-review", title = "Production Readiness Review",
          path = "docs/PRODUCTION_READINESS_REVIEW.md", category = "Engineering",
-         audience = "Release owners", icon = "shield-circle-check",
-         summary = "Evidence-backed full-stack audit, residual risks, and release gates.",
+         audience = "Release owners", icon = "shield-halved",
+         summary = "Historical full-stack review; dated findings are not a current release certification.",
          keywords = "production readiness audit review risk performance verification"),
     list(id = "public-release", title = "Public Release Checklist",
          path = "docs/public-release-checklist.md", category = "Engineering",
@@ -156,6 +213,10 @@ cops_docs_catalog <- function() {
          keywords = "community conduct participation")
   )
 
+  category_order <- c("Start Here", "Operations", "Users", "Infrastructure",
+                      "Administration", "Engineering", "Project")
+  docs <- docs[order(match(vapply(docs, function(doc) doc$category, character(1)),
+                           category_order))]
   docs <- Filter(function(x) file.exists(x$path), docs)
   lapply(docs, function(doc) {
     doc$featured <- isTRUE(doc$featured)
@@ -552,20 +613,29 @@ cops_doc_sanitize_tag <- function(tag) {
 cops_docs_sanitize_html <- function(html) {
   if (is.null(html) || !length(html)) html <- ""
   html <- paste(as.character(html), collapse = "\n")
-  locations <- gregexpr("<[^>]*>", html, perl = TRUE)[[1]]
+  # Byte offsets avoid rescanning UTF-8 prefixes for every tag. All split
+  # boundaries are ASCII tag delimiters, so complete Unicode sequences stay
+  # intact. Keep the same tag/URL policy and restore the input encoding.
+  locations <- gregexpr("<[^>]*>", html, perl = TRUE, useBytes = TRUE)[[1]]
   if (length(locations) == 1L && locations[1] < 0L) return(html)
   lengths <- attr(locations, "match.length")
-  output <- character()
+  bytes <- charToRaw(html)
+  slice <- function(start, finish) {
+    if (start > finish) "" else rawToChar(bytes[seq.int(start, finish)])
+  }
+  output <- character(2L * length(locations) + 1L)
   cursor <- 1L
   for (index in seq_along(locations)) {
     start <- locations[index]
     finish <- start + lengths[index] - 1L
-    if (start > cursor) output <- c(output, substr(html, cursor, start - 1L))
-    output <- c(output, cops_doc_sanitize_tag(substr(html, start, finish)))
+    output[2L * index - 1L] <- slice(cursor, start - 1L)
+    output[2L * index] <- cops_doc_sanitize_tag(slice(start, finish))
     cursor <- finish + 1L
   }
-  if (cursor <= nchar(html)) output <- c(output, substr(html, cursor, nchar(html)))
-  paste0(output, collapse = "")
+  output[length(output)] <- slice(cursor, length(bytes))
+  result <- paste0(output, collapse = "")
+  Encoding(result) <- Encoding(html)
+  result
 }
 
 cops_doc_render_markdown <- function(markdown) {

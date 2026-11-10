@@ -51,13 +51,15 @@ visual reference and does not claim that value as electrical capacity.
 Cluster-scoped users see only the slots holding permitted nodes; rack-wide draw
 and PDU/facilities values are redacted from their scope.
 
-## CSV-driven layout
+## Registry-backed layout
 
-The rack layout is driven by `racks.csv` (see [Configuration](configuration.md)).
+The rack layout comes from canonical `rack_placements` joined to registry assets
+(see [Canonical Inventory](inventory-canonical.md)). `racks.csv` is the controlled
+`hostname,KH,RU,H` export/import artifact, not placement authority.
 Rack/RU placement remains operator-maintained inventory rather than something
 COPS derives from Slurm or the node exporter.
 
-- With no live `racks.csv`, the view reports that rack layout is not configured.
+- With no registered racks or placements, the view reports the corresponding empty state.
 - `config/racks.example.csv` is development/sample data only.
 - Scheduler nodes absent from the layout remain discoverable as not placed in a rack.
 

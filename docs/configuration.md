@@ -4,7 +4,7 @@
 
 COPS separates repository templates from live operational configuration. Production inventory, credentials, tokens, databases, caches, reports, and logs should live outside the checkout.
 
-The current runtime is HTTP-exporter-first. Configuration names inherited from the older SSH collector remain for compatibility but must not be interpreted as the default transport.
+The current runtime uses verified HTTPS Target Agents, management-side OOB FreeIPMI and read-only SNMP. Configuration names inherited from the older SSH collector remain for compatibility but must not be interpreted as the default transport.
 
 See [Data Acquisition and Command Execution](data-acquisition.md).
 
@@ -48,7 +48,9 @@ Give the service write access only to files it is expected to manage.
 | Authentication/audit | `COPS_AUTH_DB`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports | notification config, library/report directories, sender identity |
 
-In production, keep `COPS_SHINY_HOST` loopback-only.
+Keep Shiny behind the configured HTTPS proxy: loopback for conventional
+same-host access, or an explicitly protected private address for Core LXC.
+Do not expose the application listener directly to untrusted networks.
 
 ## Cluster configuration
 
@@ -103,60 +105,51 @@ Interpretation:
 - historical `ssh.max_workers` is still consumed by compatibility/legacy paths and may also influence older node-collector concurrency code; it does not mean HTTP exporter collection establishes SSH sessions.
 - future configuration should prefer neutral names such as `node.max_workers` when a versioned schema migration is introduced.
 
-## Exporter configuration
+## Target Agent configuration
 
-The native exporter normally uses:
+Use the installed `cops-agent` and `cops-updater` packages and their generated
+configuration. Initial bootstrap is manual through Agent Management; normal
+updates use the authenticated updater API. See [Target Agent](target-agent.md).
+`cops_agent_port()` resolves the management client port; `COPS_EXPORTER_PORT`
+is a legacy alias, not a separate collector.
 
-```text
-COPS_EXPORTER_PORT=3835
-COPS_EXPORTER_ADDRESS=0.0.0.0
-COPS_EXPORTER_ALLOW=<management-host CIDR(s)>
-COPS_EXPORTER_TOKEN_FILE=/etc/cops-hpc-ops/exporter.token
-```
+Enrolled traffic uses verified HTTPS/mTLS. Missing trust or management identity
+fails closed. Legacy action-token paths remain authenticated where supported;
+they are not a reason to deploy a standalone exporter or plaintext agent.
+There are no SSH collection fallback switches. The retired management
+interface/CIDR policy is not a current source restriction; upstream ACLs own
+network access.
 
-Use the firewall plus `COPS_EXPORTER_ALLOW` to restrict GET access to intended management sources.
+## Deployment mapping
 
-POST actions additionally require the exporter token and fail closed when it is absent.
-
-Protected head/login nodes may use exporter policy settings such as protected-host CPU/memory/process-age thresholds.
-
-## Legacy transport controls
-
-Managed-node collection has no transport switches: the Target Agent API is
-verified-HTTPS-only and fails closed (missing CA -> `agent_ca_unavailable`,
-missing mgmt identity -> `management_identity_unavailable`).  The legacy
-`COPS_USE_HTTP_COLLECTOR` / `COPS_LEGACY_SSH_FALLBACK` switches are deleted.
+The current handover records Core inside LXC CT 100. Conventional systemd
+templates and reverse tunnels remain available, but service names, addresses
+and paths are site-specific. Host and Core checkouts are different deployment
+locations. See [COPS OS & Deployment](deployment-architecture.md).
+Do not assume the frontend proxy owns collection or that configuring
+`data_service_url` converts every SQLite consumer.
 
 ## Rack inventory
 
-The rack CSV contains physical placement and the node profile. The canonical schema is:
+The registry owns identity, profile, BMC assignment and placement. The controlled
+CSV import/export contains commissioned placement only:
 
 ```csv
-hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check
-node01,RACK-01,24,1,cpu,10.0.1.1,root,OK
+hostname,KH,RU,H
+node01,RACK-01,24,1
 ```
 
-Important fields:
+KH is rack, RU is the top rack unit, and H is height. Profiles, BMC addresses
+and credentials are not CSV fields. Do not use the retired eight- or five-column
+formats. Agent routes come from registered identity, never console aliases,
+fabric conventions or transformed hostnames.
 
-| Column | Meaning |
-|---|---|
-| `hostname` | canonical COPS inventory identity (matches the agent's `os_hostname`) |
-| `rack`, `ru`, `height` | physical placement |
-| `profile` | single classification field — canonical keys only: `gpu`, `cpu`, `smp`, `cluster-head`, `cluster-login`, `management`, `controller`, `dtn`, `storage`, `network`, `pdu` (vertical), `rack_pdu`, `ups`, `oob`, `environmental`, `cooling` |
-| `bmc_ip` | BMC address when configured — also the canonical agent↔inventory reconciliation key (normalized; the agent reports a `bmc_ip` identity field at enrollment/heartbeat — detection is cache-only since in-band IPMI is purged, so current agents report empty values — and is matched against this column) |
-| `bmc_user` | username reference only; never a password |
+Profile vocabulary and aliases are centralized in `R/profile_registry.R`.
+`auto` is a policy, not a profile; retired `vm-guest`, `hypervisor` and
+`generic` classifications normalize to auto. Virtualization evidence independently
+drives the VMs workspace. Hardware detection uses evidence, not hostname patterns.
 
-Derived columns (`cluster`, `ssh_host`) are populated at
-load time from the agent registry and fabric-name conventions — they are never
-persisted. A legacy `type` column is read once for migration (`SWITCH`→`network`,
-`PDU`→`pdu`, `compute`→`cpu`, etc.) and is dropped on the next write.
-The collector may try `ssh_host`, the fabric/legacy hostname forms, and the
-canonical hostname as **HTTP aliases** — the names do not imply SSH is used
-for telemetry.
-
-Do not place credentials in this CSV.
-
-### Placement truth and the racks.csv contract (schema v15)
+### Placement truth and the racks.csv contract
 
 Since registry schema v15, **rack placement lives in the database** —
 `rack_placements` (one row per placed asset: `asset_id`, `rack`, `ru`,

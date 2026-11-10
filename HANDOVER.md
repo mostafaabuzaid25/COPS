@@ -2278,12 +2278,13 @@ the concurrent agent-side profile-detection/group-assignment work
 Start with:
 
 1. `README.md`
-2. `docs/data-acquisition.md`
+2. `docs/documentation-center.md`
 3. `docs/architecture.md`
-4. `docs/collectors.md`
-5. `docs/data-flow.md`
-6. `docs/api-migration.md`
-7. provider-specific docs (`slurm.md`, `ipmi.md`, `gpu.md`)
+4. `docs/deployment-architecture.md`
+5. `docs/data-acquisition.md`, `docs/collectors.md`, `docs/data-flow.md`
+6. `docs/inventory-canonical.md`, `docs/target-agent.md`
+7. `docs/architecture/target-architecture.md` (implementation versus release target)
+8. provider-specific docs (`slurm.md`, `ipmi.md`, `gpu.md`)
 
 Historical changelog/review documents can describe older SSH-era designs and should be read as history, not as current runtime truth.
 
@@ -2394,3 +2395,35 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   bound 10.77.10.100:3838.  /opt/COPS inside CT 100 is the live tree
   (host tree is separate).  Deploy = pct push into CT 100.
   cops-mgm2/mgm3 currently unreachable.
+
+## 2026-11-10 — Documentation Center and README architecture refresh
+
+- README.md/README.txt, Documentation Center and architecture entry points now
+  separate current application/Core CT 100 deployment, six-role appliance intent,
+  direct SQLite consumers and unverified release/HA gates. Updated installation,
+  development, agent, inventory, provider and affected operator guidance,
+  contributor/release instructions and architecture/data-flow SVGs.
+- `R/docs_ui.R`: 39-guide catalog (+ deployment, canonical inventory, Target
+  Agent, workloads, target boundary, database isolation and AI design); stable
+  existing IDs, explicit category grouping, Architecture quick start. The same
+  catalog feeds Shiny and the curated public site.
+- Fixed documentation sanitizer quadratic copying/Unicode prefix rescans with
+  byte-offset slicing and preallocated output, preserving tag/URL policy.
+  Existing 804 KB Unicode/security regression: nine checks, 11.559 seconds.
+- `www/public-docs.css`: scoped border-box sizing and shrinkable public article
+  grid item fix real desktop overflow/mobile hidden clipping. New actual browser
+  checks assert article scroll/client widths, not just body overflow.
+- Final isolated browser `documentation-architecture.js`: 160/160, zero
+  console/page errors; all 39 guides in both readers, links/search/download,
+  WebSocket, native print, theme SVGs, reload and 12 responsive screenshots.
+  Evidence: `tests/ui/results/documentation-refresh-completed-proof/`.
+- Docs integrity/UI/security/public-builder/diagram checks and collection,
+  inventory-fastpath, HTTP API, app authorization, deployment-tools and site-config
+  regressions passed. Broader `verify.js` stopped after 37 passing assertions
+  on the unchanged Config nav toggle (invisible during Agents navigation).
+  Sanity: 52 PASS / 22 WARN / 3 FAIL / 4 SKIP; missing 6080 listener, SNMP
+  credentials and configured production HTTP response. No system repair attempted.
+- Full evidence/limits: `docs/review/documentation-refresh-2026-11-10.md`.
+  PARTIALLY VERIFIED; NOT DEPLOYED / URL DELIVERY BLOCKED pending separately
+  authorized publication. No service/node operation, commit, push or branch.
+  Documentation/test/runtime ownership released; changes remain uncommitted.

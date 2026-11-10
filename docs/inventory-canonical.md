@@ -1,4 +1,4 @@
-# Canonical inventory (registry schema v16)
+# Canonical Inventory
 
 Since schema v15 the agent registry owns rack placement; schema v16 adds
 the durable `csv_sync_events` export outbox and the operator-owned BMC
@@ -66,9 +66,10 @@ clears the canonical address: normalized, conflict-checked against other
 assignments, audited (`asset_bmc_assign`/`asset_bmc_unassign`), and
 preserved across heartbeat/enrollment — heartbeats write only
 `agent_bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` and refresh
-`bmc_ip_verified_at`.  The effective BMC read model is
-`COALESCE(assigned, agent, legacy mirror)`; live-binding identity always
-uses `agent_bmc_ip`.
+`bmc_ip_verified_at`.  A compatibility read model may display agent-reported or legacy BMC metadata.
+Executable OOB routing is stricter: `cops_oob_endpoint()` uses operator assignment,
+inventory BMC binding or the operator map, never `agent_bmc_ip`. Diagnostic
+metadata is not authority to contact a controller.
 
 ## Placement lifecycle
 

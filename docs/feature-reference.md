@@ -10,11 +10,13 @@ service, hardware capability, and user permission are present.
 
 | Area | Current capabilities | Primary data |
 |---|---|---|
-| **Racks** | Physical-capacity and live-power scorecard, grouped operations/facilities/utilization views, rack/RU layout, coordinated search/pagination, rack administration, color/print PDF export, node drawer | Rack CSV + merged snapshot |
+| **Racks** | Physical-capacity and live-power scorecard, grouped operations/facilities/utilization views, rack/RU layout, coordinated search/pagination, rack administration, color/print PDF export, node drawer | Registry placement + merged snapshot |
+| **VMs** | Virtualization-host evidence, VM lists and details independent of profile | Agent virtualization evidence |
+| **Users & Workloads** | Protected-node samples, policies, findings, warning review and reputation | Workload and user stores |
 | **Clusters** | Shared cluster/state filters, scheduler cards, Slurm node capacity, partitions, allocation, reasons, GRES, and active-job placements | Slurm collector |
-| **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | IPMI + SSH + Slurm |
+| **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | OOB BMC + Target Agent + Slurm |
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
-| **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
+| **Jobs** | Operational requests, lifecycle, progress, results and failures | Job stores and request journals |
 | **Documentation** | Searchable categorized guides, inline Markdown, diagrams, contents, print, and download | Curated repository Markdown |
 | **Config** | Unified workspaces for active inventory (canonical row Add/Edit/Delete with diff-preview confirm, live-identity read-only fields, optimistic-concurrency checks, and per-row audit history), live-agent placement (BMC-IP binding + Assign-to-Rack commissioning), batch profile assignment, editable/legacy retired assets, authentication, HTTPS security, users/permissions, notifications, infrastructure groups, and colors | Configuration + agent registry + retired archive + auth/notification stores |
 
@@ -49,7 +51,8 @@ observation as a rollback point before every activation.
 
 ## Collection and data model
 
-COPS runs IPMI, SSH, and Slurm as independent collectors. They write
+COPS keeps management-side OOB BMC, Target Agent OS/GPU, Slurm and read-only
+SNMP evidence independent. They write
 per-source records and state files. The merge step publishes a normalized,
 atomic snapshot; the Shiny interface reads that snapshot and does not perform
 remote collection while rendering.
@@ -105,11 +108,18 @@ not automatic retirement decisions.
 - Email-assisted temporary-password setup/reset with mandatory password change.
 - Viewer, operator, and admin capabilities enforced on the server.
 - Session expiry, rate limiting, maintenance modes, and audit events.
-- Session expiry, rate limiting, maintenance modes, and audit events.
-- TLS is provided by the upstream reverse proxy; COPS does not manage
-  certificates or chain validation.
-- Loopback-only Shiny and console upstreams behind the frontend
-  reverse proxy/tunnel.
+- Browser TLS terminates at the configured proxy/gateway; agent TLS and CA
+  verification are enforced separately by management clients.
+- Shiny uses the configured loopback or private Core listener behind the proxy;
+  do not assume a bare-host service topology.
+
+## Deployment and appliance boundary
+
+The latest handover records Core in a Proxmox LXC. COPS OS's six-role allocation
+does not establish full service/database separation or production HA. Existing
+application paths still open local SQLite stores. See
+[COPS OS & Deployment](deployment-architecture.md) and
+[Architecture](architecture.md) for current and target boundaries.
 
 ## Operational tooling
 
@@ -133,12 +143,9 @@ repository files.
   settings.
 - Report lifecycle analysis uses current snapshot evidence; validate decisions
   with longitudinal utilization, warranty, support, energy, and workload data.
-- Hardware visibility ends at the OS boundary: a powered-off host's agent
-  is unreachable, so its agent-served hardware reports `agent_offline` /
-  `oob_not_configured`. The explicit OOB control plane
-  (`CopsOobProvider`/FreeIPMI) can still offer power control, SOL, and
-  `CopsSelService` OOB SEL reads for
-  such hosts — operator-initiated only; it never restores
-  telemetry.
+- Agent visibility ends at the OS boundary. A powered-off OS can still have fresh
+  BMC sensors, SEL, chassis and power evidence from the management-side read-only
+  OOB sweep when endpoint/credentials/network are available. Explicit OOB controls
+  have separate permissions and confirmation.
 - Rack placement is operator-maintained rather than auto-discovered.
 - Local `sendmail` acceptance does not prove final remote delivery.

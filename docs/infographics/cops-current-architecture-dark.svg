@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 850" role="img" aria-labelledby="title desc"><title id="title">COPS current runtime and appliance boundaries</title><desc id="desc">Browser HTTPS and WebSockets reach Core. Core uses local SQLite stores and independent Target Agent, OOB FreeIPMI and SNMP evidence. Proxmox LXC service roles are an allocation contract; full isolation and HA remain release gates.</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#53657b"/></marker></defs><rect width="1200" height="850" rx="16" fill="#0b1017"/><g font-family="system-ui, sans-serif" fill="#f4f7fb">
+<text x="32" y="44" font-size="27" fill="#f4f7fb" font-weight="700">COPS  /  CURRENT ARCHITECTURE</text>
+<text x="32" y="77" font-size="18" fill="#b5c3d5" font-weight="400">Source + deployment handover reconciled 2026-11-10; no new live-host audit</text>
+<rect x="32" y="110" width="300" height="118" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="52" y="143" font-size="22" fill="#f4f7fb" font-weight="650">Browser access</text>
+<text x="52" y="175" font-size="18" fill="#b5c3d5" font-weight="400">HTTPS + Shiny WebSockets</text>
+<text x="52" y="201" font-size="18" fill="#b5c3d5" font-weight="400">Configured proxy / gateway</text>
+<rect x="407" y="110" width="375" height="118" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="427" y="143" font-size="22" fill="#f4f7fb" font-weight="650">Core application</text>
+<text x="427" y="175" font-size="18" fill="#b5c3d5" font-weight="400">R/Shiny + services + REST API</text>
+<text x="427" y="201" font-size="18" fill="#b5c3d5" font-weight="400">Recorded runtime: LXC CT 100</text>
+<rect x="857" y="110" width="311" height="118" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="877" y="143" font-size="22" fill="#f4f7fb" font-weight="650">Durable state</text>
+<text x="877" y="175" font-size="18" fill="#b5c3d5" font-weight="400">Local SQLite consumers</text>
+<text x="877" y="201" font-size="18" fill="#b5c3d5" font-weight="400">Config + controlled artifacts</text>
+<path d="M332 170 L405 170" fill="none" stroke="#53657b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M782 170 L855 170" fill="none" stroke="#53657b" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="32" y="279" font-size="21" fill="#6ea8fe" font-weight="650">INDEPENDENT EVIDENCE PROVIDERS</text>
+<rect x="32" y="303" width="350" height="148" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="52" y="336" font-size="22" fill="#f4f7fb" font-weight="650">Target Agent</text>
+<text x="52" y="368" font-size="18" fill="#b5c3d5" font-weight="400">Verified HTTPS / mTLS</text>
+<text x="52" y="394" font-size="18" fill="#b5c3d5" font-weight="400">OS, GPU and Slurm locally</text>
+<text x="52" y="420" font-size="18" fill="#b5c3d5" font-weight="400">No IPMI; no SSH fallback</text>
+<rect x="425" y="303" width="350" height="148" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="445" y="336" font-size="22" fill="#f4f7fb" font-weight="650">BMC / FreeIPMI</text>
+<text x="445" y="368" font-size="18" fill="#b5c3d5" font-weight="400">Management-side OOB LAN</text>
+<text x="445" y="394" font-size="18" fill="#b5c3d5" font-weight="400">Read-only collection sweep</text>
+<text x="445" y="420" font-size="18" fill="#b5c3d5" font-weight="400">Separate authorized controls</text>
+<rect x="818" y="303" width="350" height="148" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="838" y="336" font-size="22" fill="#f4f7fb" font-weight="650">Infrastructure / SNMP</text>
+<text x="838" y="368" font-size="18" fill="#b5c3d5" font-weight="400">Management-side read polling</text>
+<text x="838" y="394" font-size="18" fill="#b5c3d5" font-weight="400">Switch / PDU / UPS / sensors</text>
+<text x="838" y="420" font-size="18" fill="#b5c3d5" font-weight="400">Server-side credential refs</text>
+<path d="M207 451 L207 492" fill="none" stroke="#53657b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M600 451 L600 492" fill="none" stroke="#53657b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M993 451 L993 492" fill="none" stroke="#53657b" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="32" y="494" width="1136" height="112" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="52" y="527" font-size="22" fill="#f4f7fb" font-weight="650">Normalized evidence → publication → consumers</text>
+<text x="52" y="559" font-size="18" fill="#b5c3d5" font-weight="400">Source status + timestamps + provenance → merged generation / read models</text>
+<text x="52" y="585" font-size="18" fill="#b5c3d5" font-weight="400">Racks · VMs · Clusters · Workloads · Hardware · Topology · Jobs · Config / Reports</text>
+<text x="32" y="650" font-size="21" fill="#6ea8fe" font-weight="650">COPS OS  /  PROXMOX + LXC ALLOCATION CONTRACT</text>
+<rect x="32" y="674" width="1136" height="103" rx="10" fill="#121923" stroke="#53657b"/>
+<text x="52" y="707" font-size="22" fill="#f4f7fb" font-weight="650">100 Core  ·  110 Database  ·  120 Telemetry  ·  130 Workers  ·  140 AI*  ·  150 Gateway</text>
+<text x="52" y="739" font-size="18" fill="#b5c3d5" font-weight="400">Preferred IDs; *AI optional. Planner intent ≠ deployment. Running containers ≠ service readiness.</text>
+<text x="32" y="812" font-size="19" fill="#b5c3d5" font-weight="400">Open gates: full data-service migration · offline release closure · recovery · single-writer HA</text>
+</g></svg>

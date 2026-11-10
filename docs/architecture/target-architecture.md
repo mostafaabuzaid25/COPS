@@ -1,6 +1,9 @@
 # COPS OS target architecture and implementation boundary
 
-Target release: 1.0.0. Current status: pre-Alpha; no COPS OS ISO or LXC installation evidence. Upstream Proxmox KVM/UEFI installer boot is observed.
+Target release: 1.0.0. Implementation boundary reconciled 2026-11-10.
+Proxmox installer boot, lab LXC provisioning and a recorded Core LXC deployment
+are distinct from a complete offline COPS OS release. See
+[the deployment overview](../deployment-architecture.md).
 
 The complete product specification (15 sections: topology, six LXC service
 roles, networking, storage, AI, branding, ISO lifecycle, HA, backup/upgrade,
@@ -58,7 +61,8 @@ Network validation precedes storage provisioning to match the initialization
 order, rather than the unordered state enumeration in the product specification.
 Callbacks must implement idempotent operations, their own bounded operation
 timeouts, and real readiness checks. The controller itself is synchronous and
-must run outside the Shiny event loop. There are no production callbacks yet.
+must run outside the Shiny event loop. This callback controller is distinct from the host converger described below;
+its library tests do not establish production callback wiring.
 
 The controller persists an owner-only, fsynced, atomic journal and excludes
 concurrent controllers with a file lock. Confirmed steps survive process reload.
@@ -69,9 +73,11 @@ wizard stays SETUP_REQUIRED without exhausting that budget. READY requires its
 own affirmative callback; a planner or lifecycle health response cannot prove it.
 An inconsistent/corrupt journal is rejected without resetting installation state.
 
-This is a tested controller library, not an installed first-boot service. Storage,
-LXC creation, secrets, networking, DNS, TLS provisioning and wizard completion
-must be implemented and connected before it can initialize an appliance.
+This is a tested controller library. The separate installed host converger,
+`cops-os/firstboot/cops-firstboot.py`, creates/starts containers using `pct`
+and writes `firstboot-state.json`. Its container-running READY is not the
+controller journal or application setup readiness. Full service, secrets,
+network/TLS and wizard readiness must be established independently.
 
 ## Database transport and recovery evidence
 
@@ -108,8 +114,8 @@ navigation is left untouched (an earlier `/cops/` host-console page
 and header button were retired).
 `cops-os/firstboot/cops-firstboot.py` converges the host toward the
 allocation intent on every boot (systemd unit; AWAITING_TEMPLATE until
-an LXC template exists), including container destroy/recreate cycles
-with surviving persistent volumes.
+an LXC template exists), with persistent volume paths. It starts existing containers without
+reconfiguring or recreating them; replacement/recovery requires separate evidence.
 
 Service payload proof: the real COPS Shiny application runs inside
 CT 100 bound to its eth0 address (all library dependencies satisfied via
@@ -119,10 +125,10 @@ These are applied-package lab proofs, not yet a signed/packaged ISO.
 
 ## Physical topology and release gate
 
-Planning targets remain cops-mgm2 for installation validation and cops-mgm1 for
-management/optional AI. No host's present OS, workloads, cluster membership,
-GPU or installation safety has been discovered by these modules. Production
-cops.case.edu is unchanged. Two nodes are not a production HA proof.
+Earlier planning named installation and AI hosts; those plans do not override
+the latest deployment record. The 2026-11-09 handover records Core in CT 100 on
+a Proxmox host. This document refresh did not inspect or change physical hosts
+or the public site. Two nodes are not a production HA proof.
 
 The Alpha gate still requires functional Core-to-database domain transactions,
 real managed LXC volumes, offline images and package closure, compatible pinned

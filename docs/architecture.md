@@ -2,244 +2,144 @@
 
 > [← Back to README](../README.md)
 
-COPS — Cluster Operations Platform & Services uses a three-layer architecture:
+Reconciled against application sources, COPS OS tooling and the latest deployment
+handover on **2026-11-10**. This guide describes implemented boundaries; the
+[COPS OS specification](architecture/cops-os-1.0-design.md) describes the target.
+Deployment observations are dated records, not fresh infrastructure verification.
 
-1. **Frontend / Access** — `<COPS_FND>` terminates browser HTTPS and the reverse tunnel. It does not collect infrastructure data and is not a compute jump host.
-2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, audit, reporting, notifications, console helpers, and the **management-side FreeIPMI OOB collector** (`bin/cops-oob-collect`), which issues remote IPMI 2.0 LAN calls to each asset's bound BMC.
-3. **Managed Infrastructure** — compute/GPU/login nodes and Slurm head nodes running the COPS Target Agent. OS and Slurm telemetry are exposed through the agent HTTP API; the agent serves **OS-native sources only** — it carries no IPMI path. BMC-facing data (SEL, FRU, sensors, chassis, DCMI) is produced out-of-band by the FreeIPMI collector.
+## Runtime and deployment layers
 
-The central architectural rule is:
+![Current application runtime and appliance boundaries](infographics/cops-current-architecture.svg)
 
-> **API-first means remote collection is requested through an API and commands execute locally on the system that owns the data.**
+| Layer | Responsibilities | Source |
+| --- | --- | --- |
+| Access | HTTPS, forwarding, WebSockets, public documentation | Configured gateway/proxy, `deploy/nginx/` |
+| Application | Shiny workspaces, RBAC, services, REST API, cached readers | `app.R`, `R/app_sources.R`, `R/app_server.R`, `R/http_api.R` |
+| Management edge | Bootstrap/enrollment, package repository, API transport | `bin/cops-api`, `packaging/agent-repo/install.sh` |
+| Collection/workers | Agent fan-out, OOB/SNMP, merge, jobs, mail and reports | `bin/`, `R/services/` |
+| Durable state | Assets/placement, sessions/access, jobs, workloads, notifications | SQLite stores and controlled artifacts |
+| Infrastructure | Target Agents, Slurm heads, BMCs, SNMP devices | Independent providers |
+| Appliance host | Proxmox/LXC planning, first boot, storage/network integration | `cops-os/` |
 
-COPS does not normally SSH into every node to execute telemetry commands. SSH remains for explicitly opened interactive consoles, controlled administrator bootstrap/deployment, custom remote-command rules, the frontend reverse tunnel, and explicitly enabled legacy fallback.
+The latest handover records Core in CT 100 (`cops-core`) on a Proxmox host,
+with `cops-app.service` listening on a private container address. Host and
+container `/opt/COPS` paths are separate trees. Conventional systemd templates
+remain available; establish the actual service, listener, checkout and proxy
+mapping before release. Bare-host loopback Shiny is one configuration pattern,
+not a universal topology.
 
-See [Data Acquisition and Command Execution](data-acquisition.md) for the command-by-command reference.
+The gateway provides browser access, not a compute collection jump host.
+An optional reverse SSH tunnel connects deployments to a separate frontend;
+a private gateway-to-Core route is another path. Preserve forwarded scheme,
+host/path, redirects, cookies and WebSocket upgrades behind a reverse proxy.
 
-## Topology
+## Evidence providers
 
-![Browser](infographics/architecture-browser-1.svg)
+| Domain | Transport | Execution location | Failure boundary |
+| --- | --- | --- | --- |
+| OS and GPU | Target Agent verified HTTPS/mTLS | Managed node: `/proc`, `/sys`, DMI, bounded tools, `nvidia-smi` | Missing trust, route or agent yields unavailable evidence |
+| Slurm | Configured head-node agent | Scheduler host: `sinfo`, `squeue`, `sacct`, `scontrol` | Scheduler failure does not erase OS/BMC evidence |
+| BMC | FreeIPMI, remote IPMI 2.0 LAN | Management collector to bound BMC | Endpoint/credential/tool failures retain reasons |
+| Infrastructure | Read-only SNMP | Management collector to switch/PDU/UPS/environmental device | Invalid readings never become zero |
 
-![COPS architecture layer stack](infographics/architecture-stack.svg)
+API-first means native commands run where their data lives. SNMP and OOB
+FreeIPMI are independent providers. The agent contains no IPMI. Redfish and
+SSH/pdsh telemetry collection are retired. Compatibility `ssh` names identify
+the OS payload domain; `ipmi` identifies OOB evidence. Names do not select transport.
 
-![COPS production architecture](infographics/architecture-overview.svg)
+`bin/cops-collect-http` resolves registered routes and canonical identity;
+`ssh_host` is console-only. Verified HTTPS never downgrades to plaintext or SSH.
+Cluster display names and scheduler aliases resolve through cluster configuration.
 
-![COPS collection and consumer flow](infographics/data-flow.svg)
+`bin/cops-oob-collect` and `R/services/oob_collect_service.R` produce BMC data.
+Read operations are intersected with `COPS_FREEIPMI_READ_OPS`; a collection sweep
+cannot dispatch power mutations. An offline OS may still have fresh OOB readings
+when its BMC is reachable. `bin/cops-snmp-poll` uses
+`R/services/snmp_service.R` and server-side credentials, separately from the agent.
 
-## Layer responsibilities
+## Identity, placement and configuration
 
-| Layer | Host / target | Role |
-|---|---|---|
-| Frontend / Access | `<COPS_FND>` | Browser-facing HTTPS, reverse-tunnel termination, WebSocket proxying. No collectors and no infrastructure command execution. |
-| Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, agent API fan-out, merge/cache, reporting, notifications, audit, console helpers. Also the **only** BMC transport origin: management-side FreeIPMI over remote IPMI 2.0 LAN to bound BMC endpoints (read-only sweep + operator-gated control plane). |
-| Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally — it carries no IPMI path. |
-| Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
-| BMCs | iDRAC/BMC management controllers | **OOB FreeIPMI plane.** `CopsOobProvider` (`R/services/oob_service.R`) opens a FreeIPMI session to a BMC in response to an operator action (power, SOL, SEL) or the read-only `bin/cops-oob-collect` sweep. Verified `bmc_ip` binding + a credential profile + `oob.*` permission are all required before any control is even offered. |
-| Network/facility devices | switches, PDUs, UPSs, environmental | Polled by the dedicated management-side SNMP collector (`R/services/snmp_service.R`, `bin/cops-snmp-poll`). Read-only `get`/`bulkwalk`; credentials resolved server-side by `snmp_credential_ref` and never enter argv/logs. SNMP is never inside the node agent. |
+`asset_id` is canonical identity. Hostname, OS hostname, scheduler name, aliases
+and BMC observations are distinct facts; no comp/compt rewrites or name guessing
+may bind hardware. Profile vocabulary belongs to `R/profile_registry.R`;
+`auto` is a policy, while virtualization is an independent evidence pipeline.
 
-## Deployment and remote access
+`rack_placements` joined to `assets` owns placement. `inventory_rows` is a read
+projection; mirrored placement fields are caches. Writes enter
+`cops_inventory_mutate()` or its targeted single-asset entry, validate RU overlap,
+commit placement/history with a `csv_sync_events` outbox entry, refresh the read
+model and export `hostname,KH,RU,H` atomically. Failed exports remain retryable
+without undoing or misreporting the database commit.
 
-The Shiny application runs as `cops-hpc-ops-shiny` on `<COPS_MGMT>`, bound to `127.0.0.1:<COPS_SHINY_PORT>` only. Browser traffic reaches it through the reverse tunnel initiated by `<COPS_MGMT>` toward `<COPS_FND>`.
+Operator BMC assignment (`bmc_ip_assigned`) is separate from diagnostic
+`agent_bmc_ip`. Executable OOB endpoints resolve assigned address, inventory
+binding or operator map, never diagnostic agent metadata.
+See [Canonical Inventory](inventory-canonical.md).
 
-The frontend is intentionally outside the collection path. Compromise or outage of the browser-facing proxy must not turn it into a privileged compute/BMC jump host.
+`R/site.R` resolves defaults, site YAML and registered environment overrides.
+Accessors resolve paths and advertised endpoints; wildcard binds are not client
+URLs. Authorization and runtime session stores are separately configured.
+Fixtures must isolate both.
 
-## Hardware acquisition model
+## Collection, publication and consumers
 
-![Hardware acquisition model](infographics/architecture-acquisition.svg)
+Leases identify worker PID/start time, run, scope and heartbeat. Interactive and
+scheduled collection differ in progress presentation, with the same source-quality
+rules. Each generation carries current success/failure evidence; last-good
+readings cannot masquerade as fresh.
 
-**Offline host:** no Target Agent → telemetry/hardware honestly unavailable
-(never an OOB fallback). The OOB control plane may still be AVAILABLE:
-verified BMC endpoint + credential profile + `oob.*` permission → explicit
-operator action only.
+`cops_merge_collection()` publishes per-node records, `merged/all.json` and the
+semantic generation marker. Shiny, topology, Hardware Issues, reports and
+notifications consume normalized evidence. Render functions do not launch raw
+infrastructure collection. Explicit refresh, lazy details and long actions use
+bounded service/background paths. See [Data Flow](data-flow.md).
 
-**OOB control plane** (explicit, audited, journaled): user action →
-capability/authorization (`oob.*` permissions) → `CopsOobProvider`
-(`R/services/oob_service.R`) → FreeIPMI tools over remote IPMI 2.0 LAN
-(allowlisted ops only) → BMC — chassis power status/on/off/reset/cycle,
-SEL list/elist/info/clear, SOL info/activate/deactivate.
+## Operations and trust boundaries
 
-Server-class assets additionally expose OPEN BMC / VNC CONSOLE as two
-distinct console session types inside the shared COPS noVNC popup:
+Sensitive actions follow intent → server session/capability/auth-mode checks →
+nonce-bound shared confirmation → service → provider/background job → audit/result.
+The browser cannot supply arbitrary credentials or executable BMC targets.
+Historical Time Machine evidence cannot authorize live actions.
 
-- `bmc_web` = Xvfb + Chromium → `https://<verified-bmc>/` + x11vnc (the
-  BMC's own web UI embedded in the popup)
-- `vnc` = native VNC client (vncviewer) on the management host → the
-  BMC's real VNC endpoint → Xvfb → x11vnc → websockify → noVNC popup.
-  The VNC password resolves server-side from the bound credential
-  profile into a per-session 0600 password file — it never reaches the
-  browser (noVNC is presentation only). Requires an explicit
-  `vnc{enabled,port,password}` profile block — never vendor-inferred —
-  and never an alias for `bmc_web`. Operator paste (Shift+Insert /
-  PASTE TEXT) is xdotool keystroke injection into the session's own X
-  display, not the VNC clipboard protocol.
+Power and SEL use management OOB services. `CopsSelService` archives before
+authorized clear and distinguishes executed, verified and unverified outcomes.
+Agent hardware-power and SEL-clear endpoints are retired. Slurm drain/resume
+uses authenticated head-node API actions; resume issues `State=UNDRAIN`.
+Finished jobs stay terminal; new attempts require new requests.
 
-Session keys are node + console_type, so BMC Web and VNC coexist on the
-same asset; popup titles carry the type label.
+Interactive SSH, SOL, BMC Web and native VNC are distinct console types.
+BMC Web requires endpoint and permission; VNC additionally requires explicit
+VNC configuration and server-side secrets. noVNC presents the session, not the
+BMC password. See [Node Viewer](node-viewer.md) and [Security](security.md).
 
-Capability dependencies are split per tier:
+## COPS OS implementation boundary
 
-| Capability | Requires |
-|---|---|
-| BMC web console | verified endpoint + console permission |
-| VNC console | verified endpoint + console permission + explicit VNC credential profile |
-| FreeIPMI power/SEL/SOL | verified endpoint + credential + permission |
+Preferred allocation: CT 100 Core, 110 Database, 120 Telemetry, 130 Workers,
+optional 140 AI and 150 Gateway. The planner emits allocation intent; it does not
+reserve resources or enforce firewalls. The installed first-boot converger is a
+separate state-changing host tool. Its container-running `READY` does not prove
+application setup, database isolation or HA.
 
-`cops_oob_capabilities()` reports each capability's availability and
-reason (`endpoint_missing` / `credential_missing` / `vnc_not_configured` /
-`vnc_disabled` / `vnc_port_missing` / `vnc_password_missing` /
-`vnc_client_missing` / `provider_missing` / `permission_denied`); the
-Maintenance UI renders the Out-of-Band Management section for every
-server-class asset with disabled controls + reasons — capabilities are
-never silently hidden. User-facing capability surfaces are declared in
-`R/capability_registry.R` and enforced by `tests/test-capability-registry.R`.
+The durable callback controller is another implementation: its journal records
+confirmed steps and refuses unsafe replay after interruption. Its state must not
+be confused with the converger's state or the setup wizard's readiness.
 
-Retired transports — **removed, not fallback**: Redfish, network
-IPMI telemetry over raw `ipmitool -H` argv, management-side
-compute-node SSH collection. The OOB
-plane lives in `CopsOobProvider` (FreeIPMI control ops) and the
-FreeIPMI collector (read-only telemetry) — it can never feed
-telemetry, freshness, or schedules. Historical records may still carry
-their labels; no runtime path can produce them.
+The inventory domain service and Core-side client demonstrate typed reads/saves,
+authorization and schema checks. Existing Shiny, edge and workers still open
+local SQLite stores. Setting `data_service_url` or starting CT 110 does not
+isolate all databases. Active SQLite WAL files must not be shared between
+containers or over network storage.
 
-## Runtime data-source separation
+Lab provisioning and recorded CT 100 deployment do not establish a completed
+offline ISO, full service migration, backup/recovery certification or production HA.
 
-COPS keeps independent source state and provenance even though the default transport has changed from SSH to HTTP agent API.
+## Further reading
 
-| Logical source | Default transport | Execution location | Primary persisted evidence |
-|---|---|---|---|
-| Hardware ("ipmi") | FreeIPMI OOB (`bin/cops-oob-collect`) | management host -> BMC LAN | `collection/ipmi/<host>.json` |
-| OS / node telemetry | Target Agent HTTP(S) | managed node | compatibility node record, historically represented through the `ssh` source schema |
-| Slurm | Target Agent HTTP(S) | Slurm head | `collection/slurm/<cluster>/slurm.json` |
-
-### Compatibility naming
-
-Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json`, and `ipmi`. Under the default runtime these names identify the **source schema**, not the transport: "ipmi" records are produced by the management-side FreeIPMI out-of-band collector, and "ssh" records are the OS telemetry shape — the "ssh" schema does not imply a management-side SSH connection.
-
-Management-side SSH collection is fully removed — the workers and the `COPS_USE_HTTP_COLLECTOR` opt-in are deleted, and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. Unreachable agents are reported as failed evidence; there is no fallback transport.
-
-## Command execution boundary
-
-### Linux nodes
-
-`<COPS_MGMT>` calls the COPS Target Agent (`cops-agent`, the evolution of
-`cops-exporter`) over verified HTTPS/mTLS on port 3835.  The agent locally reads or
-executes bounded operations such as:
-
-- `/proc/stat`, `/proc/loadavg`, `/proc/meminfo`, `/proc/uptime`
-- `/sys/class/net`, `/sys/class/dmi/id/*`, `/sys/class/hwmon`
-- `hostname`, `nproc`, `df`, `systemctl`, sanitized `ps`
-- optional `ip`, `bridge`, `nmcli`, `lldpcli`, `ethtool`, `lscpu`, `dmidecode`, `lspci`, `lsblk`, `sensors`
-- `nvidia-smi` on GPU-capable nodes
-- BMC-facing capabilities (SEL, FRU, SDR/sensors, chassis power) are
-  NOT served by the agent — they report honest unsupported and are
-  produced by the management-side FreeIPMI OOB collector instead
-
-Shiny never parses those raw commands directly.
-
-### Slurm
-
-`<COPS_MGMT>` requests `GET /slurm` or structured `/api/v1/slurm/...` endpoints from the head-node agent. The agent locally runs `sinfo`, `scontrol`, `squeue`, and `sacct`.
-
-Drain/resume uses token-gated HTTP POST actions. The agent executes:
-
-```bash
-scontrol update NodeName=<node> State=DRAIN Reason=<validated-reason>
-scontrol update NodeName=<node> State=UNDRAIN
-```
-
-No runtime SSH to the head is required for normal scheduler collection or maintenance.
-
-### Chassis power and SEL
-
-Power status reads `ipmipower --stat` over remote IPMI 2.0 LAN;
-mutations run `ipmipower --on/--off/--cycle/--reset` against the bound
-BMC. The agent's `/api/v1/hardware/power` endpoint is retired. The
-single user-facing power surface is Maintenance →
-Out-of-Band Management → POWER CONTROL, which executes FreeIPMI
-through `CopsOobProvider` behind the drain interlock;
-the Target Agent host-action backend (`reboot`/`shutdown`) remains an
-internal API with no drawer control.
-
-SEL is served by `CopsSelService` (`R/services/sel_service.R`) —
-**OOB-only**: every read is one explicit FreeIPMI `ipmi-sel` session
-against the verified bound BMC endpoint (credential profile +
-`oob.sel.read`), and every clear is one `ipmi-sel --clear`
-(`oob.sel.clear`) behind confirmation, archive-first, and journal.
-The agent's `GET /api/v1/sel` answers an honest `unsupported` and
-`POST /api/v1/sel/clear` is gone — in-band IPMI is purged, so there is
-no agent lane and no fallback; an OOB failure is terminal and honest.
-A clear that executed but could not be verified
-reports `sel_clear_unverified` (`clear_executed`, `clear_verified =
-false`, `sel_state = unknown_after_clear`) — the previous record is
-kept, no fabricated empty SEL is published, and no provider retries.
-Audit outcomes are distinct: `sel.clear.executed` /
-`sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
-Records carry `source_type`/`transport` provenance
-and one normalized store feeds both the Node → SEL tab and Hardware
-Issues.
-
-## Data publication
-
-Every collection generation stages transient results under `collection/raw/<run-id>/`. Current missing/unreachable workers become explicit failure evidence; an older success is never allowed to look like a fresh success.
-
-`cops_merge_collection()` publishes:
-
-- `collection/nodes/<hostname>.json`
-- `collection/merged/all.json`
-
-Shiny renders from the merged snapshot. Opening a rack, node drawer, cluster page, report, or topology view must not trigger raw infrastructure collection in the render path.
-
-## Service monitoring
-
-Watched systemd services use the agent API (`GET /api/v1/services?names=...`) on the normal path. The agent runs read-only systemd inspection locally. A rule does not create its own SSH session.
-
-Node/agent unreachability and stale telemetry suppress dependent service checks rather than manufacturing a storm of service failures.
-
-## SNMP boundary
-
-SNMP infrastructure polling is implemented as a dedicated management-side
-collector, kept strictly separate from the node agent:
-
-![SNMP infrastructure polling](infographics/architecture-snmp.svg)
-
-- Only infrastructure device classes are eligible (`pdu`, `switch`,
-  `router`, `fabric`, `ups`, `environmental`, `cooling`, `rack_sensor`,
-  `other_snmp`); server profiles are refused outright by
-  `cops_snmp_asset_ok()`.
-- All operations are reads — there is no SNMP SET path.
-- Secrets live only in `site$snmp_creds_file`
-  (`COPS_SNMP_CREDS_FILE`, default `/etc/cops-hpc-ops/snmp_creds.json`)
-  keyed by `snmp_credential_ref`; material is passed to Net-SNMP through a
-  private `0600` `snmp.conf` + `SNMPCONFPATH`, never argv/logs/Jobs/UI.
-- Poll failures write honest snapshots (`quality = "unavailable"` /
-  `"stale"`); Net-SNMP error values are normalized away, never to zero.
-- Tests use explicit executor injection (`exec_fn`) plus
-  `tests/fixtures/snmp_mock.R` — there is no environment-controlled mock
-  seam in production (`tests/test_snmp_collector.R`).
-
-SNMP must not be mixed into the node agent merely because it is another monitoring protocol.
-
-![Provider layer](infographics/architecture-nodeprovider-http-exporter-2.svg)
-
-## Security invariants
-
-- `<COPS_FND>` is browser access only and never a collection jump host.
-- Normal node and Slurm monitoring is agent-API based.
-- Interactive SSH is a separate, explicit operator workflow.
-- Legacy SSH/pdsh collection is deleted; it cannot be a fallback, silent or otherwise.
-- BMC credentials live only in the server-side profile store (`site$bmc_creds_file`, default `/etc/cops-hpc/bmc_creds.json`, mode 0600, write-only secrets) and are read solely inside the FreeIPMI exec boundary — materialized into a per-execution 0600 `freeipmi.conf`, never argv/logs/browser. Any legacy credential files that remain on disk outside that store are inert configuration, never read by a collection path.
-- Agent POST actions require a configured token (and mTLS where enrolled) and fail closed without one.
-- Process telemetry excludes argv/environment secrets.
-- Historical Time Machine state is display-only and cannot authorize live mutation.
-- Current failures remain failures; last-known values are contextual history only.
-- Agent-inaccessible hardware reports an explicit availability state (`agent_offline`, `hardware_unavailable`, `device_missing`, `permission_denied`, `tool_missing`, `not_supported`, `timeout`, `command_failed`, `oob_not_configured`) — never a fabricated network-BMC error.
-
-## Related documentation
-
-- [Data Acquisition and Command Execution](data-acquisition.md)
+- [COPS OS & Deployment](deployment-architecture.md)
+- [Target Architecture](architecture/target-architecture.md)
+- [Database Isolation](architecture/database-isolation.md)
+- [Data Acquisition & Command Execution](data-acquisition.md)
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
-- [API-First Migration](api-migration.md)
-- [Hardware / out-of-band IPMI](ipmi.md)
-- [Slurm](slurm.md)
-- [Security](security.md)
+- [Installation](installation.md)
+- [Development](development.md)

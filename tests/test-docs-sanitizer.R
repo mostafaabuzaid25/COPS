@@ -25,5 +25,6 @@ elapsed <- system.time(actual <- cops_docs_sanitize_html(large))[["elapsed"]]
 expect(identical(actual, expected), "large mixed document retains every byte and security decision")
 expect(identical(Encoding(actual), Encoding(expected)), "document encoding is retained")
 expect(!grepl("<script>|javascript:", actual), "large document contains no executable unsafe tag or URL")
+expect(elapsed < 60, "large article sanitization must not rescan every Unicode prefix")
 cat("documentation sanitizer regression:", checks, "checks passed;",
     nchar(large, type = "bytes"), "input bytes in", elapsed, "seconds\n")

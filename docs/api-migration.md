@@ -137,7 +137,8 @@ OS-native telemetry only and carries no IPMI path.
   the agent returns unsupported; power/SEL live on the OOB plane.
 - RETIRED and removed: Redfish, raw `ipmitool -H` argv, the
   `bin/cops-bmc-redfish` helper, the `bin/cops-sel-oob` fan-out,
-  management-side BMC sweeps, and agent in-band IPMI.
+  legacy raw-ipmitool BMC sweeps, and agent in-band IPMI.
+  The current management-side FreeIPMI read-only sweep is implemented.
 - The OOB **control plane** — `CopsOobProvider`
   (`R/services/oob_service.R`) — runs allowlisted FreeIPMI ops
   (`ipmipower` on/off/reset/cycle/stat, `ipmi-sel` read/`--clear`,

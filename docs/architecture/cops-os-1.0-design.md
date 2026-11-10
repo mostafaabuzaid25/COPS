@@ -1,8 +1,9 @@
 # COPS OS 1.0 — complete end-to-end system design
 
 Status: product specification, incorporated 2026-11-05. **This is a target
-design — it does not claim that either host currently runs the proposed OS or
-containers.** Implementation boundary lives in
+design, not an assertion that all proposed services are isolated or released.**
+The later Core LXC deployment record and current tooling are summarized in
+[the deployment overview](../deployment-architecture.md). Implementation boundary lives in
 [target-architecture.md](target-architecture.md); isolation specifics in
 [database-isolation.md](database-isolation.md),
 [security-boundaries.md](security-boundaries.md) and

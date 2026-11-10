@@ -5,13 +5,16 @@ documentation corrections, tests, and operationally safe features.
 
 ## Before opening a change
 
-1. Create a branch from the current development branch.
+1. Read `RULE.md`, `AGENTS.md` and `HANDOVER.md`. Work on `main` in the
+   primary checkout, with isolated fixture state and coordinated file ownership;
+   do not create branches/worktrees or automatically commit/push.
 2. Keep credentials, live inventory, certificates, generated reports, caches,
    and notification recipients out of commits.
 3. Preserve the cache-driven frontend: UI rendering must not run remote
    infrastructure commands.
-4. Preserve source independence: an IPMI, SSH, or Slurm failure must not erase
-   the other collectors' last-known-good data.
+4. Preserve independent Target Agent OS/Slurm, management-side OOB BMC and
+   read-only SNMP evidence. Failures retain their source/freshness state;
+   last-known-good data cannot become current success.
 5. Put state-changing operations behind server-side authorization and audit
    logging.
 
@@ -41,8 +44,11 @@ node --check www/docs.js
 node --check www/public-docs.js
 ```
 
-Run `./bin/cops-sanity-check` on a deployed host. A warning exit can be
-environmental; a failure must be resolved before release.
+Run the isolated browser harness and `./bin/cops-sanity-check` as well.
+Classify environmental failures honestly; do not change real infrastructure
+to force a test pass. Source verification has no live-node or canary stage.
+Deployment/restarts require separate authorization. See
+[Development](docs/development.md) for the current workflow.
 
 ## Pull requests
 

@@ -9,10 +9,9 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 - [ ] Run `Rscript --vanilla tests/test-docs.R` and resolve every failure.
 - [ ] Run the application, collection, notification, network, report, auth,
       theme, and HTTPS-security tests documented in `AGENTS.md`.
-- [ ] Copy the live notification routing file to
-      `/etc/cops-hpc-ops/notifications.yml`, set `COPS_NOTIFICATIONS_CONFIG`,
-      verify test delivery, and leave only sanitized examples in the public
-      checkout.
+- [ ] Verify notification configuration and rendering using isolated routing
+      fixtures; keep real recipients and credentials out of the public checkout.
+      Actual mail delivery is a separate explicitly authorized operation.
 - [ ] Confirm tracked rack, cluster, BMC-map, site, auth, and permission files
       contain examples only.
 - [ ] Remove generated certificates and authentication-token downloads from
@@ -31,13 +30,15 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 
 ## Runtime validation
 
-- [ ] Shiny listens on loopback only.
+- [ ] Shiny listens on configured loopback or a protected private Core address,
+      behind the HTTPS proxy/gateway; the listener is not publicly exposed.
 - [ ] Public HTTP redirects to HTTPS without serving application content.
 - [ ] HTTPS chain, hostname, headers, and WebSocket upgrade are valid.
 - [ ] Approval mail does not attach certificates and does not expose TLS keys.
 - [ ] Shiny and console upstreams are not publicly reachable.
-- [ ] Temporary-password setup/reset, forced password change, roles, session expiry, and recovery access have
-      been tested through the public HTTPS endpoint.
+- [ ] Temporary-password setup/reset, forced password change, roles, session expiry
+      and recovery are fixture-tested. A separately authorized release verifies
+      authentication/read-only access at the configured application URL.
 - [ ] Collection failures retain last-known-good data and do not block other
       sources.
 - [ ] Notification worker, retries, flood caps, and recovery batches are healthy.

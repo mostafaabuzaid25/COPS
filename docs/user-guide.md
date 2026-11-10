@@ -108,7 +108,7 @@ Use:
 - **Color PDF** or **Print PDF** for printable layouts;
 - **Add Rack** and **Remove Rack** only when authorized.
 
-Rack placement comes from the inventory CSV. Telemetry does not invent RU
+Rack placement comes from the registry's `rack_placements` table; the CSV is a controlled export/import artifact. Telemetry does not invent RU
 locations. A configured device can remain visible even when it is absent from
 the current snapshot.
 
@@ -310,7 +310,7 @@ panel streams:
    management-side FreeIPMI OOB BMC sweep.
    There is no SSH or plaintext-HTTP fallback — unreachable agents are
    reported unavailable.
-3. **Scheduler** — configured Slurm head exporters are queried over HTTP.
+3. **Scheduler** — configured Slurm head agents are queried over verified HTTPS.
 4. **Snapshot** — records are normalized, merged, and published atomically.
 5. **Complete** — reports/notifications are updated and the result is finalized.
 
@@ -447,7 +447,7 @@ are remote code execution by design.
 
 | Config tab | Purpose |
 |---|---|
-| **Inventory** | Rack CSV review, editing, validation, and commissioning data |
+| **Inventory** | Registry-backed placement review, editing, validation, and commissioning data |
 | **Auth Status** | Identity/mail/authentication state and audit evidence |
 | **Security** | HTTPS certificate health, protocol testing, and proxy-boundary status |
 | **Users & Access** | Add/invite Linux users, approve/disable access, roles, and extra grants |

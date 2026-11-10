@@ -25,7 +25,7 @@ If the canonical hostname fails, test the aliases present in inventory (`ssh_hos
 
 ### Common causes
 
-- `cops-exporter` is not installed/running;
+- `cops-agent` is not installed/running;
 - firewall blocks TCP 3835;
 - `COPS_EXPORTER_ALLOW` does not permit `<COPS_MGMT>`;
 - DNS/alias points to the wrong address;
@@ -35,9 +35,9 @@ If the canonical hostname fails, test the aliases present in inventory (`ssh_hos
 Check on the node through the site's approved console/administrative path:
 
 ```bash
-systemctl status cops-exporter
+systemctl status cops-agent cops-updater
 ss -lntp | grep ':3835'
-journalctl -u cops-exporter --since '-30 min'
+journalctl -u cops-agent --since '-30 min'
 ```
 
 Normal collection does not automatically install/restart the exporter and does not silently fall back to SSH.
@@ -446,6 +446,16 @@ Rscript --vanilla tests/test-power-safety.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-docs.R
 ```
+
+## Deployment and container diagnosis
+
+The latest handover records Core in CT 100 with `cops-app.service`; older
+systemd names describe conventional deployments. Establish the configured
+service/listener and actual container source revision before diagnosing a stale
+UI. Host checkout edits do not publish to Core. A running container or shared
+volume does not prove database isolation, backup readiness or HA. Keep
+inspection read-only; do not restart services as a verification step.
+See [COPS OS & Deployment](deployment-architecture.md).
 
 ## Related documentation
 

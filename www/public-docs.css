@@ -1,5 +1,14 @@
 /* Standalone, unauthenticated COPS documentation site. */
 
+/* The app receives this sizing model from Bootstrap; the standalone reader
+   must supply it too, so 100% widths include padding and borders. */
+.cops-public-docs,
+.cops-public-docs *,
+.cops-public-docs *::before,
+.cops-public-docs *::after {
+  box-sizing: border-box;
+}
+
 html,
 body.cops-public-docs {
   min-height: 100%;
@@ -183,6 +192,10 @@ body.cops-public-docs {
   grid-template-columns: minmax(0, 1fr) 220px;
   align-items: start;
   gap: 0;
+}
+
+#public-doc-article {
+  min-width: 0;
 }
 
 .cops-public-article {
