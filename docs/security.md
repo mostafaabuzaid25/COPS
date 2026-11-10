@@ -374,7 +374,9 @@ browser storage — browser-side noVNC only ever sees the proxied local
 framebuffer. Operator paste (`Shift+Insert`/`PASTE TEXT`) is a separate
 ephemeral path: clipboard text transits the authenticated `console.paste`
 route in memory only, is typed into the session's own Xvfb display via
-`xdotool`, is size-capped (`console_paste_max_bytes`), rate-limited
+`xdotool` (launched with `processx::run()` as a direct argv, never
+`system2()`/`/bin/sh`, so shell metacharacters in pasted text stay
+keystroke data), is size-capped (`console_paste_max_bytes`), rate-limited
 (`paste_busy`), owner-validated (`console_session_forbidden`), and
 aborted if the session closes mid-paste (`console_session_closed`).
 Audit records actor/target/byte-count metadata — never the pasted text.
