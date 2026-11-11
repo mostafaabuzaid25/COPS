@@ -51,11 +51,9 @@ an atomic reservation. The planner performs no host operations.
 The directory must be private and owned by the invoking user. Every step requires
 an explicit callback receiving a stable installation/step operation key:
 
-```text
-UNCONFIGURED → HOST_READY → NETWORK_READY → STORAGE_READY
-→ DATABASE_READY → TELEMETRY_READY → WORKERS_READY → CORE_READY
-→ GATEWAY_READY → SETUP_REQUIRED → READY
-```
+![Implemented callback controller lifecycle](../infographics/cops-os-controller-firstboot.svg)
+
+[Open full-size flowchart](../infographics/cops-os-controller-firstboot.svg)
 
 Network validation precedes storage provisioning to match the initialization
 order, rather than the unordered state enumeration in the product specification.

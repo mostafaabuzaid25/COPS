@@ -1,17 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" viewBox="0 0 480 220" role="img" aria-labelledby="title desc">
-<title id="title">Shiny/UI</title>
-<desc id="desc">ASCII diagram: Shiny/UI</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
-<tspan x="20" dy="0">Shiny/UI</tspan>
-<tspan x="20" dy="18">  |</tspan>
-<tspan x="20" dy="18">  +--&gt; normalized snapshot/cache</tspan>
-<tspan x="20" dy="18">  +--&gt; service/API wrappers for explicit actions</tspan>
-<tspan x="20" dy="18"></tspan>
-<tspan x="20" dy="18">Collection orchestration on &lt;COPS_MGMT&gt;</tspan>
-<tspan x="20" dy="18">  |</tspan>
-<tspan x="20" dy="18">  +--&gt; HTTP node exporter       -&gt; local Linux commands</tspan>
-<tspan x="20" dy="18">  +--&gt; HTTP Slurm exporter      -&gt; local Slurm CLI</tspan>
-<tspan x="20" dy="18">  +--&gt; agent hardware API -&gt; FreeIPMI OOB to BMC LAN</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 935" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="codebase_reference-shiny-ui-1">
+<title id="title">Application and collection code paths</title>
+<desc id="desc">Rendering consumes published evidence; explicit operations use service boundaries.. Shiny UI: Normalized snapshot / cache readers; Service/API wrappers for explicit actions. Management orchestration: Bounded collection and merge workers. Target Agent APIs: Node: local Linux/GPU tools; Head: local Slurm commands. Management OOB collector: FreeIPMI over BMC LAN; Separate read-only sweep and operator control. Management orchestration → Target Agent APIs. Management orchestration → Management OOB collector. Management orchestration → Shiny UI: Published snapshot / results</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="794" height="935" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Application and collection code paths</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Rendering consumes published evidence; explicit operations use service boundaries.</text>
+<path data-flow-from="mgmt" data-flow-to="agent" d="M 397.0 591 V 645.0 H 215.0 V 699" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="mgmt" data-flow-to="bmc" d="M 397.0 591 V 645.0 H 579.0 V 699" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="mgmt" data-flow-to="ui" d="M 242.0 505.5 H 28 V 216.0 H 242.0" fill="none" stroke="#a3b6ce" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow)"/>
+<title>Published snapshot / results</title>
+<g transform="rotate(-90 28 360.75)"><rect x="-85.8" y="348.75" width="227.6" height="24" rx="4" fill="#0b1017"/>
+<text x="28" y="364.75" text-anchor="middle" font-size="14" fill="#b4c3d5">Published snapshot / results</text>
+</g>
+<g data-flow-node="ui"><rect x="242.0" y="120" width="310" height="192" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="168" rx="2" fill="#78abff"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">Shiny UI</text>
+<text x="262.0" y="202" font-size="17" fill="#b4c3d5">Normalized snapshot / cache</text>
+<text x="262.0" y="225" font-size="17" fill="#b4c3d5">readers</text>
+<text x="262.0" y="248" font-size="17" fill="#b4c3d5">Service/API wrappers for</text>
+<text x="262.0" y="271" font-size="17" fill="#b4c3d5">explicit actions</text>
+</g>
+<g data-flow-node="mgmt"><rect x="242.0" y="420" width="310" height="171" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="242.0" y="432" width="4" height="147" rx="2" fill="#c3a3ff"/>
+<text x="262.0" y="444" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="262.0" y="473" font-size="20" font-weight="650">Management</text>
+<text x="262.0" y="498" font-size="20" font-weight="650">orchestration</text>
+<text x="262.0" y="527" font-size="17" fill="#b4c3d5">Bounded collection and merge</text>
+<text x="262.0" y="550" font-size="17" fill="#b4c3d5">workers</text>
+</g>
+<g data-flow-node="agent"><rect x="60.0" y="699" width="310" height="146" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="711" width="4" height="122" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="723" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="752" font-size="20" font-weight="650">Target Agent APIs</text>
+<text x="80.0" y="781" font-size="17" fill="#b4c3d5">Node: local Linux/GPU tools</text>
+<text x="80.0" y="804" font-size="17" fill="#b4c3d5">Head: local Slurm commands</text>
+</g>
+<g data-flow-node="bmc"><rect x="424.0" y="699" width="310" height="194" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="424.0" y="711" width="4" height="170" rx="2" fill="#edc667"/>
+<text x="444.0" y="723" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="752" font-size="20" font-weight="650">Management OOB</text>
+<text x="444.0" y="777" font-size="20" font-weight="650">collector</text>
+<text x="444.0" y="806" font-size="17" fill="#b4c3d5">FreeIPMI over BMC LAN</text>
+<text x="444.0" y="829" font-size="17" fill="#b4c3d5">Separate read-only sweep and</text>
+<text x="444.0" y="852" font-size="17" fill="#b4c3d5">operator control</text>
+</g>
+</g></svg>

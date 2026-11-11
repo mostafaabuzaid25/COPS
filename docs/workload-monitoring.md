@@ -8,39 +8,9 @@ otherwise mutates any process, job, or scheduler state.
 
 ## Architecture
 
-```text
-agent (cops-agent on each login/head node)
-  GET /api/v1/agent/user-activity   per-user cpu/mem/process/session rollups
-  GET /api/v1/processes             pid/ppid/comm/cpu/rss/elapsed table
-        |
-        v
-bin/cops-workload-poll  (--schedule via bin/cops-refresh run_workload_cycle)
-  cops_workload_sweep()  — API-first fetch per protected asset,
-                           detached under .collect.lock.workload.
-                           Node load/ncpu/memory context is merged from
-                           the collector's live snapshot
-                           (cops_workload_snapshot_node -> os/hardware
-                           telemetry objects, normalized to flat fields)
-        |
-        v
-R/workload_store.R  (workload.sqlite)
-  workload_samples / workload_users / workload_processes / workload_findings
-        |
-        v
-R/workload_policy.R
-  cops_workload_evaluate() — classify -> candidates -> finding state
-  machine (pending -> firing -> recovering -> resolved, with
-  acknowledged/suppressed operator states)
-        |
-        v
-notification pipeline (cops_notify_*)
-  WORKLOAD category -> workload_alerts feed -> workload_policy_alert
-  template (text + branded HTML).  Events and outbox are committed in
-  the same transaction; dry-run policies store SUPPRESSED events only.
-        |
-        v
-Users & Workloads UI (Phase 5b) + REST /api/v1/workloads/*
-```
+![Workload monitoring pipeline](infographics/workload-monitoring-pipeline.svg)
+
+[Open full-size flowchart](infographics/workload-monitoring-pipeline.svg)
 
 ## CPU accounting
 

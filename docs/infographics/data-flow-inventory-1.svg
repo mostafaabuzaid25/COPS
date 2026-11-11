@@ -1,16 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="688" height="202" viewBox="0 0 688 202" role="img" aria-labelledby="title desc">
-<title id="title">Inventory</title>
-<desc id="desc">ASCII diagram: Inventory</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#000000" xml:space="preserve">
-<tspan x="20" dy="0">Inventory</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +--&gt; Node HTTP exporters --------------------+</tspan>
-<tspan x="20" dy="18">   |      local OS/hardware/GPU commands        |</tspan>
-<tspan x="20" dy="18">   |                                            |</tspan>
-<tspan x="20" dy="18">   +--&gt; Node hardware (OS-native) --------------+--&gt; Merge --&gt; all.json --&gt; Shiny</tspan>
-<tspan x="20" dy="18">   |                                            |</tspan>
-<tspan x="20" dy="18">   +--&gt; Slurm head HTTP exporters --------------+</tspan>
-<tspan x="20" dy="18">          local Slurm CLI</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1158 1416" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="data-flow-inventory-1">
+<title id="title">Inventory and independent evidence</title>
+<desc id="desc">The registry supplies identity and placement; each provider preserves independent failures.. Canonical inventory: assets + rack_placements; inventory_rows is a projection. Target Agents: OS / hardware / GPU locally; Verified HTTPS / mTLS. OOB + infrastructure: Management-side FreeIPMI BMC reads; Read-only SNMP device evidence. Slurm heads: Agent API with local scheduler CLI. Normalize and merge: Current source timestamps, quality and failures. Published generation: collection/nodes/*.json; collection/merged/all.json + generation.json. Snapshot consumers: Shiny / topology / reports / notifications. Canonical inventory → Target Agents. Canonical inventory → OOB + infrastructure. Canonical inventory → Slurm heads. Target Agents → Normalize and merge. OOB + infrastructure → Normalize and merge. Slurm heads → Normalize and merge. Normalize and merge → Published generation. Published generation → Snapshot consumers</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="1158" height="1416" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Inventory and independent evidence</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">The registry supplies identity and placement; each provider preserves independent failures.</text>
+<path data-flow-from="inventory" data-flow-to="nodes" d="M 579.0 289 V 343.0 H 215.0 V 397" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="inventory" data-flow-to="hardware" d="M 579.0 289 V 343.0 H 579.0 V 397" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="inventory" data-flow-to="slurm" d="M 579.0 289 V 343.0 H 943.0 V 397" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="nodes" data-flow-to="merge" d="M 215.0 543 V 620.0 H 579.0 V 697" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="hardware" data-flow-to="merge" d="M 579.0 589 V 643.0 H 579.0 V 697" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="slurm" data-flow-to="merge" d="M 943.0 543 V 620.0 H 579.0 V 697" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="merge" data-flow-to="snapshot" d="M 579.0 843 V 897.0 H 579.0 V 951" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="snapshot" data-flow-to="consumers" d="M 579.0 1120 V 1174.0 H 579.0 V 1228" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="inventory"><rect x="424.0" y="120" width="310" height="169" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="424.0" y="132" width="4" height="145" rx="2" fill="#137653"/>
+<text x="444.0" y="144" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="444.0" y="173" font-size="20" font-weight="650">Canonical inventory</text>
+<text x="444.0" y="202" font-size="17" fill="#4f6278">assets + rack_placements</text>
+<text x="444.0" y="225" font-size="17" fill="#4f6278">inventory_rows is a</text>
+<text x="444.0" y="248" font-size="17" fill="#4f6278">projection</text>
+</g>
+<g data-flow-node="nodes"><rect x="60.0" y="397" width="310" height="146" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="409" width="4" height="122" rx="2" fill="#08758c"/>
+<text x="80.0" y="421" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="450" font-size="20" font-weight="650">Target Agents</text>
+<text x="80.0" y="479" font-size="17" fill="#4f6278">OS / hardware / GPU locally</text>
+<text x="80.0" y="502" font-size="17" fill="#4f6278">Verified HTTPS / mTLS</text>
+</g>
+<g data-flow-node="hardware"><rect x="424.0" y="397" width="310" height="192" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="424.0" y="409" width="4" height="168" rx="2" fill="#946200"/>
+<text x="444.0" y="421" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="450" font-size="20" font-weight="650">OOB + infrastructure</text>
+<text x="444.0" y="479" font-size="17" fill="#4f6278">Management-side FreeIPMI BMC</text>
+<text x="444.0" y="502" font-size="17" fill="#4f6278">reads</text>
+<text x="444.0" y="525" font-size="17" fill="#4f6278">Read-only SNMP device</text>
+<text x="444.0" y="548" font-size="17" fill="#4f6278">evidence</text>
+</g>
+<g data-flow-node="slurm"><rect x="788.0" y="397" width="310" height="146" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="788.0" y="409" width="4" height="122" rx="2" fill="#08758c"/>
+<text x="808.0" y="421" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="808.0" y="450" font-size="20" font-weight="650">Slurm heads</text>
+<text x="808.0" y="479" font-size="17" fill="#4f6278">Agent API with local</text>
+<text x="808.0" y="502" font-size="17" fill="#4f6278">scheduler CLI</text>
+</g>
+<g data-flow-node="merge"><rect x="424.0" y="697" width="310" height="146" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="709" width="4" height="122" rx="2" fill="#6941b5"/>
+<text x="444.0" y="721" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="444.0" y="750" font-size="20" font-weight="650">Normalize and merge</text>
+<text x="444.0" y="779" font-size="17" fill="#4f6278">Current source timestamps,</text>
+<text x="444.0" y="802" font-size="17" fill="#4f6278">quality and failures</text>
+</g>
+<g data-flow-node="snapshot"><rect x="424.0" y="951" width="310" height="169" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="424.0" y="963" width="4" height="145" rx="2" fill="#137653"/>
+<text x="444.0" y="975" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="444.0" y="1004" font-size="20" font-weight="650">Published generation</text>
+<text x="444.0" y="1033" font-size="17" fill="#4f6278">collection/nodes/*.json</text>
+<text x="444.0" y="1056" font-size="17" fill="#4f6278">collection/merged/all.json +</text>
+<text x="444.0" y="1079" font-size="17" fill="#4f6278">generation.json</text>
+</g>
+<g data-flow-node="consumers"><rect x="424.0" y="1228" width="310" height="146" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="1240" width="4" height="122" rx="2" fill="#6941b5"/>
+<text x="444.0" y="1252" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="444.0" y="1281" font-size="20" font-weight="650">Snapshot consumers</text>
+<text x="444.0" y="1310" font-size="17" fill="#4f6278">Shiny / topology / reports /</text>
+<text x="444.0" y="1333" font-size="17" fill="#4f6278">notifications</text>
+</g>
+</g></svg>

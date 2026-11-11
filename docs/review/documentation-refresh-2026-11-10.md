@@ -1,8 +1,10 @@
 # Documentation architecture refresh — 2026-11-10
 
-Status: **IMPLEMENTED IN REPOSITORY — PARTIALLY VERIFIED — NOT DEPLOYED**.
-**URL DELIVERY BLOCKED:** production publication needs separate authorization;
-no deployment, service restart, host operation or public-URL verification ran.
+Status: **PUBLISHED AND ACTIVATED — DELIVERY PARTIALLY VERIFIED**.
+The operator subsequently authorized publication. Source files, public HTTPS
+content and anonymous WebSocket transport are verified below; authenticated
+browser acceptance and the previously incomplete broader regression remain
+**NOT VERIFIED**. Initial source-phase evidence is preserved in this report.
 
 ## Source and software-wide impact
 
@@ -143,3 +145,58 @@ Evidence is local and generated files stay untracked. Source verification does
 not establish a deployed revision or application-URL visibility.
 Full regression remains incomplete; production browser/authentication/WebSocket,
 actual infrastructure and appliance release/HA acceptance were not tested.
+
+## Authorized publication follow-up
+
+The operator's subsequent “go ahead” authorized publishing the reviewed changes.
+The source checkout was clean at `a2eccad4e915e1760ad89535ba5d41d540cd39e2`;
+all 37 committed files matched the preceding fixture evidence manifest. No commit,
+push, branch, agent update, node power action or proxy/configuration change ran.
+
+The existing path was used: authenticated transfer to `cops-mgm1`, `pct push`
+into Core CT 100, atomic scoped replacement under `/opt/COPS`, then a separate
+restart of only `cops-app.service`. All expected old hashes were checked first.
+The container README matched historical commit `cd700b5a`, rather than an
+unrecognized edit. Tests, handover/review files and the appliance development
+README were excluded from the application payload.
+
+The initial 30-file publication exposed an absent Changelog in the deployed tree.
+The tested, unchanged `CHANGELOG.md` was added as the 31st file, and the existing
+curated publisher was run with the service's environment and VERSION. This
+restored all 39 guides without another restart. Its output directory is
+`/var/cache/cops-hpc-ops/public-docs`.
+
+| Live observation | Actual result |
+| --- | --- |
+| Application activation | PASS — `cops-app.service` active after the single restart |
+| Deployed source fingerprint | PASS — 31/31 file hashes match reviewed source |
+| Public catalog | PASS — 39 guides, including the new deployment guide |
+| Public HTTPS reads | PASS — index, Architecture, Deployment, CSS and SVG; bounded GETs |
+| Publisher-to-URL wiring | PASS — served Architecture HTML hash equals the actual Core publisher artifact |
+| Asset refresh/content | PASS — served CSS and architecture SVG bytes equal tested source; CSS Last-Modified updated |
+| Public WebSocket transport | PASS — HTTP 101 and valid Sec-WebSocket-Accept through the proxy; closed after five seconds |
+| Production browser rendering | NOT VERIFIED — Chromium lacks site CA trust; private-profile import did not succeed |
+| Authenticated views/tabs | NOT VERIFIED — no existing authorized production login session was available |
+
+HTTPS verification remained enabled. The public server certificate was retrieved
+through the existing, strictly host-key-verified management-to-frontend SSH path
+and used as an explicit trust anchor for curl. No insecure-TLS flag, global trust
+change, certificate rotation or authentication bypass was used. The anonymous
+WebSocket check sent no Shiny inputs or operational actions; curl exit 28 reflects
+the deliberate timeout after a successful persistent upgrade, not an upgrade failure.
+
+Core startup also reported its existing C-locale/UTF-8 translation warnings; no
+locale or system configuration was changed. The application served valid updated
+public artifacts. Earlier full-regression/Config and sanity limits remain open.
+
+Rollback archive (Core CT 100):
+`/var/backups/cops-docpub/cops-docpub-a2eccad4-20261110T203558Z/previous.tar.gz`.
+The adjacent `receipt.json` records prior hashes and absent files. Rollback must
+restore only the receipt-listed original files, remove only publication-added
+files and separately reactivate the app; it must not restore unrelated stores or
+configuration. The host/container staging files were removed; the backup remains.
+
+Publication evidence: `tests/ui/results/documentation-publication-20261110/`
+(`publication-summary.json`, source hashes, HTTP results/headers, publisher logs,
+WebSocket result and reviewed payload/receipt details). Native-browser attempts
+and their trust failures are retained and are not counted as passing smoke.

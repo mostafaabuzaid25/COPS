@@ -1,24 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="664" height="346" viewBox="0 0 664 346" role="img" aria-labelledby="title desc">
-<title id="title">Browser</title>
-<desc id="desc">ASCII diagram: Browser</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
-<tspan x="20" dy="0">Browser</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   | HTTPS</tspan>
-<tspan x="20" dy="18">   v</tspan>
-<tspan x="20" dy="18">&lt;COPS_FND&gt;</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   | reverse tunnel to loopback Shiny listener</tspan>
-<tspan x="20" dy="18">   v</tspan>
-<tspan x="20" dy="18">&lt;COPS_MGMT&gt;</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTP --&gt; node cops-exporter ------&gt; local Linux commands + /proc + /sys</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTP --&gt; Slurm head exporter -----&gt; local sinfo/scontrol/squeue/sacct</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTP ----------------------------&gt; node agent /api/v1/hardware/*</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- OS-native telemetry ---&gt; node hardware</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1158 1233" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="architecture-browser-1">
+<title id="title">Browser to management and infrastructure</title>
+<desc id="desc">Configured HTTPS access is separate from acquisition and privileged controls.. Browser: HTTPS to configured application hostname. Frontend / gateway: HTTPS termination, proxy and WebSocket upgrade; Private Core route or configured reverse tunnel. COPS management / Core: R/Shiny + service/API boundaries. Target Agent: Local Linux / GPU / OS-native hardware; Verified HTTPS / mTLS; no IPMI; /api/v1/hardware/*: OS-native only. Scheduler-head agent: Local sinfo / scontrol / squeue / sacct; Verified HTTPS / mTLS. BMC and infrastructure: Management FreeIPMI OOB / read-only SNMP; Independent credentials and availability. Browser → Frontend / gateway. Frontend / gateway → COPS management / Core. COPS management / Core → Target Agent. COPS management / Core → Scheduler-head agent. COPS management / Core → BMC and infrastructure</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="1158" height="1233" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Browser to management and infrastructure</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Configured HTTPS access is separate from acquisition and privileged controls.</text>
+<path data-flow-from="browser" data-flow-to="gateway" d="M 579.0 266 V 320.0 H 579.0 V 374" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="gateway" data-flow-to="core" d="M 579.0 566 V 620.0 H 579.0 V 674" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="node" d="M 579.0 845 V 899.0 H 215.0 V 953" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="head" d="M 579.0 845 V 899.0 H 579.0 V 953" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="bmc" d="M 579.0 845 V 899.0 H 943.0 V 953" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="browser"><rect x="424.0" y="120" width="310" height="146" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="424.0" y="132" width="4" height="122" rx="2" fill="#78abff"/>
+<text x="444.0" y="144" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="444.0" y="173" font-size="20" font-weight="650">Browser</text>
+<text x="444.0" y="202" font-size="17" fill="#b4c3d5">HTTPS to configured</text>
+<text x="444.0" y="225" font-size="17" fill="#b4c3d5">application hostname</text>
+</g>
+<g data-flow-node="gateway"><rect x="424.0" y="374" width="310" height="192" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="424.0" y="386" width="4" height="168" rx="2" fill="#78abff"/>
+<text x="444.0" y="398" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="444.0" y="427" font-size="20" font-weight="650">Frontend / gateway</text>
+<text x="444.0" y="456" font-size="17" fill="#b4c3d5">HTTPS termination, proxy and</text>
+<text x="444.0" y="479" font-size="17" fill="#b4c3d5">WebSocket upgrade</text>
+<text x="444.0" y="502" font-size="17" fill="#b4c3d5">Private Core route or</text>
+<text x="444.0" y="525" font-size="17" fill="#b4c3d5">configured reverse tunnel</text>
+</g>
+<g data-flow-node="core"><rect x="424.0" y="674" width="310" height="171" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="424.0" y="686" width="4" height="147" rx="2" fill="#c3a3ff"/>
+<text x="444.0" y="698" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="444.0" y="727" font-size="20" font-weight="650">COPS management /</text>
+<text x="444.0" y="752" font-size="20" font-weight="650">Core</text>
+<text x="444.0" y="781" font-size="17" fill="#b4c3d5">R/Shiny + service/API</text>
+<text x="444.0" y="804" font-size="17" fill="#b4c3d5">boundaries</text>
+</g>
+<g data-flow-node="node"><rect x="60.0" y="953" width="310" height="238" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="965" width="4" height="214" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="977" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="1006" font-size="20" font-weight="650">Target Agent</text>
+<text x="80.0" y="1035" font-size="17" fill="#b4c3d5">Local Linux / GPU /</text>
+<text x="80.0" y="1058" font-size="17" fill="#b4c3d5">OS-native hardware</text>
+<text x="80.0" y="1081" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS; no</text>
+<text x="80.0" y="1104" font-size="17" fill="#b4c3d5">IPMI</text>
+<text x="80.0" y="1127" font-size="17" fill="#b4c3d5">/api/v1/hardware/*:</text>
+<text x="80.0" y="1150" font-size="17" fill="#b4c3d5">OS-native only</text>
+</g>
+<g data-flow-node="head"><rect x="424.0" y="953" width="310" height="169" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="424.0" y="965" width="4" height="145" rx="2" fill="#69d5e9"/>
+<text x="444.0" y="977" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="444.0" y="1006" font-size="20" font-weight="650">Scheduler-head agent</text>
+<text x="444.0" y="1035" font-size="17" fill="#b4c3d5">Local sinfo / scontrol /</text>
+<text x="444.0" y="1058" font-size="17" fill="#b4c3d5">squeue / sacct</text>
+<text x="444.0" y="1081" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS</text>
+</g>
+<g data-flow-node="bmc"><rect x="788.0" y="953" width="310" height="217" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="788.0" y="965" width="4" height="193" rx="2" fill="#edc667"/>
+<text x="808.0" y="977" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="808.0" y="1006" font-size="20" font-weight="650">BMC and</text>
+<text x="808.0" y="1031" font-size="20" font-weight="650">infrastructure</text>
+<text x="808.0" y="1060" font-size="17" fill="#b4c3d5">Management FreeIPMI OOB /</text>
+<text x="808.0" y="1083" font-size="17" fill="#b4c3d5">read-only SNMP</text>
+<text x="808.0" y="1106" font-size="17" fill="#b4c3d5">Independent credentials and</text>
+<text x="808.0" y="1129" font-size="17" fill="#b4c3d5">availability</text>
+</g>
+</g></svg>

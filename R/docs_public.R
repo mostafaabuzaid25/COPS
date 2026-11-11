@@ -81,8 +81,11 @@ cops_docs_public_article <- function(doc) {
   rendered <- cops_doc_render_markdown(prepared$markdown)
   # The public site is mounted at the domain root (/documentation/), so asset
   # URLs must stay absolute there even though the app emits relative paths.
-  rendered <- gsub('src="./documentation-assets/', 'src="/documentation-assets/',
-                   rendered, fixed = TRUE)
+  for (attribute in c("src", "href")) {
+    rendered <- gsub(paste0(attribute, '="./documentation-assets/'),
+                     paste0(attribute, '="/documentation-assets/'),
+                     rendered, fixed = TRUE)
+  }
   stats <- cops_docs_file_stats(doc$path)
   updated <- if (is.null(stats$modified)) "Unknown" else format(stats$modified, "%b %d, %Y")
   escape <- htmltools::htmlEscape
@@ -198,6 +201,12 @@ cops_docs_public_index <- function(docs, version = "") {
   )
 }
 
+cops_docs_public_render_signature <- function() {
+  files <- c("R/docs_ui.R", "R/docs_public.R",
+             list.files("docs/infographics", pattern = "[.]svg$", full.names = TRUE))
+  cops_doc_asset_fingerprint(files)
+}
+
 #' Build and return the static public documentation directory.
 cops_docs_build_public_site <- function(root = cops_docs_public_root(), version = "") {
   root <- cops_docs_public_validate_root(root)
@@ -267,12 +276,13 @@ cops_docs_build_public_site <- function(root = cops_docs_public_root(), version 
     if (is.list(m)) m else list()
   }, error = function(e) list())
   articles_meta <- if (is.list(manifest$articles)) manifest$articles else list()
+  render_signature <- cops_docs_public_render_signature()
   stamp_doc <- function(doc) {
     digest::digest(list(
       id = doc$id, title = doc$title, category = doc$category,
       audience = doc$audience, summary = doc$summary,
       keywords = doc$keywords, featured = isTRUE(doc$featured),
-      version = version,
+      version = version, renderer = render_signature,
       src = digest::digest(doc$path, file = TRUE, algo = "xxhash64")
     ), algo = "xxhash64")
   }

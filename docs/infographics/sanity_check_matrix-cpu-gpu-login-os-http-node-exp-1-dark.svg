@@ -1,14 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="576" height="166" viewBox="0 0 576 166" role="img" aria-labelledby="title desc">
-<title id="title">CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</title>
-<desc id="desc">ASCII diagram: CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
-<tspan x="20" dy="0">CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</tspan>
-<tspan x="20" dy="18">Slurm             &lt;- HTTP -&gt; head exporter -&gt; local Slurm commands</tspan>
-<tspan x="20" dy="18">Hardware telemetry&lt;- FreeIPMI OOB sweep (management host)</tspan>
-<tspan x="20" dy="18">Chassis power     &lt;- ipmipower via OOB control plane</tspan>
-<tspan x="20" dy="18">Interactive shell &lt;- explicit SSH console</tspan>
-<tspan x="20" dy="18">Legacy telemetry  &lt;- SSH/pdsh only when explicitly enabled</tspan>
-<tspan x="20" dy="18">Switch/PDU/UPS    &lt;- dedicated SNMP collector (cops-snmp-poll)</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 933" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="sanity_check_matrix-cpu-gpu-login-os-http-node-exp-1">
+<title id="title">Collection and control boundaries</title>
+<desc id="desc">Each transport has a distinct execution and authorization boundary.. COPS operations: No automatic SSH/pdsh telemetry fallback. Node and scheduler APIs: OS / GPU / login: local OS tools; Slurm head: local scheduler CLI; Verified HTTPS / mTLS. Out-of-band BMC: Read-only FreeIPMI sweep on management side; Power: explicit ipmipower control; Bound BMC endpoint and credentials. Infrastructure reads: Dedicated cops-snmp-poll; Switch / PDU / UPS / environment. Explicit SSH console: Interactive operator session only; Legacy telemetry is retired. COPS operations → Node and scheduler APIs. COPS operations → Out-of-band BMC. COPS operations → Infrastructure reads. COPS operations → Explicit SSH console</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="794" height="933" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Collection and control boundaries</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Each transport has a distinct execution and authorization boundary.</text>
+<path data-flow-from="cops" data-flow-to="agent" d="M 397.0 266 V 320.0 H 215.0 V 374" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="cops" data-flow-to="oob" d="M 397.0 266 V 320.0 H 579.0 V 374" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="cops" data-flow-to="snmp" d="M 242.0 193.0 H 28 V 806.5 H 60.0" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="cops" data-flow-to="console" d="M 552.0 193.0 H 766 V 806.5 H 734.0" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="cops"><rect x="242.0" y="120" width="310" height="146" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="122" rx="2" fill="#c3a3ff"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">COPS operations</text>
+<text x="262.0" y="202" font-size="17" fill="#b4c3d5">No automatic SSH/pdsh</text>
+<text x="262.0" y="225" font-size="17" fill="#b4c3d5">telemetry fallback</text>
+</g>
+<g data-flow-node="agent"><rect x="60.0" y="374" width="310" height="240" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="386" width="4" height="216" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="398" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="427" font-size="20" font-weight="650">Node and scheduler</text>
+<text x="80.0" y="452" font-size="20" font-weight="650">APIs</text>
+<text x="80.0" y="481" font-size="17" fill="#b4c3d5">OS / GPU / login: local OS</text>
+<text x="80.0" y="504" font-size="17" fill="#b4c3d5">tools</text>
+<text x="80.0" y="527" font-size="17" fill="#b4c3d5">Slurm head: local scheduler</text>
+<text x="80.0" y="550" font-size="17" fill="#b4c3d5">CLI</text>
+<text x="80.0" y="573" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS</text>
+</g>
+<g data-flow-node="oob"><rect x="424.0" y="374" width="310" height="238" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="424.0" y="386" width="4" height="214" rx="2" fill="#edc667"/>
+<text x="444.0" y="398" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="427" font-size="20" font-weight="650">Out-of-band BMC</text>
+<text x="444.0" y="456" font-size="17" fill="#b4c3d5">Read-only FreeIPMI sweep on</text>
+<text x="444.0" y="479" font-size="17" fill="#b4c3d5">management side</text>
+<text x="444.0" y="502" font-size="17" fill="#b4c3d5">Power: explicit ipmipower</text>
+<text x="444.0" y="525" font-size="17" fill="#b4c3d5">control</text>
+<text x="444.0" y="548" font-size="17" fill="#b4c3d5">Bound BMC endpoint and</text>
+<text x="444.0" y="571" font-size="17" fill="#b4c3d5">credentials</text>
+</g>
+<g data-flow-node="snmp"><rect x="60.0" y="722" width="310" height="169" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="60.0" y="734" width="4" height="145" rx="2" fill="#edc667"/>
+<text x="80.0" y="746" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="80.0" y="775" font-size="20" font-weight="650">Infrastructure reads</text>
+<text x="80.0" y="804" font-size="17" fill="#b4c3d5">Dedicated cops-snmp-poll</text>
+<text x="80.0" y="827" font-size="17" fill="#b4c3d5">Switch / PDU / UPS /</text>
+<text x="80.0" y="850" font-size="17" fill="#b4c3d5">environment</text>
+</g>
+<g data-flow-node="console"><rect x="424.0" y="722" width="310" height="169" rx="10" fill="#40202c" stroke="#f39ab4" stroke-width="1.5"/>
+<rect x="424.0" y="734" width="4" height="145" rx="2" fill="#f39ab4"/>
+<text x="444.0" y="746" font-size="11" letter-spacing="1.1" fill="#f39ab4" font-weight="700">CONTROL</text>
+<text x="444.0" y="775" font-size="20" font-weight="650">Explicit SSH console</text>
+<text x="444.0" y="804" font-size="17" fill="#b4c3d5">Interactive operator session</text>
+<text x="444.0" y="827" font-size="17" fill="#b4c3d5">only</text>
+<text x="444.0" y="850" font-size="17" fill="#b4c3d5">Legacy telemetry is retired</text>
+</g>
+</g></svg>

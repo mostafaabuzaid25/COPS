@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1994" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="workload-monitoring-pipeline">
+<title id="title">Workload monitoring pipeline</title>
+<desc id="desc">Protected-node samples, policy findings and notifications keep their own durable state.. Login / head-node agents: GET /api/v1/agent/user-activity; GET /api/v1/processes; Per-user rollups and bounded process/session facts. cops-workload-poll: --schedule via bin/cops-refresh run_workload_cycle; cops_workload_sweep(): API-first fetch per protected asset; Detached under .collect.lock.workload. Snapshot context: cops_workload_snapshot_node: OS/hardware objects; Normalize node load / ncpu / memory to flat fields. R/workload_store.R: workload.sqlite: samples / users / processes / findings. R/workload_policy.R: cops_workload_evaluate(): classify → candidates → state; pending → firing → recovering → resolved; Operator states: acknowledged / suppressed. Notification pipeline: cops_notify_*: WORKLOAD → workload_alerts; workload_policy_alert: text + branded HTML; Events and outbox commit in one transaction; Dry-run: SUPPRESSED events only. Users &amp; Workloads: UI + REST /api/v1/workloads/*. Login / head-node agents → cops-workload-poll. cops-workload-poll → Snapshot context. Snapshot context → R/workload_store.R. R/workload_store.R → R/workload_policy.R. R/workload_policy.R → Notification pipeline. Notification pipeline → Users &amp; Workloads</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="1994" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Workload monitoring pipeline</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Protected-node samples, policy findings and notifications keep</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">their own durable state.</text>
+<path data-flow-from="agent" data-flow-to="poll" d="M 315.0 313 V 367.0 H 315.0 V 421" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="poll" data-flow-to="context" d="M 315.0 613 V 667.0 H 315.0 V 721" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="context" data-flow-to="store" d="M 315.0 867 V 921.0 H 315.0 V 975" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="store" data-flow-to="policy" d="M 315.0 1121 V 1175.0 H 315.0 V 1229" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="policy" data-flow-to="notify" d="M 315.0 1421 V 1475.0 H 315.0 V 1529" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="notify" data-flow-to="ui" d="M 315.0 1721 V 1775.0 H 315.0 V 1829" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="agent"><rect x="60.0" y="144" width="510" height="169" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="145" rx="2" fill="#08758c"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">Login / head-node agents</text>
+<text x="80.0" y="226" font-size="17" fill="#4f6278">GET /api/v1/agent/user-activity</text>
+<text x="80.0" y="249" font-size="17" fill="#4f6278">GET /api/v1/processes</text>
+<text x="80.0" y="272" font-size="17" fill="#4f6278">Per-user rollups and bounded process/session facts</text>
+</g>
+<g data-flow-node="poll"><rect x="60.0" y="421" width="510" height="192" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="433" width="4" height="168" rx="2" fill="#6941b5"/>
+<text x="80.0" y="445" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="474" font-size="20" font-weight="650">cops-workload-poll</text>
+<text x="80.0" y="503" font-size="17" fill="#4f6278">--schedule via bin/cops-refresh run_workload_cycle</text>
+<text x="80.0" y="526" font-size="17" fill="#4f6278">cops_workload_sweep(): API-first fetch per</text>
+<text x="80.0" y="549" font-size="17" fill="#4f6278">protected asset</text>
+<text x="80.0" y="572" font-size="17" fill="#4f6278">Detached under .collect.lock.workload</text>
+</g>
+<g data-flow-node="context"><rect x="60.0" y="721" width="510" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="733" width="4" height="122" rx="2" fill="#137653"/>
+<text x="80.0" y="745" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="774" font-size="20" font-weight="650">Snapshot context</text>
+<text x="80.0" y="803" font-size="17" fill="#4f6278">cops_workload_snapshot_node: OS/hardware objects</text>
+<text x="80.0" y="826" font-size="17" fill="#4f6278">Normalize node load / ncpu / memory to flat fields</text>
+</g>
+<g data-flow-node="store"><rect x="60.0" y="975" width="510" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="987" width="4" height="122" rx="2" fill="#137653"/>
+<text x="80.0" y="999" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="1028" font-size="20" font-weight="650">R/workload_store.R</text>
+<text x="80.0" y="1057" font-size="17" fill="#4f6278">workload.sqlite: samples / users / processes /</text>
+<text x="80.0" y="1080" font-size="17" fill="#4f6278">findings</text>
+</g>
+<g data-flow-node="policy"><rect x="60.0" y="1229" width="510" height="192" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="1241" width="4" height="168" rx="2" fill="#6941b5"/>
+<text x="80.0" y="1253" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="1282" font-size="20" font-weight="650">R/workload_policy.R</text>
+<text x="80.0" y="1311" font-size="17" fill="#4f6278">cops_workload_evaluate(): classify → candidates →</text>
+<text x="80.0" y="1334" font-size="17" fill="#4f6278">state</text>
+<text x="80.0" y="1357" font-size="17" fill="#4f6278">pending → firing → recovering → resolved</text>
+<text x="80.0" y="1380" font-size="17" fill="#4f6278">Operator states: acknowledged / suppressed</text>
+</g>
+<g data-flow-node="notify"><rect x="60.0" y="1529" width="510" height="192" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="1541" width="4" height="168" rx="2" fill="#6941b5"/>
+<text x="80.0" y="1553" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="1582" font-size="20" font-weight="650">Notification pipeline</text>
+<text x="80.0" y="1611" font-size="17" fill="#4f6278">cops_notify_*: WORKLOAD → workload_alerts</text>
+<text x="80.0" y="1634" font-size="17" fill="#4f6278">workload_policy_alert: text + branded HTML</text>
+<text x="80.0" y="1657" font-size="17" fill="#4f6278">Events and outbox commit in one transaction</text>
+<text x="80.0" y="1680" font-size="17" fill="#4f6278">Dry-run: SUPPRESSED events only</text>
+</g>
+<g data-flow-node="ui"><rect x="60.0" y="1829" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="1841" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="1853" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="80.0" y="1882" font-size="20" font-weight="650">Users &amp; Workloads</text>
+<text x="80.0" y="1911" font-size="17" fill="#4f6278">UI + REST /api/v1/workloads/*</text>
+</g>
+</g></svg>

@@ -377,6 +377,14 @@ cops_doc_slug <- function(text, used = character()) {
   candidate
 }
 
+cops_doc_asset_fingerprint <- function(paths) {
+  paths <- paths[file.exists(paths)]
+  if (!length(paths)) return("")
+  # Cache identity only, not an authenticity/security decision. Hash both
+  # variants so either theme changing refreshes the pair at stable URLs.
+  substr(digest::digest(unname(tools::md5sum(paths)), algo = "xxhash64"), 1L, 12L)
+}
+
 cops_doc_prepare_markdown <- function(markdown) {
   lines <- strsplit(markdown, "\n", fixed = TRUE)[[1]]
   headings <- list()
@@ -404,8 +412,19 @@ cops_doc_prepare_markdown <- function(markdown) {
   }
 
   markdown <- paste(lines, collapse = "\n")
-  markdown <- gsub("\\]\\((?:docs/)?infographics/", "](./documentation-assets/",
+  markdown <- gsub("\\]\\((?:docs/|\\.\\./)?infographics/", "](./documentation-assets/",
                    markdown, perl = TRUE)
+  urls <- unique(regmatches(markdown, gregexpr(
+    "\\./documentation-assets/[A-Za-z0-9_-]+[.]svg", markdown, perl = TRUE))[[1L]])
+  for (url in urls) {
+    name <- sub("-dark[.]svg$", ".svg", basename(url))
+    paths <- file.path("docs", "infographics", c(name, sub("[.]svg$", "-dark.svg", name)))
+    version <- cops_doc_asset_fingerprint(paths)
+    if (nzchar(version)) {
+      markdown <- gsub(paste0("](", url, ")"),
+                       paste0("](", url, "?v=", version, ")"), markdown, fixed = TRUE)
+    }
+  }
   list(markdown = markdown, headings = headings)
 }
 

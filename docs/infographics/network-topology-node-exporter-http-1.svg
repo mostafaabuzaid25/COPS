@@ -1,23 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="400" height="328" viewBox="0 0 400 328" role="img" aria-labelledby="title desc">
-<title id="title">Node exporter HTTP</title>
-<desc id="desc">ASCII diagram: Node exporter HTTP</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#000000" xml:space="preserve">
-<tspan x="20" dy="0">Node exporter HTTP</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- /sys/class/net</tspan>
-<tspan x="20" dy="18">   +-- ip address / route / link / neigh</tspan>
-<tspan x="20" dy="18">   +-- bridge / bonding / VLAN</tspan>
-<tspan x="20" dy="18">   +-- ethtool</tspan>
-<tspan x="20" dy="18">   +-- nmcli</tspan>
-<tspan x="20" dy="18">   +-- LLDP when available</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   v</tspan>
-<tspan x="20" dy="18">Normalized node network evidence</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- inventory rack/cluster/profile</tspan>
-<tspan x="20" dy="18">   +-- BMC address/context</tspan>
-<tspan x="20" dy="18">   v</tspan>
-<tspan x="20" dy="18">Network model -&gt; topology / findings / report</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1302" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="network-topology-node-exporter-http-1">
+<title id="title">Network evidence to topology</title>
+<desc id="desc">The agent inspects its own network; management adds inventory context.. Target Agent network API: Verified HTTPS / mTLS. Local network evidence: /sys/class/net; ip address / route / link / neigh; bridge / bonding / VLAN; ethtool; nmcli; LLDP when available. Normalized node network evidence: Interfaces, routes, neighbors and link state. Registry and BMC context: Rack / cluster / profile; Assigned BMC address and provenance. Network model: Topology / findings / report. Target Agent network API → Local network evidence. Local network evidence → Normalized node network evidence. Normalized node network evidence → Registry and BMC context. Registry and BMC context → Network model</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="1302" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Network evidence to topology</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">The agent inspects its own network; management adds inventory</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">context.</text>
+<path data-flow-from="agent" data-flow-to="local" d="M 315.0 267 V 321.0 H 315.0 V 375" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="local" data-flow-to="normalized" d="M 315.0 544 V 598.0 H 315.0 V 652" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="normalized" data-flow-to="context" d="M 315.0 775 V 829.0 H 315.0 V 883" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="context" data-flow-to="model" d="M 315.0 1029 V 1083.0 H 315.0 V 1137" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="agent"><rect x="60.0" y="144" width="510" height="123" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="99" rx="2" fill="#08758c"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">Target Agent network API</text>
+<text x="80.0" y="226" font-size="17" fill="#4f6278">Verified HTTPS / mTLS</text>
+</g>
+<g data-flow-node="local"><rect x="60.0" y="375" width="510" height="169" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="387" width="4" height="145" rx="2" fill="#08758c"/>
+<text x="80.0" y="399" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="428" font-size="20" font-weight="650">Local network evidence</text>
+<text x="80.0" y="457" font-size="17" fill="#4f6278">/sys/class/net; ip address / route / link / neigh</text>
+<text x="80.0" y="480" font-size="17" fill="#4f6278">bridge / bonding / VLAN; ethtool; nmcli</text>
+<text x="80.0" y="503" font-size="17" fill="#4f6278">LLDP when available</text>
+</g>
+<g data-flow-node="normalized"><rect x="60.0" y="652" width="510" height="123" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="664" width="4" height="99" rx="2" fill="#137653"/>
+<text x="80.0" y="676" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="705" font-size="20" font-weight="650">Normalized node network evidence</text>
+<text x="80.0" y="734" font-size="17" fill="#4f6278">Interfaces, routes, neighbors and link state</text>
+</g>
+<g data-flow-node="context"><rect x="60.0" y="883" width="510" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="895" width="4" height="122" rx="2" fill="#137653"/>
+<text x="80.0" y="907" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="936" font-size="20" font-weight="650">Registry and BMC context</text>
+<text x="80.0" y="965" font-size="17" fill="#4f6278">Rack / cluster / profile</text>
+<text x="80.0" y="988" font-size="17" fill="#4f6278">Assigned BMC address and provenance</text>
+</g>
+<g data-flow-node="model"><rect x="60.0" y="1137" width="510" height="123" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="1149" width="4" height="99" rx="2" fill="#137653"/>
+<text x="80.0" y="1161" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="1190" font-size="20" font-weight="650">Network model</text>
+<text x="80.0" y="1219" font-size="17" fill="#4f6278">Topology / findings / report</text>
+</g>
+</g></svg>

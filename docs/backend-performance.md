@@ -17,11 +17,9 @@ Agent API.
 
 ## Architecture
 
-```
-browser ── same-origin fetch ──> Shiny ui(req)
-                                  ├─ /api/v1/*  → cops_http_api() → JSON httpResponse
-                                  └─ anything else → normal app page (HTML)
-```
+![Same-origin browser request routing](infographics/backend-request-routing.svg)
+
+[Open full-size flowchart](infographics/backend-request-routing.svg)
 
 - No subprocess is spawned on a read — handlers query SQLite in-process
   via DBI (`R/read_models.R`).

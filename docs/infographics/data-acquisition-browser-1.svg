@@ -1,28 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="664" height="418" viewBox="0 0 664 418" role="img" aria-labelledby="title desc">
-<title id="title">Browser</title>
-<desc id="desc">ASCII diagram: Browser</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#000000" xml:space="preserve">
-<tspan x="20" dy="0">Browser</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   v</tspan>
-<tspan x="20" dy="18">Shiny / COPS application</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTP ----------&gt; cops-exporter on CPU/GPU/login nodes</tspan>
-<tspan x="20" dy="18">   |                        |</tspan>
-<tspan x="20" dy="18">   |                        +-- local /proc and /sys reads</tspan>
-<tspan x="20" dy="18">   |                        +-- local Linux commands</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTP ----------&gt; cops-exporter on Slurm head/login node</tspan>
-<tspan x="20" dy="18">   |                        |</tspan>
-<tspan x="20" dy="18">   |                        +-- local sinfo/scontrol/squeue/sacct</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTPS ---------&gt; node agent /api/v1/hardware/*</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- OS-native (no IPMI) ---&gt; node hardware</tspan>
-<tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- SSH -----------&gt; managed node only for an explicit interactive console,</tspan>
-<tspan x="20" dy="18">                        administrator bootstrap, custom-rule execution, or</tspan>
-<tspan x="20" dy="18">                        explicitly enabled legacy fallback</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1235" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="data-acquisition-browser-1">
+<title id="title">Application acquisition and consoles</title>
+<desc id="desc">Monitoring and explicit operator shells remain separate workflows.. Browser: HTTPS + Shiny WebSocket. Shiny / COPS application: Snapshot readers and authorized service requests. Target Agent APIs: OS / GPU: local /proc, /sys and bounded tools; Slurm head: local sinfo / scontrol / squeue / sacct. Management providers: FreeIPMI: bound BMC over remote LAN; SNMP: read-only infrastructure polling. Explicit SSH workflow: Interactive console or privileged custom rule; Manual bootstrap is operator work; No legacy collection fallback. Browser → Shiny / COPS application. Shiny / COPS application → Target Agent APIs. Shiny / COPS application → Management providers. Shiny / COPS application → Explicit SSH workflow</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="794" height="1235" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Application acquisition and consoles</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Monitoring and explicit operator shells remain separate workflows.</text>
+<path data-flow-from="browser" data-flow-to="core" d="M 397.0 243 V 297.0 H 397.0 V 351" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="agent" d="M 397.0 522 V 576.0 H 215.0 V 630" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="infra" d="M 397.0 522 V 576.0 H 579.0 V 630" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="console" d="M 552.0 436.5 H 766 V 1061.5 H 552.0" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="browser"><rect x="242.0" y="120" width="310" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">Browser</text>
+<text x="262.0" y="202" font-size="17" fill="#4f6278">HTTPS + Shiny WebSocket</text>
+</g>
+<g data-flow-node="core"><rect x="242.0" y="351" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="242.0" y="363" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="262.0" y="375" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="262.0" y="404" font-size="20" font-weight="650">Shiny / COPS</text>
+<text x="262.0" y="429" font-size="20" font-weight="650">application</text>
+<text x="262.0" y="458" font-size="17" fill="#4f6278">Snapshot readers and</text>
+<text x="262.0" y="481" font-size="17" fill="#4f6278">authorized service requests</text>
+</g>
+<g data-flow-node="agent"><rect x="60.0" y="630" width="310" height="192" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="642" width="4" height="168" rx="2" fill="#08758c"/>
+<text x="80.0" y="654" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="683" font-size="20" font-weight="650">Target Agent APIs</text>
+<text x="80.0" y="712" font-size="17" fill="#4f6278">OS / GPU: local /proc, /sys</text>
+<text x="80.0" y="735" font-size="17" fill="#4f6278">and bounded tools</text>
+<text x="80.0" y="758" font-size="17" fill="#4f6278">Slurm head: local sinfo /</text>
+<text x="80.0" y="781" font-size="17" fill="#4f6278">scontrol / squeue / sacct</text>
+</g>
+<g data-flow-node="infra"><rect x="424.0" y="630" width="310" height="192" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="424.0" y="642" width="4" height="168" rx="2" fill="#946200"/>
+<text x="444.0" y="654" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="683" font-size="20" font-weight="650">Management providers</text>
+<text x="444.0" y="712" font-size="17" fill="#4f6278">FreeIPMI: bound BMC over</text>
+<text x="444.0" y="735" font-size="17" fill="#4f6278">remote LAN</text>
+<text x="444.0" y="758" font-size="17" fill="#4f6278">SNMP: read-only</text>
+<text x="444.0" y="781" font-size="17" fill="#4f6278">infrastructure polling</text>
+</g>
+<g data-flow-node="console"><rect x="242.0" y="930" width="310" height="263" rx="10" fill="#fff0f2" stroke="#ac3457" stroke-width="1.5"/>
+<rect x="242.0" y="942" width="4" height="239" rx="2" fill="#ac3457"/>
+<text x="262.0" y="954" font-size="11" letter-spacing="1.1" fill="#ac3457" font-weight="700">CONTROL</text>
+<text x="262.0" y="983" font-size="20" font-weight="650">Explicit SSH</text>
+<text x="262.0" y="1008" font-size="20" font-weight="650">workflow</text>
+<text x="262.0" y="1037" font-size="17" fill="#4f6278">Interactive console or</text>
+<text x="262.0" y="1060" font-size="17" fill="#4f6278">privileged custom rule</text>
+<text x="262.0" y="1083" font-size="17" fill="#4f6278">Manual bootstrap is operator</text>
+<text x="262.0" y="1106" font-size="17" fill="#4f6278">work</text>
+<text x="262.0" y="1129" font-size="17" fill="#4f6278">No legacy collection</text>
+<text x="262.0" y="1152" font-size="17" fill="#4f6278">fallback</text>
+</g>
+</g></svg>

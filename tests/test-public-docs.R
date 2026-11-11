@@ -65,6 +65,11 @@ for (needle in c("cops-public-article", "cops-doc-markdown", "cops-doc-anchor",
 }
 assert(!grepl("<script", sample, fixed = TRUE),
        "rendered article fragments must not contain scripts")
+inventory_article <- paste(readLines(file.path(article_dir, "inventory-canonical.html"),
+                                    warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+assert(grepl('href="/documentation-assets/inventory-placement-authority.svg?v=',
+             inventory_article, fixed = TRUE),
+       "full-size diagram anchors must resolve at the public asset root")
 
 # A removed guide or stray build artifact must not remain anonymously
 # reachable after the static catalog is rebuilt.

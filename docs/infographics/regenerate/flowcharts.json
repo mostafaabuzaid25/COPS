@@ -1,0 +1,1946 @@
+{
+  "schema_version": 1,
+  "graphs": [
+    {
+      "id": "slurm-cops_mgmt-1",
+      "title": "Scheduler acquisition",
+      "description": "Slurm commands execute on the configured scheduler host, not through a remote shell.",
+      "layers": [
+        [
+          {
+            "id": "mgmt",
+            "title": "COPS management",
+            "details": [
+              "Resolve configured cluster and agent endpoint"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "title": "Head-node Target Agent",
+            "details": [
+              "GET /slurm over verified HTTPS / mTLS"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "cli",
+            "title": "Local Slurm CLI",
+            "details": [
+              "sinfo / scontrol / squeue / sacct"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "result",
+            "title": "Scheduler evidence",
+            "details": [
+              "Normalized state, jobs, partitions and resources"
+            ],
+            "kind": "data"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "mgmt",
+          "to": "agent"
+        },
+        {
+          "from": "agent",
+          "to": "cli"
+        },
+        {
+          "from": "cli",
+          "to": "result"
+        }
+      ]
+    },
+    {
+      "id": "sanity_check_matrix-cpu-gpu-login-os-http-node-exp-1",
+      "title": "Collection and control boundaries",
+      "description": "Each transport has a distinct execution and authorization boundary.",
+      "layers": [
+        [
+          {
+            "id": "cops",
+            "title": "COPS operations",
+            "details": [
+              "No automatic SSH/pdsh telemetry fallback"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "title": "Node and scheduler APIs",
+            "details": [
+              "OS / GPU / login: local OS tools",
+              "Slurm head: local scheduler CLI",
+              "Verified HTTPS / mTLS"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "oob",
+            "title": "Out-of-band BMC",
+            "details": [
+              "Read-only FreeIPMI sweep on management side",
+              "Power: explicit ipmipower control",
+              "Bound BMC endpoint and credentials"
+            ],
+            "kind": "hardware"
+          }
+        ],
+        [
+          {
+            "id": "snmp",
+            "title": "Infrastructure reads",
+            "details": [
+              "Dedicated cops-snmp-poll",
+              "Switch / PDU / UPS / environment"
+            ],
+            "kind": "hardware"
+          },
+          {
+            "id": "console",
+            "title": "Explicit SSH console",
+            "details": [
+              "Interactive operator session only",
+              "Legacy telemetry is retired"
+            ],
+            "kind": "action"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "cops",
+          "to": "agent"
+        },
+        {
+          "from": "cops",
+          "to": "oob"
+        },
+        {
+          "from": "cops",
+          "to": "snmp"
+        },
+        {
+          "from": "cops",
+          "to": "console"
+        }
+      ]
+    },
+    {
+      "id": "network-topology-nodeprovider-node-exporter-htt-2",
+      "title": "Provider model for network context",
+      "description": "Independent evidence providers retain their own source, freshness and availability.",
+      "layers": [
+        [
+          {
+            "id": "management",
+            "title": "COPS management services",
+            "details": [
+              "Configured application / collector runtime"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "title": "NodeProvider",
+            "details": [
+              "Verified HTTPS / mTLS to Target Agent",
+              "Local OS, GPU and OS-native hardware",
+              "/api/v1/hardware/*: OS-native only"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "slurm",
+            "title": "SlurmProvider",
+            "details": [
+              "Verified HTTPS / mTLS to configured head agent",
+              "Local scheduler commands"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "bmc",
+            "title": "BMC / HardwareProvider",
+            "details": [
+              "Management-side FreeIPMI over remote IPMI 2.0 LAN",
+              "Bound endpoint + credential profile"
+            ],
+            "kind": "hardware"
+          },
+          {
+            "id": "snmp",
+            "title": "SnmpProvider",
+            "details": [
+              "Read-only management-side SNMP",
+              "Switches / PDUs / UPSs / environment"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "management",
+          "to": "node"
+        },
+        {
+          "from": "management",
+          "to": "slurm"
+        },
+        {
+          "from": "management",
+          "to": "bmc"
+        },
+        {
+          "from": "management",
+          "to": "snmp"
+        }
+      ]
+    },
+    {
+      "id": "network-topology-node-exporter-http-1",
+      "title": "Network evidence to topology",
+      "description": "The agent inspects its own network; management adds inventory context.",
+      "layers": [
+        [
+          {
+            "id": "agent",
+            "title": "Target Agent network API",
+            "details": [
+              "Verified HTTPS / mTLS"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "local",
+            "title": "Local network evidence",
+            "details": [
+              "/sys/class/net; ip address / route / link / neigh",
+              "bridge / bonding / VLAN; ethtool; nmcli",
+              "LLDP when available"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "normalized",
+            "title": "Normalized node network evidence",
+            "details": [
+              "Interfaces, routes, neighbors and link state"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "context",
+            "title": "Registry and BMC context",
+            "details": [
+              "Rack / cluster / profile",
+              "Assigned BMC address and provenance"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "model",
+            "title": "Network model",
+            "details": [
+              "Topology / findings / report"
+            ],
+            "kind": "data"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "agent",
+          "to": "local"
+        },
+        {
+          "from": "local",
+          "to": "normalized"
+        },
+        {
+          "from": "normalized",
+          "to": "context"
+        },
+        {
+          "from": "context",
+          "to": "model"
+        }
+      ]
+    },
+    {
+      "id": "installation-browser-cops_fnd-443-3",
+      "title": "Deployment network paths",
+      "description": "The gateway is browser access; management reaches agents through separate verified APIs.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "title": "Browser",
+            "details": [
+              "HTTPS to the configured frontend / gateway"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "frontend",
+            "title": "Access layer",
+            "details": [
+              "HTTPS termination and Shiny WebSockets",
+              "Private Core route or configured reverse tunnel"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "core",
+            "title": "COPS application / management",
+            "details": [
+              "Configured Core listener; no public unprotected Shiny"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "title": "Managed-node agent",
+            "details": [
+              "Verified HTTPS / mTLS",
+              "OS / GPU and OS-native hardware; no IPMI"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "head",
+            "title": "Scheduler-head agent",
+            "details": [
+              "Verified HTTPS / mTLS",
+              "Local Slurm CLI"
+            ],
+            "kind": "node"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "frontend"
+        },
+        {
+          "from": "frontend",
+          "to": "core"
+        },
+        {
+          "from": "core",
+          "to": "node"
+        },
+        {
+          "from": "core",
+          "to": "head"
+        }
+      ]
+    },
+    {
+      "id": "gpu-cops_mgmt-2",
+      "title": "GPU telemetry acquisition",
+      "description": "Metrics are produced locally; unavailable hardware/tools retain explicit source state.",
+      "layers": [
+        [
+          {
+            "id": "mgmt",
+            "title": "COPS management",
+            "details": [
+              "Resolve enrolled GPU-node route"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "title": "GPU-node Target Agent",
+            "details": [
+              "GET /api/v1/gpu",
+              "Verified HTTPS / mTLS"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "gpu",
+            "title": "Local NVIDIA telemetry",
+            "details": [
+              "Bounded nvidia-smi",
+              "Utilization, memory, temperature and power"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "metrics",
+            "title": "Normalized GPU evidence",
+            "details": [
+              "Model / UUID / PCI bus / driver / source time"
+            ],
+            "kind": "data"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "mgmt",
+          "to": "agent"
+        },
+        {
+          "from": "agent",
+          "to": "gpu"
+        },
+        {
+          "from": "gpu",
+          "to": "metrics"
+        }
+      ]
+    },
+    {
+      "id": "data-flow-inventory-1",
+      "title": "Inventory and independent evidence",
+      "description": "The registry supplies identity and placement; each provider preserves independent failures.",
+      "layers": [
+        [
+          {
+            "id": "inventory",
+            "title": "Canonical inventory",
+            "details": [
+              "assets + rack_placements",
+              "inventory_rows is a projection"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "nodes",
+            "title": "Target Agents",
+            "details": [
+              "OS / hardware / GPU locally",
+              "Verified HTTPS / mTLS"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "hardware",
+            "title": "OOB + infrastructure",
+            "details": [
+              "Management-side FreeIPMI BMC reads",
+              "Read-only SNMP device evidence"
+            ],
+            "kind": "hardware"
+          },
+          {
+            "id": "slurm",
+            "title": "Slurm heads",
+            "details": [
+              "Agent API with local scheduler CLI"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "merge",
+            "title": "Normalize and merge",
+            "details": [
+              "Current source timestamps, quality and failures"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "snapshot",
+            "title": "Published generation",
+            "details": [
+              "collection/nodes/*.json",
+              "collection/merged/all.json + generation.json"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "consumers",
+            "title": "Snapshot consumers",
+            "details": [
+              "Shiny / topology / reports / notifications"
+            ],
+            "kind": "service"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "inventory",
+          "to": "nodes"
+        },
+        {
+          "from": "inventory",
+          "to": "hardware"
+        },
+        {
+          "from": "inventory",
+          "to": "slurm"
+        },
+        {
+          "from": "nodes",
+          "to": "merge"
+        },
+        {
+          "from": "hardware",
+          "to": "merge"
+        },
+        {
+          "from": "slurm",
+          "to": "merge"
+        },
+        {
+          "from": "merge",
+          "to": "snapshot"
+        },
+        {
+          "from": "snapshot",
+          "to": "consumers"
+        }
+      ]
+    },
+    {
+      "id": "data-acquisition-cops-provider-layer-7",
+      "title": "COPS acquisition provider boundaries",
+      "description": "Independent evidence providers retain their own source, freshness and availability.",
+      "layers": [
+        [
+          {
+            "id": "management",
+            "title": "COPS management services",
+            "details": [
+              "Configured application / collector runtime"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "title": "NodeProvider",
+            "details": [
+              "Verified HTTPS / mTLS to Target Agent",
+              "Local OS, GPU and OS-native hardware",
+              "/api/v1/hardware/*: OS-native only"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "slurm",
+            "title": "SlurmProvider",
+            "details": [
+              "Verified HTTPS / mTLS to configured head agent",
+              "Local scheduler commands"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "bmc",
+            "title": "BMC / HardwareProvider",
+            "details": [
+              "Management-side FreeIPMI over remote IPMI 2.0 LAN",
+              "Bound endpoint + credential profile"
+            ],
+            "kind": "hardware"
+          },
+          {
+            "id": "snmp",
+            "title": "SnmpProvider",
+            "details": [
+              "Read-only management-side SNMP",
+              "Switches / PDUs / UPSs / environment"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "management",
+          "to": "node"
+        },
+        {
+          "from": "management",
+          "to": "slurm"
+        },
+        {
+          "from": "management",
+          "to": "bmc"
+        },
+        {
+          "from": "management",
+          "to": "snmp"
+        }
+      ]
+    },
+    {
+      "id": "data-acquisition-browser-1",
+      "title": "Application acquisition and consoles",
+      "description": "Monitoring and explicit operator shells remain separate workflows.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "title": "Browser",
+            "details": [
+              "HTTPS + Shiny WebSocket"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "core",
+            "title": "Shiny / COPS application",
+            "details": [
+              "Snapshot readers and authorized service requests"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "title": "Target Agent APIs",
+            "details": [
+              "OS / GPU: local /proc, /sys and bounded tools",
+              "Slurm head: local sinfo / scontrol / squeue / sacct"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "infra",
+            "title": "Management providers",
+            "details": [
+              "FreeIPMI: bound BMC over remote LAN",
+              "SNMP: read-only infrastructure polling"
+            ],
+            "kind": "hardware"
+          }
+        ],
+        [
+          {
+            "id": "console",
+            "title": "Explicit SSH workflow",
+            "details": [
+              "Interactive console or privileged custom rule",
+              "Manual bootstrap is operator work",
+              "No legacy collection fallback"
+            ],
+            "kind": "action"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "core"
+        },
+        {
+          "from": "core",
+          "to": "agent"
+        },
+        {
+          "from": "core",
+          "to": "infra"
+        },
+        {
+          "from": "core",
+          "to": "console"
+        }
+      ]
+    },
+    {
+      "id": "codebase_reference-shiny-ui-1",
+      "title": "Application and collection code paths",
+      "description": "Rendering consumes published evidence; explicit operations use service boundaries.",
+      "layers": [
+        [
+          {
+            "id": "ui",
+            "title": "Shiny UI",
+            "details": [
+              "Normalized snapshot / cache readers",
+              "Service/API wrappers for explicit actions"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "mgmt",
+            "title": "Management orchestration",
+            "details": [
+              "Bounded collection and merge workers"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "title": "Target Agent APIs",
+            "details": [
+              "Node: local Linux/GPU tools",
+              "Head: local Slurm commands"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "bmc",
+            "title": "Management OOB collector",
+            "details": [
+              "FreeIPMI over BMC LAN",
+              "Separate read-only sweep and operator control"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "mgmt",
+          "to": "agent"
+        },
+        {
+          "from": "mgmt",
+          "to": "bmc"
+        },
+        {
+          "from": "mgmt",
+          "to": "ui",
+          "label": "Published snapshot / results"
+        }
+      ]
+    },
+    {
+      "id": "architecture-nodeprovider-http-exporter-2",
+      "title": "Architecture provider map",
+      "description": "Independent evidence providers retain their own source, freshness and availability.",
+      "layers": [
+        [
+          {
+            "id": "management",
+            "title": "COPS management services",
+            "details": [
+              "Configured application / collector runtime"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "title": "NodeProvider",
+            "details": [
+              "Verified HTTPS / mTLS to Target Agent",
+              "Local OS, GPU and OS-native hardware",
+              "/api/v1/hardware/*: OS-native only"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "slurm",
+            "title": "SlurmProvider",
+            "details": [
+              "Verified HTTPS / mTLS to configured head agent",
+              "Local scheduler commands"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "bmc",
+            "title": "BMC / HardwareProvider",
+            "details": [
+              "Management-side FreeIPMI over remote IPMI 2.0 LAN",
+              "Bound endpoint + credential profile"
+            ],
+            "kind": "hardware"
+          },
+          {
+            "id": "snmp",
+            "title": "SnmpProvider",
+            "details": [
+              "Read-only management-side SNMP",
+              "Switches / PDUs / UPSs / environment"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "management",
+          "to": "node"
+        },
+        {
+          "from": "management",
+          "to": "slurm"
+        },
+        {
+          "from": "management",
+          "to": "bmc"
+        },
+        {
+          "from": "management",
+          "to": "snmp"
+        }
+      ]
+    },
+    {
+      "id": "architecture-browser-1",
+      "title": "Browser to management and infrastructure",
+      "description": "Configured HTTPS access is separate from acquisition and privileged controls.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "title": "Browser",
+            "details": [
+              "HTTPS to configured application hostname"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "gateway",
+            "title": "Frontend / gateway",
+            "details": [
+              "HTTPS termination, proxy and WebSocket upgrade",
+              "Private Core route or configured reverse tunnel"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "core",
+            "title": "COPS management / Core",
+            "details": [
+              "R/Shiny + service/API boundaries"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "title": "Target Agent",
+            "details": [
+              "Local Linux / GPU / OS-native hardware",
+              "Verified HTTPS / mTLS; no IPMI",
+              "/api/v1/hardware/*: OS-native only"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "head",
+            "title": "Scheduler-head agent",
+            "details": [
+              "Local sinfo / scontrol / squeue / sacct",
+              "Verified HTTPS / mTLS"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "bmc",
+            "title": "BMC and infrastructure",
+            "details": [
+              "Management FreeIPMI OOB / read-only SNMP",
+              "Independent credentials and availability"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "gateway"
+        },
+        {
+          "from": "gateway",
+          "to": "core"
+        },
+        {
+          "from": "core",
+          "to": "node"
+        },
+        {
+          "from": "core",
+          "to": "head"
+        },
+        {
+          "from": "core",
+          "to": "bmc"
+        }
+      ]
+    },
+    {
+      "id": "api-migration-nodeprovider-cops-exporter-htt-1",
+      "title": "API-first provider model",
+      "description": "Independent evidence providers retain their own source, freshness and availability.",
+      "layers": [
+        [
+          {
+            "id": "management",
+            "title": "COPS management services",
+            "details": [
+              "Configured application / collector runtime"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "title": "NodeProvider",
+            "details": [
+              "Verified HTTPS / mTLS to Target Agent",
+              "Local OS, GPU and OS-native hardware",
+              "/api/v1/hardware/*: OS-native only"
+            ],
+            "kind": "node"
+          },
+          {
+            "id": "slurm",
+            "title": "SlurmProvider",
+            "details": [
+              "Verified HTTPS / mTLS to configured head agent",
+              "Local scheduler commands"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "bmc",
+            "title": "BMC / HardwareProvider",
+            "details": [
+              "Management-side FreeIPMI over remote IPMI 2.0 LAN",
+              "Bound endpoint + credential profile"
+            ],
+            "kind": "hardware"
+          },
+          {
+            "id": "snmp",
+            "title": "SnmpProvider",
+            "details": [
+              "Read-only management-side SNMP",
+              "Switches / PDUs / UPSs / environment"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "management",
+          "to": "node"
+        },
+        {
+          "from": "management",
+          "to": "slurm"
+        },
+        {
+          "from": "management",
+          "to": "bmc"
+        },
+        {
+          "from": "management",
+          "to": "snmp"
+        }
+      ]
+    },
+    {
+      "id": "workload-monitoring-pipeline",
+      "title": "Workload monitoring pipeline",
+      "description": "Protected-node samples, policy findings and notifications keep their own durable state.",
+      "layers": [
+        [
+          {
+            "id": "agent",
+            "title": "Login / head-node agents",
+            "details": [
+              "GET /api/v1/agent/user-activity",
+              "GET /api/v1/processes",
+              "Per-user rollups and bounded process/session facts"
+            ],
+            "kind": "node"
+          }
+        ],
+        [
+          {
+            "id": "poll",
+            "title": "cops-workload-poll",
+            "details": [
+              "--schedule via bin/cops-refresh run_workload_cycle",
+              "cops_workload_sweep(): API-first fetch per protected asset",
+              "Detached under .collect.lock.workload"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "context",
+            "title": "Snapshot context",
+            "details": [
+              "cops_workload_snapshot_node: OS/hardware objects",
+              "Normalize node load / ncpu / memory to flat fields"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "store",
+            "title": "R/workload_store.R",
+            "details": [
+              "workload.sqlite: samples / users / processes / findings"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "policy",
+            "title": "R/workload_policy.R",
+            "details": [
+              "cops_workload_evaluate(): classify → candidates → state",
+              "pending → firing → recovering → resolved",
+              "Operator states: acknowledged / suppressed"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "notify",
+            "title": "Notification pipeline",
+            "details": [
+              "cops_notify_*: WORKLOAD → workload_alerts",
+              "workload_policy_alert: text + branded HTML",
+              "Events and outbox commit in one transaction",
+              "Dry-run: SUPPRESSED events only"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "ui",
+            "title": "Users & Workloads",
+            "details": [
+              "UI + REST /api/v1/workloads/*"
+            ],
+            "kind": "access"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "agent",
+          "to": "poll"
+        },
+        {
+          "from": "poll",
+          "to": "context"
+        },
+        {
+          "from": "context",
+          "to": "store"
+        },
+        {
+          "from": "store",
+          "to": "policy"
+        },
+        {
+          "from": "policy",
+          "to": "notify"
+        },
+        {
+          "from": "notify",
+          "to": "ui"
+        }
+      ]
+    },
+    {
+      "id": "inventory-placement-authority",
+      "title": "Canonical placement write and export",
+      "description": "Database truth survives an export failure; the durable outbox remains retryable.",
+      "layers": [
+        [
+          {
+            "id": "intent",
+            "title": "Operator placement write",
+            "details": [
+              "cops_inventory_mutate()",
+              "R/inventory_live_sync.R"
+            ],
+            "kind": "action"
+          }
+        ],
+        [
+          {
+            "id": "validate",
+            "title": "Canonical mutation funnel",
+            "details": [
+              "Lock → DB frame → caller mutation",
+              "Expected values, identity, validation and RU overlap"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "transaction",
+            "title": "One committed transaction",
+            "details": [
+              "rack_placements joined to assets: placement truth",
+              "History + csv_sync_events outbox row"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "projection",
+            "title": "cops_inventory_rows_refresh()",
+            "details": [
+              "inventory_rows: rebuilt projection",
+              "DELETE + INSERT in one transaction; never torn/empty"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "export",
+            "title": "Controlled CSV export",
+            "details": [
+              "cops_csv_sync_process() → cops_racks_csv_export()",
+              "racks.csv: hostname,KH,RU,H",
+              "Atomic temp + rename; pending/failed outbox retries"
+            ],
+            "kind": "artifact"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "intent",
+          "to": "validate"
+        },
+        {
+          "from": "validate",
+          "to": "transaction"
+        },
+        {
+          "from": "transaction",
+          "to": "projection"
+        },
+        {
+          "from": "projection",
+          "to": "export"
+        }
+      ]
+    },
+    {
+      "id": "inventory-placement-lifecycle",
+      "title": "Placement and asset lifecycle",
+      "description": "Placement is operator-owned; parked assets never auto-resurrect or export.",
+      "layers": [
+        [
+          {
+            "id": "discovered",
+            "title": "Discovered",
+            "details": [
+              "Enrollment / heartbeat creates an unplaced asset",
+              "No rack_placements row"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "commissioned",
+            "title": "Commissioned",
+            "details": [
+              "Operator commission / import / edit applies rack + RU",
+              "Canonical rack_placements row"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "parked",
+            "title": "Decommissioned",
+            "details": [
+              "Explicit decommission / retire",
+              "retired / merged are parked synonyms",
+              "Never exported, auto-placed or resurrected by frame writes"
+            ],
+            "kind": "terminal"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "discovered",
+          "to": "commissioned",
+          "label": "Apply rack / RU"
+        },
+        {
+          "from": "commissioned",
+          "to": "discovered",
+          "label": "Placement removed; live agent stays discovered"
+        },
+        {
+          "from": "commissioned",
+          "to": "parked",
+          "label": "Decommission / retire"
+        },
+        {
+          "from": "parked",
+          "to": "discovered",
+          "label": "cops_asset_recommission only"
+        }
+      ]
+    },
+    {
+      "id": "collectors-oob-read-path",
+      "title": "Out-of-band read acquisition",
+      "description": "Only read operations enter the scheduled hardware sweep.",
+      "layers": [
+        [
+          {
+            "id": "sweep",
+            "title": "cops_oob_collect_fleet()",
+            "details": [
+              "Management-side, bounded read-only sweep"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "binding",
+            "title": "cops_bmc_binding()",
+            "details": [
+              "Verified operator endpoint",
+              "Resolve bound credential profile"
+            ],
+            "kind": "data"
+          }
+        ],
+        [
+          {
+            "id": "adapter",
+            "title": "cops_freeipmi_exec()",
+            "details": [
+              "Operations intersect COPS_FREEIPMI_READ_OPS"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "bmc",
+            "title": "Bound BMC",
+            "details": [
+              "Remote IPMI 2.0 LAN / LAN_2_0",
+              "Sensors / SEL / FRU / chassis / DCMI / identity"
+            ],
+            "kind": "hardware"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "sweep",
+          "to": "binding"
+        },
+        {
+          "from": "binding",
+          "to": "adapter"
+        },
+        {
+          "from": "adapter",
+          "to": "bmc"
+        }
+      ]
+    },
+    {
+      "id": "backend-request-routing",
+      "title": "Same-origin browser request routing",
+      "description": "Shiny dispatches REST reads to the API handler and page requests to the application.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "title": "Browser",
+            "details": [
+              "Same-origin fetch"
+            ],
+            "kind": "access"
+          }
+        ],
+        [
+          {
+            "id": "dispatch",
+            "title": "Shiny ui(req)",
+            "details": [
+              "Route request by path"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "api",
+            "title": "/api/v1/*",
+            "details": [
+              "cops_http_api()",
+              "JSON httpResponse"
+            ],
+            "kind": "service"
+          },
+          {
+            "id": "page",
+            "title": "Other paths",
+            "details": [
+              "Normal application page",
+              "HTML response"
+            ],
+            "kind": "access"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "dispatch"
+        },
+        {
+          "from": "dispatch",
+          "to": "api"
+        },
+        {
+          "from": "dispatch",
+          "to": "page"
+        }
+      ]
+    },
+    {
+      "id": "cops-os-design-firstboot",
+      "title": "Target first-boot lifecycle",
+      "description": "Product specification, not deployed proof. Implemented controller deliberately checks network before storage.",
+      "layers": [
+        [
+          {
+            "id": "0",
+            "title": "UNCONFIGURED",
+            "details": [
+              "No completed initialization"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "1",
+            "title": "HOST_READY",
+            "details": [
+              "Host checks complete"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "2",
+            "title": "STORAGE_READY",
+            "details": [
+              "Storage readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "3",
+            "title": "NETWORK_READY",
+            "details": [
+              "Network readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "4",
+            "title": "DATABASE_READY",
+            "details": [
+              "Database readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "5",
+            "title": "TELEMETRY_READY",
+            "details": [
+              "Telemetry readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "6",
+            "title": "WORKERS_READY",
+            "details": [
+              "Worker readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "7",
+            "title": "CORE_READY",
+            "details": [
+              "Core readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "8",
+            "title": "GATEWAY_READY",
+            "details": [
+              "Gateway readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "9",
+            "title": "SETUP_REQUIRED",
+            "details": [
+              "Operator wizard completion required"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "10",
+            "title": "READY",
+            "details": [
+              "Affirmative final readiness"
+            ],
+            "kind": "data"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "0",
+          "to": "1"
+        },
+        {
+          "from": "1",
+          "to": "2"
+        },
+        {
+          "from": "2",
+          "to": "3"
+        },
+        {
+          "from": "3",
+          "to": "4"
+        },
+        {
+          "from": "4",
+          "to": "5"
+        },
+        {
+          "from": "5",
+          "to": "6"
+        },
+        {
+          "from": "6",
+          "to": "7"
+        },
+        {
+          "from": "7",
+          "to": "8"
+        },
+        {
+          "from": "8",
+          "to": "9"
+        },
+        {
+          "from": "9",
+          "to": "10"
+        }
+      ]
+    },
+    {
+      "id": "cops-os-controller-firstboot",
+      "title": "Implemented callback controller lifecycle",
+      "description": "Journaled callback confirmations, not merely running containers. Network validation precedes storage provisioning.",
+      "layers": [
+        [
+          {
+            "id": "0",
+            "title": "UNCONFIGURED",
+            "details": [
+              "No completed initialization"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "1",
+            "title": "HOST_READY",
+            "details": [
+              "Host checks complete"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "2",
+            "title": "NETWORK_READY",
+            "details": [
+              "Network readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "3",
+            "title": "STORAGE_READY",
+            "details": [
+              "Storage readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "4",
+            "title": "DATABASE_READY",
+            "details": [
+              "Database readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "5",
+            "title": "TELEMETRY_READY",
+            "details": [
+              "Telemetry readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "6",
+            "title": "WORKERS_READY",
+            "details": [
+              "Worker readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "7",
+            "title": "CORE_READY",
+            "details": [
+              "Core readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "8",
+            "title": "GATEWAY_READY",
+            "details": [
+              "Gateway readiness checked"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "9",
+            "title": "SETUP_REQUIRED",
+            "details": [
+              "Operator wizard completion required"
+            ],
+            "kind": "state"
+          }
+        ],
+        [
+          {
+            "id": "10",
+            "title": "READY",
+            "details": [
+              "Affirmative final readiness"
+            ],
+            "kind": "data"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "0",
+          "to": "1"
+        },
+        {
+          "from": "1",
+          "to": "2"
+        },
+        {
+          "from": "2",
+          "to": "3"
+        },
+        {
+          "from": "3",
+          "to": "4"
+        },
+        {
+          "from": "4",
+          "to": "5"
+        },
+        {
+          "from": "5",
+          "to": "6"
+        },
+        {
+          "from": "6",
+          "to": "7"
+        },
+        {
+          "from": "7",
+          "to": "8"
+        },
+        {
+          "from": "8",
+          "to": "9"
+        },
+        {
+          "from": "9",
+          "to": "10"
+        }
+      ]
+    },
+    {
+      "id": "cops-os-iso-layout",
+      "title": "Target offline appliance media",
+      "description": "Proposed artifact contents; this hierarchy is not release-build evidence.",
+      "layers": [
+        [
+          {
+            "id": "iso",
+            "title": "COPS-OS-1.0.0-amd64.iso",
+            "details": [
+              "Single appliance installation artifact"
+            ],
+            "kind": "artifact"
+          }
+        ],
+        [
+          {
+            "id": "boot",
+            "title": "Installation foundation",
+            "details": [
+              "Bootable Proxmox installation environment",
+              "Automated installation configuration",
+              "Bootstrap and recovery packages"
+            ],
+            "kind": "target"
+          },
+          {
+            "id": "payload",
+            "title": "Offline application payload",
+            "details": [
+              "Branding assets and offline package dependencies",
+              "core / database / telemetry / workers / gateway images",
+              "Optional AI metadata and first-boot configuration"
+            ],
+            "kind": "target"
+          }
+        ],
+        [
+          {
+            "id": "integrity",
+            "title": "Integrity and version manifests",
+            "details": [
+              "Recorded source, image and dependency provenance"
+            ],
+            "kind": "artifact"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "iso",
+          "to": "boot"
+        },
+        {
+          "from": "iso",
+          "to": "payload"
+        },
+        {
+          "from": "iso",
+          "to": "integrity"
+        }
+      ]
+    },
+    {
+      "id": "cops-os-repository-layout",
+      "title": "Target appliance repository organization",
+      "description": "Product specification hierarchy; actual implementation paths may differ.",
+      "layers": [
+        [
+          {
+            "id": "root",
+            "title": "cops-os/",
+            "details": [
+              "Appliance integration alongside the primary application"
+            ],
+            "kind": "artifact"
+          }
+        ],
+        [
+          {
+            "id": "upstream",
+            "title": "Upstream + installer",
+            "details": [
+              "upstream/: sources.lock, patches, compatibility",
+              "installer/: boot, branding, answer-files, recovery"
+            ],
+            "kind": "target"
+          },
+          {
+            "id": "services",
+            "title": "First boot + services",
+            "details": [
+              "firstboot/: orchestrator, state-machine, systemd",
+              "containers/: core, database, telemetry, workers, ai, gateway"
+            ],
+            "kind": "target"
+          }
+        ],
+        [
+          {
+            "id": "integration",
+            "title": "Integration and operations",
+            "details": [
+              "integrations/proxmox/; host-broker/",
+              "storage/; networking/; cluster/; ui-branding/",
+              "wizard/; security/; upgrade/; backup/; release/"
+            ],
+            "kind": "target"
+          },
+          {
+            "id": "tests",
+            "title": "Verification",
+            "details": [
+              "tests/: unit, integration, ISO, installation",
+              "Security, recovery and HA acceptance"
+            ],
+            "kind": "target"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "root",
+          "to": "upstream"
+        },
+        {
+          "from": "root",
+          "to": "services"
+        },
+        {
+          "from": "root",
+          "to": "integration"
+        },
+        {
+          "from": "root",
+          "to": "tests"
+        }
+      ]
+    },
+    {
+      "id": "ai-service-container-layout",
+      "title": "Target Mr. Kelvin container",
+      "description": "CT 140 is an optional private inference role; replaceable runtime and persistent model storage stay separate.",
+      "layers": [
+        [
+          {
+            "id": "container",
+            "title": "CT 140 — Mr. Kelvin AI",
+            "details": [
+              "Target dedicated AI LXC"
+            ],
+            "kind": "target"
+          }
+        ],
+        [
+          {
+            "id": "runtime",
+            "title": "Replaceable runtime",
+            "details": [
+              "Container rootfs",
+              "Inference runtime and model configuration",
+              "API service and health endpoints"
+            ],
+            "kind": "service"
+          }
+        ],
+        [
+          {
+            "id": "volumes",
+            "title": "Proxmox-managed persistent mounts",
+            "details": [
+              "/var/lib/cops-ai/models",
+              "/var/lib/cops-ai/cache",
+              "/var/lib/cops-ai/index"
+            ],
+            "kind": "data"
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "container",
+          "to": "runtime"
+        },
+        {
+          "from": "container",
+          "to": "volumes"
+        }
+      ]
+    }
+  ],
+  "replacements": [
+    {
+      "document": "docs/workload-monitoring.md",
+      "starts_with": "agent (cops-agent on each login/head node)",
+      "graph": "workload-monitoring-pipeline"
+    },
+    {
+      "document": "docs/inventory-canonical.md",
+      "starts_with": "operator writes",
+      "graph": "inventory-placement-authority"
+    },
+    {
+      "document": "docs/inventory-canonical.md",
+      "starts_with": "   enroll/heartbeat",
+      "graph": "inventory-placement-lifecycle"
+    },
+    {
+      "document": "docs/collectors.md",
+      "starts_with": "cops_oob_collect_fleet →",
+      "graph": "collectors-oob-read-path"
+    },
+    {
+      "document": "docs/backend-performance.md",
+      "starts_with": "browser ──",
+      "graph": "backend-request-routing"
+    },
+    {
+      "document": "docs/architecture/cops-os-1.0-design.md",
+      "starts_with": "UNCONFIGURED →",
+      "graph": "cops-os-design-firstboot"
+    },
+    {
+      "document": "docs/architecture/cops-os-1.0-design.md",
+      "starts_with": "COPS-OS-1.0.0-amd64.iso",
+      "graph": "cops-os-iso-layout"
+    },
+    {
+      "document": "docs/architecture/cops-os-1.0-design.md",
+      "starts_with": "cops-os/",
+      "graph": "cops-os-repository-layout"
+    },
+    {
+      "document": "docs/architecture/ai-service.md",
+      "starts_with": "CT 140 —",
+      "graph": "ai-service-container-layout"
+    },
+    {
+      "document": "docs/architecture/target-architecture.md",
+      "starts_with": "UNCONFIGURED →",
+      "graph": "cops-os-controller-firstboot"
+    }
+  ]
+}

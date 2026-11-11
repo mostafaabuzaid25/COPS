@@ -1,17 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="240" height="220" viewBox="0 0 240 220" role="img" aria-labelledby="title desc">
-<title id="title">&lt;COPS_MGMT&gt;</title>
-<desc id="desc">ASCII diagram: &lt;COPS_MGMT&gt;</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
-<tspan x="20" dy="0">&lt;COPS_MGMT&gt;</tspan>
-<tspan x="20" dy="18">    |</tspan>
-<tspan x="20" dy="18">    | HTTP GET</tspan>
-<tspan x="20" dy="18">    v</tspan>
-<tspan x="20" dy="18">GPU node :3835</tspan>
-<tspan x="20" dy="18">    |</tspan>
-<tspan x="20" dy="18">    v</tspan>
-<tspan x="20" dy="18">cops-exporter</tspan>
-<tspan x="20" dy="18">    |</tspan>
-<tspan x="20" dy="18">    +--&gt; local nvidia-smi</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1048" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="gpu-cops_mgmt-2">
+<title id="title">GPU telemetry acquisition</title>
+<desc id="desc">Metrics are produced locally; unavailable hardware/tools retain explicit source state.. COPS management: Resolve enrolled GPU-node route. GPU-node Target Agent: GET /api/v1/gpu; Verified HTTPS / mTLS. Local NVIDIA telemetry: Bounded nvidia-smi; Utilization, memory, temperature and power. Normalized GPU evidence: Model / UUID / PCI bus / driver / source time. COPS management → GPU-node Target Agent. GPU-node Target Agent → Local NVIDIA telemetry. Local NVIDIA telemetry → Normalized GPU evidence</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="630" height="1048" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">GPU telemetry acquisition</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Metrics are produced locally; unavailable hardware/tools retain</text>
+<text x="32" y="96" font-size="17" fill="#b4c3d5">explicit source state.</text>
+<path data-flow-from="mgmt" data-flow-to="agent" d="M 315.0 267 V 321.0 H 315.0 V 375" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="agent" data-flow-to="gpu" d="M 315.0 521 V 575.0 H 315.0 V 629" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="gpu" data-flow-to="metrics" d="M 315.0 775 V 829.0 H 315.0 V 883" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="mgmt"><rect x="60.0" y="144" width="510" height="123" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="99" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">COPS management</text>
+<text x="80.0" y="226" font-size="17" fill="#b4c3d5">Resolve enrolled GPU-node route</text>
+</g>
+<g data-flow-node="agent"><rect x="60.0" y="375" width="510" height="146" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="387" width="4" height="122" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="399" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="428" font-size="20" font-weight="650">GPU-node Target Agent</text>
+<text x="80.0" y="457" font-size="17" fill="#b4c3d5">GET /api/v1/gpu</text>
+<text x="80.0" y="480" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS</text>
+</g>
+<g data-flow-node="gpu"><rect x="60.0" y="629" width="510" height="146" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="641" width="4" height="122" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="653" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="682" font-size="20" font-weight="650">Local NVIDIA telemetry</text>
+<text x="80.0" y="711" font-size="17" fill="#b4c3d5">Bounded nvidia-smi</text>
+<text x="80.0" y="734" font-size="17" fill="#b4c3d5">Utilization, memory, temperature and power</text>
+</g>
+<g data-flow-node="metrics"><rect x="60.0" y="883" width="510" height="123" rx="10" fill="#13372d" stroke="#64d8aa" stroke-width="1.5"/>
+<rect x="60.0" y="895" width="4" height="99" rx="2" fill="#64d8aa"/>
+<text x="80.0" y="907" font-size="11" letter-spacing="1.1" fill="#64d8aa" font-weight="700">DATA</text>
+<text x="80.0" y="936" font-size="20" font-weight="650">Normalized GPU evidence</text>
+<text x="80.0" y="965" font-size="17" fill="#b4c3d5">Model / UUID / PCI bus / driver / source time</text>
+</g>
+</g></svg>

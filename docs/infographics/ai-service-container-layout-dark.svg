@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 863" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="ai-service-container-layout">
+<title id="title">Target Mr. Kelvin container</title>
+<desc id="desc">CT 140 is an optional private inference role; replaceable runtime and persistent model storage stay separate.. CT 140 — Mr. Kelvin AI: Target dedicated AI LXC. Replaceable runtime: Container rootfs; Inference runtime and model configuration; API service and health endpoints. Proxmox-managed persistent mounts: /var/lib/cops-ai/models; /var/lib/cops-ai/cache; /var/lib/cops-ai/index. CT 140 — Mr. Kelvin AI → Replaceable runtime. CT 140 — Mr. Kelvin AI → Proxmox-managed persistent mounts</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="630" height="863" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Target Mr. Kelvin container</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">CT 140 is an optional private inference role; replaceable</text>
+<text x="32" y="96" font-size="17" fill="#b4c3d5">runtime and persistent model storage stay separate.</text>
+<path data-flow-from="container" data-flow-to="runtime" d="M 315.0 267 V 321.0 H 315.0 V 375" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="container" data-flow-to="volumes" d="M 570.0 205.5 H 602 V 736.5 H 570.0" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="container"><rect x="60.0" y="144" width="510" height="123" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="99" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">CT 140 — Mr. Kelvin AI</text>
+<text x="80.0" y="226" font-size="17" fill="#b4c3d5">Target dedicated AI LXC</text>
+</g>
+<g data-flow-node="runtime"><rect x="60.0" y="375" width="510" height="169" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="387" width="4" height="145" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="399" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="80.0" y="428" font-size="20" font-weight="650">Replaceable runtime</text>
+<text x="80.0" y="457" font-size="17" fill="#b4c3d5">Container rootfs</text>
+<text x="80.0" y="480" font-size="17" fill="#b4c3d5">Inference runtime and model configuration</text>
+<text x="80.0" y="503" font-size="17" fill="#b4c3d5">API service and health endpoints</text>
+</g>
+<g data-flow-node="volumes"><rect x="60.0" y="652" width="510" height="169" rx="10" fill="#13372d" stroke="#64d8aa" stroke-width="1.5"/>
+<rect x="60.0" y="664" width="4" height="145" rx="2" fill="#64d8aa"/>
+<text x="80.0" y="676" font-size="11" letter-spacing="1.1" fill="#64d8aa" font-weight="700">DATA</text>
+<text x="80.0" y="705" font-size="20" font-weight="650">Proxmox-managed persistent mounts</text>
+<text x="80.0" y="734" font-size="17" fill="#b4c3d5">/var/lib/cops-ai/models</text>
+<text x="80.0" y="757" font-size="17" fill="#b4c3d5">/var/lib/cops-ai/cache</text>
+<text x="80.0" y="780" font-size="17" fill="#b4c3d5">/var/lib/cops-ai/index</text>
+</g>
+</g></svg>

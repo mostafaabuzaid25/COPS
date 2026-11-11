@@ -196,11 +196,9 @@ open COPS OS.
 
 Persisted initialization state — never one shell script that runs once:
 
-```text
-UNCONFIGURED → HOST_READY → STORAGE_READY → NETWORK_READY →
-DATABASE_READY → TELEMETRY_READY → WORKERS_READY → CORE_READY →
-GATEWAY_READY → SETUP_REQUIRED → READY
-```
+![Target first-boot lifecycle](../infographics/cops-os-design-firstboot.svg)
+
+[Open full-size flowchart](../infographics/cops-os-design-firstboot.svg)
 
 Any stage may transition to `DEGRADED` or `RECOVERY_REQUIRED` with a
 documented retry procedure; retries never silently erase existing database
@@ -210,18 +208,9 @@ target-architecture.md.)
 
 ### Offline artifact layout
 
-```text
-COPS-OS-1.0.0-amd64.iso
-├── Bootable Proxmox installation environment
-├── Automated installation configuration
-├── COPS bootstrap and recovery packages
-├── COPS branding assets
-├── Offline package dependencies
-├── Container images (core/database/telemetry/workers/gateway .tar.zst)
-├── Optional AI deployment metadata
-├── First-boot configuration
-└── Integrity and version manifests
-```
+![Target offline appliance media](../infographics/cops-os-iso-layout.svg)
+
+[Open full-size flowchart](../infographics/cops-os-iso-layout.svg)
 
 CT 140's container runtime may ride as an optional ISO payload within media
 constraints; large model weights ship in a separately verified offline
@@ -282,18 +271,9 @@ must account for database state.
 
 All appliance packaging lives in `cops-os/`:
 
-```text
-cops-os/
-├── upstream/ (sources.lock, patches/, compatibility/)
-├── installer/ (boot/, branding/, answer-files/, recovery/)
-├── firstboot/ (orchestrator/, state-machine/, systemd/)
-├── containers/ (core, database, telemetry, workers, ai, gateway)
-├── integrations/proxmox/
-├── host-broker/
-├── storage/ networking/ cluster/ ui-branding/ wizard/ security/
-├── upgrade/ backup/ release/
-└── tests/ (unit, integration, iso, installation, security, recovery, ha)
-```
+![Target appliance repository organization](../infographics/cops-os-repository-layout.svg)
+
+[Open full-size flowchart](../infographics/cops-os-repository-layout.svg)
 
 Upstream Proxmox repositories stay identifiable and pinned; COPS patches
 live separately.

@@ -69,18 +69,9 @@ capacity and compute capability before enabling AI.
 
 AI runtime and models are separated:
 
-```text
-CT 140 — Mr. Kelvin AI
-├── Container rootfs                 (replaceable)
-├── Inference runtime
-├── Model configuration
-├── API service
-├── Health endpoints
-└── Persistent mounts (Proxmox-managed volumes)
-    ├── /var/lib/cops-ai/models
-    ├── /var/lib/cops-ai/cache
-    └── /var/lib/cops-ai/index
-```
+![Target Mr. Kelvin container](../infographics/ai-service-container-layout.svg)
+
+[Open full-size flowchart](../infographics/ai-service-container-layout.svg)
 
 Model weights must survive container replacement and runtime upgrades. Model
 caches and temporary files get configurable capacity limits. AI weights are

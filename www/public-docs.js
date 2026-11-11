@@ -299,13 +299,18 @@
     var html = document.documentElement;
     // Only data-theme="light" selects light styles; :root defaults are dark.
     var dark = html.getAttribute("data-theme") !== "light";
-    var images = article.querySelectorAll(".cops-doc-markdown img");
-    Array.prototype.forEach.call(images, function (img) {
-      var src = img.getAttribute("src") || "";
-      var match = src.match(/^(?:\.?\/)?documentation-assets\/([^\/]+?)(-dark)?(\.svg)$/);
+    var assets = article.querySelectorAll(".cops-doc-markdown img, .cops-doc-markdown a[href]");
+    Array.prototype.forEach.call(assets, function (asset) {
+      var attribute = asset.tagName === "IMG" ? "src" : "href";
+      var src = asset.getAttribute(attribute) || "";
+      var match = src.match(/^(?:\.?\/)?documentation-assets\/([^\/]+?)(-dark)?(\.svg)(\?v=[a-f0-9]+)?$/);
       if (!match) return;
-      var newSrc = "/documentation-assets/" + match[1] + (dark ? "-dark" : "") + match[3];
-      if (src !== newSrc) img.setAttribute("src", newSrc);
+      var newSrc = "/documentation-assets/" + match[1] + (dark ? "-dark" : "") + match[3] + (match[4] || "");
+      if (src !== newSrc) asset.setAttribute(attribute, newSrc);
+      if (attribute === "href") {
+        asset.target = "_blank";
+        asset.rel = "noopener noreferrer";
+      }
     });
   }
 

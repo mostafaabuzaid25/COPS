@@ -47,6 +47,20 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 Other UI and sequence SVGs in this directory remain published assets and must
 follow the same no-Mermaid rule.
 
+## Color flowchart coverage
+
+All text-only SVG diagrams and diagram fences in the maintained guides have
+native color-flowchart replacements. The model inventory is
+[`regenerate/flowcharts.json`](regenerate/flowcharts.json), with light/dark pairs
+and accessible source/transition descriptions. It covers provider acquisition,
+network and scheduler paths, workload policies, inventory authority/lifecycle,
+request routing and target appliance/AI hierarchies. Real commands and schema
+examples remain selectable text.
+
+The standalone exports also include explicit paint and theme definitions; no
+viewer script or external page CSS is required to render their backgrounds,
+regions, nodes or arrows correctly.
+
 ## Regeneration
 
 See [`regenerate/README.md`](regenerate/README.md). New figures should avoid

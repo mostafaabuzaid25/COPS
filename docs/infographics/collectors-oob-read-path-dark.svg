@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1024" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="collectors-oob-read-path">
+<title id="title">Out-of-band read acquisition</title>
+<desc id="desc">Only read operations enter the scheduled hardware sweep.. cops_oob_collect_fleet(): Management-side, bounded read-only sweep. cops_bmc_binding(): Verified operator endpoint; Resolve bound credential profile. cops_freeipmi_exec(): Operations intersect COPS_FREEIPMI_READ_OPS. Bound BMC: Remote IPMI 2.0 LAN / LAN_2_0; Sensors / SEL / FRU / chassis / DCMI / identity. cops_oob_collect_fleet() → cops_bmc_binding(). cops_bmc_binding() → cops_freeipmi_exec(). cops_freeipmi_exec() → Bound BMC</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="630" height="1024" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Out-of-band read acquisition</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Only read operations enter the scheduled hardware sweep.</text>
+<path data-flow-from="sweep" data-flow-to="binding" d="M 315.0 243 V 297.0 H 315.0 V 351" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="binding" data-flow-to="adapter" d="M 315.0 497 V 551.0 H 315.0 V 605" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="adapter" data-flow-to="bmc" d="M 315.0 728 V 782.0 H 315.0 V 836" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="sweep"><rect x="60.0" y="120" width="510" height="123" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="132" width="4" height="99" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="144" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="80.0" y="173" font-size="20" font-weight="650">cops_oob_collect_fleet()</text>
+<text x="80.0" y="202" font-size="17" fill="#b4c3d5">Management-side, bounded read-only sweep</text>
+</g>
+<g data-flow-node="binding"><rect x="60.0" y="351" width="510" height="146" rx="10" fill="#13372d" stroke="#64d8aa" stroke-width="1.5"/>
+<rect x="60.0" y="363" width="4" height="122" rx="2" fill="#64d8aa"/>
+<text x="80.0" y="375" font-size="11" letter-spacing="1.1" fill="#64d8aa" font-weight="700">DATA</text>
+<text x="80.0" y="404" font-size="20" font-weight="650">cops_bmc_binding()</text>
+<text x="80.0" y="433" font-size="17" fill="#b4c3d5">Verified operator endpoint</text>
+<text x="80.0" y="456" font-size="17" fill="#b4c3d5">Resolve bound credential profile</text>
+</g>
+<g data-flow-node="adapter"><rect x="60.0" y="605" width="510" height="123" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="617" width="4" height="99" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="629" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="80.0" y="658" font-size="20" font-weight="650">cops_freeipmi_exec()</text>
+<text x="80.0" y="687" font-size="17" fill="#b4c3d5">Operations intersect COPS_FREEIPMI_READ_OPS</text>
+</g>
+<g data-flow-node="bmc"><rect x="60.0" y="836" width="510" height="146" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="60.0" y="848" width="4" height="122" rx="2" fill="#edc667"/>
+<text x="80.0" y="860" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="80.0" y="889" font-size="20" font-weight="650">Bound BMC</text>
+<text x="80.0" y="918" font-size="17" fill="#b4c3d5">Remote IPMI 2.0 LAN / LAN_2_0</text>
+<text x="80.0" y="941" font-size="17" fill="#b4c3d5">Sensors / SEL / FRU / chassis / DCMI / identity</text>
+</g>
+</g></svg>

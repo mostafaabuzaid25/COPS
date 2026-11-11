@@ -8,27 +8,9 @@ rebuilt projection (read model) of the database join.
 
 ## Authority chain
 
-```text
-operator writes ──► cops_inventory_mutate()   (R/inventory_live_sync.R)
-                        │  the ONE write funnel:
-                        │  lock → DB frame → caller mutation →
-                        │  validation + overlap → ONE transaction:
-                        │  placements + csv_sync_events row
-                        ▼
-             rack_placements ⋈ assets         (placement truth)
-                        │
-                        ▼  cops_inventory_rows_refresh()
-             inventory_rows                   (projection — DELETE+INSERT
-                        │                      inside one transaction;
-                        │                      readers see old or new,
-                        │                      never empty)
-                        ▼  cops_csv_sync_process() → cops_racks_csv_export()
-             racks.csv  hostname,KH,RU,H      (export artifact —
-                                              atomic temp+rename;
-                                              failed exports stay
-                                              pending/failed in the
-                                              outbox for retry)
-```
+![Canonical placement write and export](infographics/inventory-placement-authority.svg)
+
+[Open full-size flowchart](infographics/inventory-placement-authority.svg)
 
 `assets.inventory_state`, `assets.in_inventory`,
 `assets.inventory_present`, and the mirrored `assets.rack`/`ru`/`height`
@@ -73,26 +55,14 @@ metadata is not authority to contact a controller.
 
 ## Placement lifecycle
 
-```text
-   enroll/heartbeat                commission / import / edit
-        │                                │
-        ▼                                ▼
-  ┌────────────┐   rack+RU applied   ┌──────────────┐
-  │ discovered │ ──────────────────► │ commissioned │
-  │ (no row in │                     │ (row in      │
-  │ rack_plac.)│ ◄────────────────── │ rack_plac.)  │
-  └────────────┘   placement removed └──────┬───────┘
-        ▲          (blank rack in edit;     │
-        │          row removed for live     │ decommission /
-        │          agent; deleting an       │ retire
-        │          infra/agent-less row     ▼
-        │          decommissions)    ┌────────────────┐
-        └─────────────────────────── │ decommissioned │  (retired/merged
-            cops_asset_recommission  │  parked set    │   are synonyms)
-                                     └────────────────┘
-              never exported, never auto-placed, never resurrected
-              by a frame write
-```
+![Placement and asset lifecycle](infographics/inventory-placement-lifecycle.svg)
+
+[Open full-size flowchart](infographics/inventory-placement-lifecycle.svg)
+
+Removing a live agent's placement (blank rack or row removal) returns it to
+Discovered. Deleting an infrastructure or agent-less row decommissions it.
+Only explicit `cops_asset_recommission()` leaves the parked state; heartbeat and
+frame writes never resurrect it.
 
 - `server` hostnames are agent-owned — a rename edit through the funnel
   is rejected; `infra` hostnames (switches, PDUs, KVMs) rename freely.

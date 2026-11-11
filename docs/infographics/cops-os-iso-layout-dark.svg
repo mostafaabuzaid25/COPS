@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 983" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="cops-os-iso-layout">
+<title id="title">Target offline appliance media</title>
+<desc id="desc">Proposed artifact contents; this hierarchy is not release-build evidence.. COPS-OS-1.0.0-amd64.iso: Single appliance installation artifact. Installation foundation: Bootable Proxmox installation environment; Automated installation configuration; Bootstrap and recovery packages. Offline application payload: Branding assets and offline package dependencies; core / database / telemetry / workers / gateway images; Optional AI metadata and first-boot configuration. Integrity and version manifests: Recorded source, image and dependency provenance. COPS-OS-1.0.0-amd64.iso → Installation foundation. COPS-OS-1.0.0-amd64.iso → Offline application payload. COPS-OS-1.0.0-amd64.iso → Integrity and version manifests</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="794" height="983" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Target offline appliance media</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Proposed artifact contents; this hierarchy is not release-build evidence.</text>
+<path data-flow-from="iso" data-flow-to="boot" d="M 397.0 291 V 345.0 H 215.0 V 399" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="iso" data-flow-to="payload" d="M 397.0 291 V 345.0 H 579.0 V 399" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="iso" data-flow-to="integrity" d="M 242.0 205.5 H 28 V 855.5 H 242.0" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="iso"><rect x="242.0" y="120" width="310" height="171" rx="10" fill="#202c3b" stroke="#b5c5d8" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="147" rx="2" fill="#b5c5d8"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#b5c5d8" font-weight="700">ARTIFACT</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">COPS-OS-1.0.0-amd64.</text>
+<text x="262.0" y="198" font-size="20" font-weight="650">iso</text>
+<text x="262.0" y="227" font-size="17" fill="#b4c3d5">Single appliance</text>
+<text x="262.0" y="250" font-size="17" fill="#b4c3d5">installation artifact</text>
+</g>
+<g data-flow-node="boot"><rect x="60.0" y="399" width="310" height="263" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="411" width="4" height="239" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="423" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="452" font-size="20" font-weight="650">Installation</text>
+<text x="80.0" y="477" font-size="20" font-weight="650">foundation</text>
+<text x="80.0" y="506" font-size="17" fill="#b4c3d5">Bootable Proxmox</text>
+<text x="80.0" y="529" font-size="17" fill="#b4c3d5">installation environment</text>
+<text x="80.0" y="552" font-size="17" fill="#b4c3d5">Automated installation</text>
+<text x="80.0" y="575" font-size="17" fill="#b4c3d5">configuration</text>
+<text x="80.0" y="598" font-size="17" fill="#b4c3d5">Bootstrap and recovery</text>
+<text x="80.0" y="621" font-size="17" fill="#b4c3d5">packages</text>
+</g>
+<g data-flow-node="payload"><rect x="424.0" y="399" width="310" height="263" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="424.0" y="411" width="4" height="239" rx="2" fill="#c3a3ff"/>
+<text x="444.0" y="423" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">TARGET DESIGN</text>
+<text x="444.0" y="452" font-size="20" font-weight="650">Offline application</text>
+<text x="444.0" y="477" font-size="20" font-weight="650">payload</text>
+<text x="444.0" y="506" font-size="17" fill="#b4c3d5">Branding assets and offline</text>
+<text x="444.0" y="529" font-size="17" fill="#b4c3d5">package dependencies</text>
+<text x="444.0" y="552" font-size="17" fill="#b4c3d5">core / database / telemetry</text>
+<text x="444.0" y="575" font-size="17" fill="#b4c3d5">/ workers / gateway images</text>
+<text x="444.0" y="598" font-size="17" fill="#b4c3d5">Optional AI metadata and</text>
+<text x="444.0" y="621" font-size="17" fill="#b4c3d5">first-boot configuration</text>
+</g>
+<g data-flow-node="integrity"><rect x="242.0" y="770" width="310" height="171" rx="10" fill="#202c3b" stroke="#b5c5d8" stroke-width="1.5"/>
+<rect x="242.0" y="782" width="4" height="147" rx="2" fill="#b5c5d8"/>
+<text x="262.0" y="794" font-size="11" letter-spacing="1.1" fill="#b5c5d8" font-weight="700">ARTIFACT</text>
+<text x="262.0" y="823" font-size="20" font-weight="650">Integrity and</text>
+<text x="262.0" y="848" font-size="20" font-weight="650">version manifests</text>
+<text x="262.0" y="877" font-size="17" fill="#b4c3d5">Recorded source, image and</text>
+<text x="262.0" y="900" font-size="17" fill="#b4c3d5">dependency provenance</text>
+</g>
+</g></svg>

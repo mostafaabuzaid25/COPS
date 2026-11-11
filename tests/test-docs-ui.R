@@ -93,6 +93,23 @@ assert(identical(heading_ids, c("sample", "first-section", "first-section-2")),
        "heading anchors must be stable, unique, and ignore fenced code")
 assert(grepl("documentation-assets/feature-overview.svg", prepared$markdown, fixed = TRUE),
        "published infographic paths must be rewritten")
+for (path in c("infographics/ai-service-container-layout.svg",
+               "../infographics/ai-service-container-layout.svg",
+               "docs/infographics/ai-service-container-layout.svg")) {
+  nested <- cops_doc_prepare_markdown(paste0("![AI layout](", path, ")"))
+  assert(grepl("](./documentation-assets/ai-service-container-layout.svg?v=",
+               nested$markdown, fixed = TRUE),
+         paste("root and nested guide diagrams must share the published asset route:", path))
+}
+asset_fixture <- tempfile("cops-doc-theme-assets-"); dir.create(asset_fixture)
+light_asset <- file.path(asset_fixture, "diagram.svg")
+dark_asset <- file.path(asset_fixture, "diagram-dark.svg")
+writeLines("light", light_asset); writeLines("dark", dark_asset)
+before_version <- cops_doc_asset_fingerprint(c(light_asset, dark_asset))
+writeLines("changed dark", dark_asset)
+assert(!identical(before_version, cops_doc_asset_fingerprint(c(light_asset, dark_asset))),
+       "changing either SVG theme must refresh the shared asset version")
+unlink(asset_fixture, recursive = TRUE)
 
 guide <- cops_docs_find("user-guide", docs)
 reader_markup <- as.character(cops_doc_reader(guide$path, guide))

@@ -54,3 +54,42 @@ Rscript --vanilla tests/test-public-docs.R
 ```
 
 The repository should contain no `.mmd` files after the change.
+
+## Documentation flowchart models
+
+`flowcharts.json` owns the nodes, labeled relationships and document references
+for the 23 native flowcharts converted from text-only images or fenced diagrams.
+The standalone renderer has no browser, Graphviz or Mermaid dependency:
+
+```bash
+python3 docs/infographics/regenerate/generate_flowcharts.py
+python3 docs/infographics/regenerate/generate_flowcharts.py --check
+python3 tests/test_docs_flowcharts.py
+```
+
+Every model produces a light SVG and a `-dark.svg` sibling at the same published
+asset path. Node text and relationship labels are preserved in accessible titles
+and descriptions. Commands and data/schema examples remain code, not diagrams.
+
+The renderer also supplies deterministic standalone paint definitions for older
+exported color figures. Those figures retain their existing geometry; grid paths
+have no fill, security groups have an explicit theme fill, and each SVG carries
+its own theme and background. They no longer depend on the interactive viewer's
+page stylesheet. The repair is idempotent and checked with `--check`.
+
+Nested engineering guides use repository-relative `../infographics/` links;
+the documentation Markdown preparation maps these to the same published static
+asset route as root-level guides. Keep both image and full-size links valid.
+
+
+## Reader cache refresh
+
+`cops_doc_prepare_markdown()` versions image and full-size URLs from the content
+of both theme siblings. `cops_docs_build_public_site()` fingerprints renderer
+source and published SVGs as well as Markdown, so a diagram-only change rebuilds
+cached public articles. Verify both boundaries after changing an asset:
+
+```bash
+Rscript --vanilla tests/test-docs-ui.R
+Rscript --vanilla tests/test-docs-asset-cache.R
+```

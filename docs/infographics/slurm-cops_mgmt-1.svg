@@ -1,20 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="224" height="274" viewBox="0 0 224 274" role="img" aria-labelledby="title desc">
-<title id="title">&lt;COPS_MGMT&gt;</title>
-<desc id="desc">ASCII diagram: &lt;COPS_MGMT&gt;</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#000000" xml:space="preserve">
-<tspan x="20" dy="0">&lt;COPS_MGMT&gt;</tspan>
-<tspan x="20" dy="18">    |</tspan>
-<tspan x="20" dy="18">    | HTTP GET /slurm</tspan>
-<tspan x="20" dy="18">    v</tspan>
-<tspan x="20" dy="18">Slurm head :3835</tspan>
-<tspan x="20" dy="18">    |</tspan>
-<tspan x="20" dy="18">    v</tspan>
-<tspan x="20" dy="18">cops-exporter</tspan>
-<tspan x="20" dy="18">    |</tspan>
-<tspan x="20" dy="18">    +--&gt; local sinfo</tspan>
-<tspan x="20" dy="18">    +--&gt; local scontrol</tspan>
-<tspan x="20" dy="18">    +--&gt; local squeue</tspan>
-<tspan x="20" dy="18">    +--&gt; local sacct</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1002" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="slurm-cops_mgmt-1">
+<title id="title">Scheduler acquisition</title>
+<desc id="desc">Slurm commands execute on the configured scheduler host, not through a remote shell.. COPS management: Resolve configured cluster and agent endpoint. Head-node Target Agent: GET /slurm over verified HTTPS / mTLS. Local Slurm CLI: sinfo / scontrol / squeue / sacct. Scheduler evidence: Normalized state, jobs, partitions and resources. COPS management → Head-node Target Agent. Head-node Target Agent → Local Slurm CLI. Local Slurm CLI → Scheduler evidence</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="1002" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Scheduler acquisition</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Slurm commands execute on the configured scheduler host, not</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">through a remote shell.</text>
+<path data-flow-from="mgmt" data-flow-to="agent" d="M 315.0 267 V 321.0 H 315.0 V 375" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="agent" data-flow-to="cli" d="M 315.0 498 V 552.0 H 315.0 V 606" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="cli" data-flow-to="result" d="M 315.0 729 V 783.0 H 315.0 V 837" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="mgmt"><rect x="60.0" y="144" width="510" height="123" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="99" rx="2" fill="#6941b5"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">COPS management</text>
+<text x="80.0" y="226" font-size="17" fill="#4f6278">Resolve configured cluster and agent endpoint</text>
+</g>
+<g data-flow-node="agent"><rect x="60.0" y="375" width="510" height="123" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="387" width="4" height="99" rx="2" fill="#08758c"/>
+<text x="80.0" y="399" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="428" font-size="20" font-weight="650">Head-node Target Agent</text>
+<text x="80.0" y="457" font-size="17" fill="#4f6278">GET /slurm over verified HTTPS / mTLS</text>
+</g>
+<g data-flow-node="cli"><rect x="60.0" y="606" width="510" height="123" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="618" width="4" height="99" rx="2" fill="#08758c"/>
+<text x="80.0" y="630" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="659" font-size="20" font-weight="650">Local Slurm CLI</text>
+<text x="80.0" y="688" font-size="17" fill="#4f6278">sinfo / scontrol / squeue / sacct</text>
+</g>
+<g data-flow-node="result"><rect x="60.0" y="837" width="510" height="123" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="849" width="4" height="99" rx="2" fill="#137653"/>
+<text x="80.0" y="861" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="890" font-size="20" font-weight="650">Scheduler evidence</text>
+<text x="80.0" y="919" font-size="17" fill="#4f6278">Normalized state, jobs, partitions and resources</text>
+</g>
+</g></svg>

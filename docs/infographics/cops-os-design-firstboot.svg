@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 2619" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="cops-os-design-firstboot">
+<title id="title">Target first-boot lifecycle</title>
+<desc id="desc">Product specification, not deployed proof. Implemented controller deliberately checks network before storage.. UNCONFIGURED: No completed initialization. HOST_READY: Host checks complete. STORAGE_READY: Storage readiness checked. NETWORK_READY: Network readiness checked. DATABASE_READY: Database readiness checked. TELEMETRY_READY: Telemetry readiness checked. WORKERS_READY: Worker readiness checked. CORE_READY: Core readiness checked. GATEWAY_READY: Gateway readiness checked. SETUP_REQUIRED: Operator wizard completion required. READY: Affirmative final readiness. UNCONFIGURED → HOST_READY. HOST_READY → STORAGE_READY. STORAGE_READY → NETWORK_READY. NETWORK_READY → DATABASE_READY. DATABASE_READY → TELEMETRY_READY. TELEMETRY_READY → WORKERS_READY. WORKERS_READY → CORE_READY. CORE_READY → GATEWAY_READY. GATEWAY_READY → SETUP_REQUIRED. SETUP_REQUIRED → READY</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="2619" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Target first-boot lifecycle</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Product specification, not deployed proof. Implemented</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">controller deliberately checks network before storage.</text>
+<path data-flow-from="0" data-flow-to="1" d="M 315.0 267 V 321.0 H 315.0 V 375" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="1" data-flow-to="2" d="M 315.0 498 V 552.0 H 315.0 V 606" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="2" data-flow-to="3" d="M 315.0 729 V 783.0 H 315.0 V 837" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="3" data-flow-to="4" d="M 315.0 960 V 1014.0 H 315.0 V 1068" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="4" data-flow-to="5" d="M 315.0 1191 V 1245.0 H 315.0 V 1299" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="5" data-flow-to="6" d="M 315.0 1422 V 1476.0 H 315.0 V 1530" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="6" data-flow-to="7" d="M 315.0 1653 V 1707.0 H 315.0 V 1761" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="7" data-flow-to="8" d="M 315.0 1884 V 1938.0 H 315.0 V 1992" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="8" data-flow-to="9" d="M 315.0 2115 V 2169.0 H 315.0 V 2223" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="9" data-flow-to="10" d="M 315.0 2346 V 2400.0 H 315.0 V 2454" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="0"><rect x="60.0" y="144" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">UNCONFIGURED</text>
+<text x="80.0" y="226" font-size="17" fill="#4f6278">No completed initialization</text>
+</g>
+<g data-flow-node="1"><rect x="60.0" y="375" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="387" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="399" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="428" font-size="20" font-weight="650">HOST_READY</text>
+<text x="80.0" y="457" font-size="17" fill="#4f6278">Host checks complete</text>
+</g>
+<g data-flow-node="2"><rect x="60.0" y="606" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="618" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="630" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="659" font-size="20" font-weight="650">STORAGE_READY</text>
+<text x="80.0" y="688" font-size="17" fill="#4f6278">Storage readiness checked</text>
+</g>
+<g data-flow-node="3"><rect x="60.0" y="837" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="849" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="861" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="890" font-size="20" font-weight="650">NETWORK_READY</text>
+<text x="80.0" y="919" font-size="17" fill="#4f6278">Network readiness checked</text>
+</g>
+<g data-flow-node="4"><rect x="60.0" y="1068" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="1080" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="1092" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="1121" font-size="20" font-weight="650">DATABASE_READY</text>
+<text x="80.0" y="1150" font-size="17" fill="#4f6278">Database readiness checked</text>
+</g>
+<g data-flow-node="5"><rect x="60.0" y="1299" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="1311" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="1323" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="1352" font-size="20" font-weight="650">TELEMETRY_READY</text>
+<text x="80.0" y="1381" font-size="17" fill="#4f6278">Telemetry readiness checked</text>
+</g>
+<g data-flow-node="6"><rect x="60.0" y="1530" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="1542" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="1554" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="1583" font-size="20" font-weight="650">WORKERS_READY</text>
+<text x="80.0" y="1612" font-size="17" fill="#4f6278">Worker readiness checked</text>
+</g>
+<g data-flow-node="7"><rect x="60.0" y="1761" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="1773" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="1785" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="1814" font-size="20" font-weight="650">CORE_READY</text>
+<text x="80.0" y="1843" font-size="17" fill="#4f6278">Core readiness checked</text>
+</g>
+<g data-flow-node="8"><rect x="60.0" y="1992" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="2004" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="2016" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="2045" font-size="20" font-weight="650">GATEWAY_READY</text>
+<text x="80.0" y="2074" font-size="17" fill="#4f6278">Gateway readiness checked</text>
+</g>
+<g data-flow-node="9"><rect x="60.0" y="2223" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="2235" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="2247" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="2276" font-size="20" font-weight="650">SETUP_REQUIRED</text>
+<text x="80.0" y="2305" font-size="17" fill="#4f6278">Operator wizard completion required</text>
+</g>
+<g data-flow-node="10"><rect x="60.0" y="2454" width="510" height="123" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="2466" width="4" height="99" rx="2" fill="#137653"/>
+<text x="80.0" y="2478" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="2507" font-size="20" font-weight="650">READY</text>
+<text x="80.0" y="2536" font-size="17" fill="#4f6278">Affirmative final readiness</text>
+</g>
+</g></svg>

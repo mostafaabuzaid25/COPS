@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1440" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="inventory-placement-authority">
+<title id="title">Canonical placement write and export</title>
+<desc id="desc">Database truth survives an export failure; the durable outbox remains retryable.. Operator placement write: cops_inventory_mutate(); R/inventory_live_sync.R. Canonical mutation funnel: Lock → DB frame → caller mutation; Expected values, identity, validation and RU overlap. One committed transaction: rack_placements joined to assets: placement truth; History + csv_sync_events outbox row. cops_inventory_rows_refresh(): inventory_rows: rebuilt projection; DELETE + INSERT in one transaction; never torn/empty. Controlled CSV export: cops_csv_sync_process() → cops_racks_csv_export(); racks.csv: hostname,KH,RU,H; Atomic temp + rename; pending/failed outbox retries. Operator placement write → Canonical mutation funnel. Canonical mutation funnel → One committed transaction. One committed transaction → cops_inventory_rows_refresh(). cops_inventory_rows_refresh() → Controlled CSV export</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="1440" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Canonical placement write and export</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Database truth survives an export failure; the durable outbox</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">remains retryable.</text>
+<path data-flow-from="intent" data-flow-to="validate" d="M 315.0 290 V 344.0 H 315.0 V 398" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="validate" data-flow-to="transaction" d="M 315.0 567 V 621.0 H 315.0 V 675" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="transaction" data-flow-to="projection" d="M 315.0 821 V 875.0 H 315.0 V 929" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="projection" data-flow-to="export" d="M 315.0 1098 V 1152.0 H 315.0 V 1206" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="intent"><rect x="60.0" y="144" width="510" height="146" rx="10" fill="#fff0f2" stroke="#ac3457" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="122" rx="2" fill="#ac3457"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#ac3457" font-weight="700">CONTROL</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">Operator placement write</text>
+<text x="80.0" y="226" font-size="17" fill="#4f6278">cops_inventory_mutate()</text>
+<text x="80.0" y="249" font-size="17" fill="#4f6278">R/inventory_live_sync.R</text>
+</g>
+<g data-flow-node="validate"><rect x="60.0" y="398" width="510" height="169" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="410" width="4" height="145" rx="2" fill="#6941b5"/>
+<text x="80.0" y="422" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="451" font-size="20" font-weight="650">Canonical mutation funnel</text>
+<text x="80.0" y="480" font-size="17" fill="#4f6278">Lock → DB frame → caller mutation</text>
+<text x="80.0" y="503" font-size="17" fill="#4f6278">Expected values, identity, validation and RU</text>
+<text x="80.0" y="526" font-size="17" fill="#4f6278">overlap</text>
+</g>
+<g data-flow-node="transaction"><rect x="60.0" y="675" width="510" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="687" width="4" height="122" rx="2" fill="#137653"/>
+<text x="80.0" y="699" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="728" font-size="20" font-weight="650">One committed transaction</text>
+<text x="80.0" y="757" font-size="17" fill="#4f6278">rack_placements joined to assets: placement truth</text>
+<text x="80.0" y="780" font-size="17" fill="#4f6278">History + csv_sync_events outbox row</text>
+</g>
+<g data-flow-node="projection"><rect x="60.0" y="929" width="510" height="169" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="941" width="4" height="145" rx="2" fill="#137653"/>
+<text x="80.0" y="953" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="982" font-size="20" font-weight="650">cops_inventory_rows_refresh()</text>
+<text x="80.0" y="1011" font-size="17" fill="#4f6278">inventory_rows: rebuilt projection</text>
+<text x="80.0" y="1034" font-size="17" fill="#4f6278">DELETE + INSERT in one transaction; never</text>
+<text x="80.0" y="1057" font-size="17" fill="#4f6278">torn/empty</text>
+</g>
+<g data-flow-node="export"><rect x="60.0" y="1206" width="510" height="192" rx="10" fill="#edf1f6" stroke="#54657a" stroke-width="1.5"/>
+<rect x="60.0" y="1218" width="4" height="168" rx="2" fill="#54657a"/>
+<text x="80.0" y="1230" font-size="11" letter-spacing="1.1" fill="#54657a" font-weight="700">ARTIFACT</text>
+<text x="80.0" y="1259" font-size="20" font-weight="650">Controlled CSV export</text>
+<text x="80.0" y="1288" font-size="17" fill="#4f6278">cops_csv_sync_process() → cops_racks_csv_export()</text>
+<text x="80.0" y="1311" font-size="17" fill="#4f6278">racks.csv: hostname,KH,RU,H</text>
+<text x="80.0" y="1334" font-size="17" fill="#4f6278">Atomic temp + rename; pending/failed outbox</text>
+<text x="80.0" y="1357" font-size="17" fill="#4f6278">retries</text>
+</g>
+</g></svg>

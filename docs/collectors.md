@@ -106,10 +106,9 @@ credential profiles, and execs FreeIPMI read-only ops
 (`bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`,
 `ipmi-dcmi`, `ipmipower --stat`) over remote IPMI 2.0 LAN:
 
-```text
-cops_oob_collect_fleet → cops_bmc_binding → credential profile
-                      → cops_freeipmi_exec → BMC (LAN_2_0)
-```
+![Out-of-band read acquisition](infographics/collectors-oob-read-path.svg)
+
+[Open full-size flowchart](infographics/collectors-oob-read-path.svg)
 
 The agent's SEL read/clear and hardware power endpoints are retired —
 they return honest `unsupported`/404.  On the node, `HardwareCollector`

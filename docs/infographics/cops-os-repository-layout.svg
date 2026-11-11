@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1050" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="cops-os-repository-layout">
+<title id="title">Target appliance repository organization</title>
+<desc id="desc">Product specification hierarchy; actual implementation paths may differ.. cops-os/: Appliance integration alongside the primary application. Upstream + installer: upstream/: sources.lock, patches, compatibility; installer/: boot, branding, answer-files, recovery. First boot + services: firstboot/: orchestrator, state-machine, systemd; containers/: core, database, telemetry, workers, ai, gateway. Integration and operations: integrations/proxmox/; host-broker/; storage/; networking/; cluster/; ui-branding/; wizard/; security/; upgrade/; backup/; release/. Verification: tests/: unit, integration, ISO, installation; Security, recovery and HA acceptance. cops-os/ → Upstream + installer. cops-os/ → First boot + services. cops-os/ → Integration and operations. cops-os/ → Verification</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="794" height="1050" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Target appliance repository organization</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Product specification hierarchy; actual implementation paths may differ.</text>
+<path data-flow-from="root" data-flow-to="upstream" d="M 397.0 289 V 343.0 H 215.0 V 397" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="root" data-flow-to="services" d="M 397.0 289 V 343.0 H 579.0 V 397" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="root" data-flow-to="integration" d="M 242.0 204.5 H 28 V 876.5 H 60.0" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="root" data-flow-to="tests" d="M 552.0 204.5 H 766 V 841.0 H 734.0" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="root"><rect x="242.0" y="120" width="310" height="169" rx="10" fill="#edf1f6" stroke="#54657a" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="145" rx="2" fill="#54657a"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#54657a" font-weight="700">ARTIFACT</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">cops-os/</text>
+<text x="262.0" y="202" font-size="17" fill="#4f6278">Appliance integration</text>
+<text x="262.0" y="225" font-size="17" fill="#4f6278">alongside the primary</text>
+<text x="262.0" y="248" font-size="17" fill="#4f6278">application</text>
+</g>
+<g data-flow-node="upstream"><rect x="60.0" y="397" width="310" height="192" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="409" width="4" height="168" rx="2" fill="#6941b5"/>
+<text x="80.0" y="421" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="450" font-size="20" font-weight="650">Upstream + installer</text>
+<text x="80.0" y="479" font-size="17" fill="#4f6278">upstream/: sources.lock,</text>
+<text x="80.0" y="502" font-size="17" fill="#4f6278">patches, compatibility</text>
+<text x="80.0" y="525" font-size="17" fill="#4f6278">installer/: boot, branding,</text>
+<text x="80.0" y="548" font-size="17" fill="#4f6278">answer-files, recovery</text>
+</g>
+<g data-flow-node="services"><rect x="424.0" y="397" width="310" height="240" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="409" width="4" height="216" rx="2" fill="#6941b5"/>
+<text x="444.0" y="421" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">TARGET DESIGN</text>
+<text x="444.0" y="450" font-size="20" font-weight="650">First boot +</text>
+<text x="444.0" y="475" font-size="20" font-weight="650">services</text>
+<text x="444.0" y="504" font-size="17" fill="#4f6278">firstboot/: orchestrator,</text>
+<text x="444.0" y="527" font-size="17" fill="#4f6278">state-machine, systemd</text>
+<text x="444.0" y="550" font-size="17" fill="#4f6278">containers/: core, database,</text>
+<text x="444.0" y="573" font-size="17" fill="#4f6278">telemetry, workers, ai,</text>
+<text x="444.0" y="596" font-size="17" fill="#4f6278">gateway</text>
+</g>
+<g data-flow-node="integration"><rect x="60.0" y="745" width="310" height="263" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="757" width="4" height="239" rx="2" fill="#6941b5"/>
+<text x="80.0" y="769" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="798" font-size="20" font-weight="650">Integration and</text>
+<text x="80.0" y="823" font-size="20" font-weight="650">operations</text>
+<text x="80.0" y="852" font-size="17" fill="#4f6278">integrations/proxmox/;</text>
+<text x="80.0" y="875" font-size="17" fill="#4f6278">host-broker/</text>
+<text x="80.0" y="898" font-size="17" fill="#4f6278">storage/; networking/;</text>
+<text x="80.0" y="921" font-size="17" fill="#4f6278">cluster/; ui-branding/</text>
+<text x="80.0" y="944" font-size="17" fill="#4f6278">wizard/; security/;</text>
+<text x="80.0" y="967" font-size="17" fill="#4f6278">upgrade/; backup/; release/</text>
+</g>
+<g data-flow-node="tests"><rect x="424.0" y="745" width="310" height="192" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="757" width="4" height="168" rx="2" fill="#6941b5"/>
+<text x="444.0" y="769" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">TARGET DESIGN</text>
+<text x="444.0" y="798" font-size="20" font-weight="650">Verification</text>
+<text x="444.0" y="827" font-size="17" fill="#4f6278">tests/: unit, integration,</text>
+<text x="444.0" y="850" font-size="17" fill="#4f6278">ISO, installation</text>
+<text x="444.0" y="873" font-size="17" fill="#4f6278">Security, recovery and HA</text>
+<text x="444.0" y="896" font-size="17" fill="#4f6278">acceptance</text>
+</g>
+</g></svg>

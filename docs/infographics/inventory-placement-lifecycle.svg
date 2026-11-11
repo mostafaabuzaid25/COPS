@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 909" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="inventory-placement-lifecycle">
+<title id="title">Placement and asset lifecycle</title>
+<desc id="desc">Placement is operator-owned; parked assets never auto-resurrect or export.. Discovered: Enrollment / heartbeat creates an unplaced asset; No rack_placements row. Commissioned: Operator commission / import / edit applies rack + RU; Canonical rack_placements row. Decommissioned: Explicit decommission / retire; retired / merged are parked synonyms; Never exported, auto-placed or resurrected by frame writes. Discovered → Commissioned: Apply rack / RU. Commissioned → Discovered: Placement removed; live agent stays discovered. Commissioned → Decommissioned: Decommission / retire. Decommissioned → Discovered: cops_asset_recommission only</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="909" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Placement and asset lifecycle</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Placement is operator-owned; parked assets never auto-resurrect</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">or export.</text>
+<path data-flow-from="discovered" data-flow-to="commissioned" d="M 315.0 290 V 344.0 H 315.0 V 398" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<title>Apply rack / RU</title>
+<rect x="241.25" y="316.0" width="147.5" height="26" rx="5" fill="#f3f7fb"/>
+<text x="315.0" y="334.0" text-anchor="middle" font-size="15" fill="#4f6278">Apply rack / RU</text>
+<path data-flow-from="commissioned" data-flow-to="discovered" d="M 60.0 482.5 H 28 V 217.0 H 60.0" fill="none" stroke="#53677f" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow)"/>
+<title>Placement removed; live agent stays discovered</title>
+<g transform="rotate(-90 28 349.75)"><rect x="-89.65" y="328.75" width="235.3" height="42" rx="4" fill="#f3f7fb"/>
+<text x="28" y="344.75" text-anchor="middle" font-size="14" fill="#4f6278">Placement removed; live agent</text>
+<text x="28" y="362.75" text-anchor="middle" font-size="14" fill="#4f6278">stays discovered</text>
+</g>
+<path data-flow-from="commissioned" data-flow-to="parked" d="M 315.0 567 V 621.0 H 315.0 V 675" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<title>Decommission / retire</title>
+<rect x="215.75" y="593.0" width="198.5" height="26" rx="5" fill="#f3f7fb"/>
+<text x="315.0" y="611.0" text-anchor="middle" font-size="15" fill="#4f6278">Decommission / retire</text>
+<path data-flow-from="parked" data-flow-to="discovered" d="M 570.0 771.0 H 602 V 217.0 H 570.0" fill="none" stroke="#53677f" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow)"/>
+<title>cops_asset_recommission only</title>
+<g transform="rotate(-90 602 494.0)"><rect x="488.2" y="482.0" width="227.6" height="24" rx="4" fill="#f3f7fb"/>
+<text x="602" y="498.0" text-anchor="middle" font-size="14" fill="#4f6278">cops_asset_recommission only</text>
+</g>
+<g data-flow-node="discovered"><rect x="60.0" y="144" width="510" height="146" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="122" rx="2" fill="#2463d8"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">STATE</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">Discovered</text>
+<text x="80.0" y="226" font-size="17" fill="#4f6278">Enrollment / heartbeat creates an unplaced asset</text>
+<text x="80.0" y="249" font-size="17" fill="#4f6278">No rack_placements row</text>
+</g>
+<g data-flow-node="commissioned"><rect x="60.0" y="398" width="510" height="169" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="410" width="4" height="145" rx="2" fill="#137653"/>
+<text x="80.0" y="422" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="451" font-size="20" font-weight="650">Commissioned</text>
+<text x="80.0" y="480" font-size="17" fill="#4f6278">Operator commission / import / edit applies rack +</text>
+<text x="80.0" y="503" font-size="17" fill="#4f6278">RU</text>
+<text x="80.0" y="526" font-size="17" fill="#4f6278">Canonical rack_placements row</text>
+</g>
+<g data-flow-node="parked"><rect x="60.0" y="675" width="510" height="192" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="60.0" y="687" width="4" height="168" rx="2" fill="#946200"/>
+<text x="80.0" y="699" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">PARKED</text>
+<text x="80.0" y="728" font-size="20" font-weight="650">Decommissioned</text>
+<text x="80.0" y="757" font-size="17" fill="#4f6278">Explicit decommission / retire</text>
+<text x="80.0" y="780" font-size="17" fill="#4f6278">retired / merged are parked synonyms</text>
+<text x="80.0" y="803" font-size="17" fill="#4f6278">Never exported, auto-placed or resurrected by</text>
+<text x="80.0" y="826" font-size="17" fill="#4f6278">frame writes</text>
+</g>
+</g></svg>

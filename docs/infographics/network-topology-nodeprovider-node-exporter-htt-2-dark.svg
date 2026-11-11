@@ -1,11 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="552" height="112" viewBox="0 0 552 112" role="img" aria-labelledby="title desc">
-<title id="title">NodeProvider  -&gt; node exporter HTTP</title>
-<desc id="desc">ASCII diagram: NodeProvider  -&gt; node exporter HTTP</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
-<tspan x="20" dy="0">NodeProvider  -&gt; node exporter HTTP</tspan>
-<tspan x="20" dy="18">HardwareProvider -&gt; node agent /api/v1/hardware/* (OS-native)</tspan>
-<tspan x="20" dy="18">SlurmProvider -&gt; head exporter HTTP</tspan>
-<tspan x="20" dy="18">SnmpProvider  -&gt; switches / PDUs / UPSs / environment</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1004" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="network-topology-nodeprovider-node-exporter-htt-2">
+<title id="title">Provider model for network context</title>
+<desc id="desc">Independent evidence providers retain their own source, freshness and availability.. COPS management services: Configured application / collector runtime. NodeProvider: Verified HTTPS / mTLS to Target Agent; Local OS, GPU and OS-native hardware; /api/v1/hardware/*: OS-native only. SlurmProvider: Verified HTTPS / mTLS to configured head agent; Local scheduler commands. BMC / HardwareProvider: Management-side FreeIPMI over remote IPMI 2.0 LAN; Bound endpoint + credential profile. SnmpProvider: Read-only management-side SNMP; Switches / PDUs / UPSs / environment. COPS management services → NodeProvider. COPS management services → SlurmProvider. COPS management services → BMC / HardwareProvider. COPS management services → SnmpProvider</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="794" height="1004" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Provider model for network context</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Independent evidence providers retain their own source, freshness and availability.</text>
+<path data-flow-from="management" data-flow-to="node" d="M 397.0 291 V 345.0 H 215.0 V 399" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="management" data-flow-to="slurm" d="M 397.0 291 V 345.0 H 579.0 V 399" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="management" data-flow-to="bmc" d="M 242.0 205.5 H 28 V 853.5 H 60.0" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="management" data-flow-to="snmp" d="M 552.0 205.5 H 766 V 841.0 H 734.0" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="management"><rect x="242.0" y="120" width="310" height="171" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="147" rx="2" fill="#c3a3ff"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">COPS management</text>
+<text x="262.0" y="198" font-size="20" font-weight="650">services</text>
+<text x="262.0" y="227" font-size="17" fill="#b4c3d5">Configured application /</text>
+<text x="262.0" y="250" font-size="17" fill="#b4c3d5">collector runtime</text>
+</g>
+<g data-flow-node="node"><rect x="60.0" y="399" width="310" height="238" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="411" width="4" height="214" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="423" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="452" font-size="20" font-weight="650">NodeProvider</text>
+<text x="80.0" y="481" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS to</text>
+<text x="80.0" y="504" font-size="17" fill="#b4c3d5">Target Agent</text>
+<text x="80.0" y="527" font-size="17" fill="#b4c3d5">Local OS, GPU and OS-native</text>
+<text x="80.0" y="550" font-size="17" fill="#b4c3d5">hardware</text>
+<text x="80.0" y="573" font-size="17" fill="#b4c3d5">/api/v1/hardware/*:</text>
+<text x="80.0" y="596" font-size="17" fill="#b4c3d5">OS-native only</text>
+</g>
+<g data-flow-node="slurm"><rect x="424.0" y="399" width="310" height="169" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="424.0" y="411" width="4" height="145" rx="2" fill="#69d5e9"/>
+<text x="444.0" y="423" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="444.0" y="452" font-size="20" font-weight="650">SlurmProvider</text>
+<text x="444.0" y="481" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS to</text>
+<text x="444.0" y="504" font-size="17" fill="#b4c3d5">configured head agent</text>
+<text x="444.0" y="527" font-size="17" fill="#b4c3d5">Local scheduler commands</text>
+</g>
+<g data-flow-node="bmc"><rect x="60.0" y="745" width="310" height="217" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="60.0" y="757" width="4" height="193" rx="2" fill="#edc667"/>
+<text x="80.0" y="769" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="80.0" y="798" font-size="20" font-weight="650">BMC /</text>
+<text x="80.0" y="823" font-size="20" font-weight="650">HardwareProvider</text>
+<text x="80.0" y="852" font-size="17" fill="#b4c3d5">Management-side FreeIPMI</text>
+<text x="80.0" y="875" font-size="17" fill="#b4c3d5">over remote IPMI 2.0 LAN</text>
+<text x="80.0" y="898" font-size="17" fill="#b4c3d5">Bound endpoint + credential</text>
+<text x="80.0" y="921" font-size="17" fill="#b4c3d5">profile</text>
+</g>
+<g data-flow-node="snmp"><rect x="424.0" y="745" width="310" height="192" rx="10" fill="#3a2e14" stroke="#edc667" stroke-width="1.5"/>
+<rect x="424.0" y="757" width="4" height="168" rx="2" fill="#edc667"/>
+<text x="444.0" y="769" font-size="11" letter-spacing="1.1" fill="#edc667" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="798" font-size="20" font-weight="650">SnmpProvider</text>
+<text x="444.0" y="827" font-size="17" fill="#b4c3d5">Read-only management-side</text>
+<text x="444.0" y="850" font-size="17" fill="#b4c3d5">SNMP</text>
+<text x="444.0" y="873" font-size="17" fill="#b4c3d5">Switches / PDUs / UPSs /</text>
+<text x="444.0" y="896" font-size="17" fill="#b4c3d5">environment</text>
+</g>
+</g></svg>

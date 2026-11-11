@@ -2427,3 +2427,62 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   PARTIALLY VERIFIED; NOT DEPLOYED / URL DELIVERY BLOCKED pending separately
   authorized publication. No service/node operation, commit, push or branch.
   Documentation/test/runtime ownership released; changes remain uncommitted.
+
+## 2026-11-10 — Operator-authorized documentation publication
+
+- Follow-up “go ahead” authorized publishing commit `a2eccad4`; clean main,
+  37/37 source files matched the prior tested manifest. No new commit/push.
+- Published 30 scoped documentation/reader files through the existing
+  cops-mgm1 → pct push → CT 100 /opt/COPS path, after exact baseline checks and
+  a rollback backup. Restarted ONLY `cops-app.service`, in a separate command.
+- Added the previously missing, tested CHANGELOG.md as file 31 and rebuilt the
+  curated public docs with the existing publisher, without another restart.
+- Live evidence: 31/31 source hashes; 39 public guides; TLS-verified index/two
+  guides/CSS/SVG; served HTML equals Core publisher artifact; CSS/SVG equal
+  tested source; valid anonymous WebSocket HTTP 101/accept handshake.
+- Native Chromium smoke remains NOT VERIFIED (site CA trust missing; private
+  profile import unsuccessful). No existing authorized production login session
+  was available. TLS was never bypassed; curl explicitly trusted the public
+  server certificate obtained through existing strictly verified SSH hops.
+- Full application browser/Config and local sanity limits from the source phase
+  remain open. No locale, proxy, credentials, databases, agents or node changes.
+- Rollback: CT 100 `/var/backups/cops-docpub/cops-docpub-a2eccad4-20261110T203558Z/`
+  contains previous.tar.gz + receipt.json with exact before/added file lists.
+  Own host/container staging files were cleaned; backup retained.
+- Receipt/evidence: tests/ui/results/documentation-publication-20261110/.
+  Report: docs/review/documentation-refresh-2026-11-10.md. PUBLISHED/ACTIVATED,
+  delivery PARTIALLY VERIFIED; documentation ownership released.
+
+
+## 2026-11-10 — ASCII diagrams converted and published
+
+- Converted 23 diagrams into 46 native color SVGs (13 old text-only SVG pairs,
+  ten fenced diagrams); repaired standalone paint/theme/background in 20 other
+  SVGs. Maintained stable paths and accessible detailed node/edge descriptions.
+  Seven guides use new figures/full-size links. Actual commands remain code.
+- Added reviewed JSON models + deterministic native renderer under
+  `docs/infographics/regenerate/`; all 130 published SVGs audited, no text-only
+  SVG left. `--check` verifies reproducibility and idempotent export repair.
+- Both readers handle nested guide links and theme-aware full-size links. Paired
+  content versions refresh image caches. Public build signatures also include
+  renderer/SVG content to invalidate unchanged-guide HTML after diagram edits.
+- Final isolated `documentation-flowcharts.js`: 692/692, zero console/page
+  errors, all 39 authenticated guides/both themes, affected public guides at
+  desktop/phone widths, all 66 assets standalone, actual SVG popup/theme checks.
+  Evidence: tests/ui/results/documentation-flowcharts-release-proof/.
+- Targeted docs/cache/security/diagram checks and HTTP API/authorization/report
+  regressions pass. Broader driver stopped after 37 passing assertions on the
+  existing invisible Config nav toggle; sanity 52 PASS/22 WARN/3 FAIL/4 SKIP
+  (6080, missing SNMP credentials, configured local HTTP). Full COPS green is
+  not claimed. See docs/review/documentation-flowcharts-2026-11-10.md.
+- Published authorized scoped update (77 files) to cops-mgm1 → CT 100 /opt/COPS;
+  restarted ONLY cops-app.service separately. Active process rebuilt 39 guides.
+  77/77 source hashes and 108/108 public TLS-verified HTTP artifact hashes match;
+  anonymous Shiny WebSocket upgrade/accept valid. Source base a2eccad4, dirty
+  payload fingerprint 123853d70ed9b1c8d0394245a60c7e47d66f87f9228012725a32673b0c692beb.
+- Rollback: CT 100 /var/backups/cops-docpub/cops-flowcharts-20261110T212508Z/
+  previous.tar.gz + receipt.json. Owned remote staging archives removed.
+  Publication evidence: tests/ui/results/documentation-flowchart-publication/.
+- PUBLISHED / ACTIVATED; PARTIALLY VERIFIED. Native production browser trust
+  and authenticated-session limits remain; no TLS bypass or credential/system
+  changes. No commit/push. Documentation/test ownership released after handoff.

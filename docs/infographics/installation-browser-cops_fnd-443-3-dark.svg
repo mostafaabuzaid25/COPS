@@ -1,13 +1,54 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="552" height="148" viewBox="0 0 552 148" role="img" aria-labelledby="title desc">
-<title id="title">Browser -&gt; COPS_FND:443</title>
-<desc id="desc">ASCII diagram: Browser -&gt; COPS_FND:443</desc>
-
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
-<tspan x="20" dy="0">Browser -&gt; COPS_FND:443</tspan>
-<tspan x="20" dy="18">COPS_MGMT -&gt; COPS_FND:ssh           reverse tunnel establishment</tspan>
-<tspan x="20" dy="18">COPS_MGMT -&gt; managed-node:3835      node exporter</tspan>
-<tspan x="20" dy="18">COPS_MGMT -&gt; Slurm-head:3835        Slurm exporter</tspan>
-<tspan x="20" dy="18">COPS_MGMT -&gt; managed-node:3835      agent hardware API</tspan>
-<tspan x="20" dy="18">                                    (OS-native; no BMC path)</tspan>
-</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1188" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="installation-browser-cops_fnd-443-3">
+<title id="title">Deployment network paths</title>
+<desc id="desc">The gateway is browser access; management reaches agents through separate verified APIs.. Browser: HTTPS to the configured frontend / gateway. Access layer: HTTPS termination and Shiny WebSockets; Private Core route or configured reverse tunnel. COPS application / management: Configured Core listener; no public unprotected Shiny. Managed-node agent: Verified HTTPS / mTLS; OS / GPU and OS-native hardware; no IPMI. Scheduler-head agent: Verified HTTPS / mTLS; Local Slurm CLI. Browser → Access layer. Access layer → COPS application / management. COPS application / management → Managed-node agent. COPS application / management → Scheduler-head agent</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="794" height="1188" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Deployment network paths</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">The gateway is browser access; management reaches agents through separate verified</text>
+<text x="32" y="96" font-size="17" fill="#b4c3d5">APIs.</text>
+<path data-flow-from="browser" data-flow-to="frontend" d="M 397.0 290 V 344.0 H 397.0 V 398" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="frontend" data-flow-to="core" d="M 397.0 590 V 644.0 H 397.0 V 698" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="node" d="M 397.0 869 V 923.0 H 215.0 V 977" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="head" d="M 397.0 869 V 923.0 H 579.0 V 977" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="browser"><rect x="242.0" y="144" width="310" height="146" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="242.0" y="156" width="4" height="122" rx="2" fill="#78abff"/>
+<text x="262.0" y="168" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="262.0" y="197" font-size="20" font-weight="650">Browser</text>
+<text x="262.0" y="226" font-size="17" fill="#b4c3d5">HTTPS to the configured</text>
+<text x="262.0" y="249" font-size="17" fill="#b4c3d5">frontend / gateway</text>
+</g>
+<g data-flow-node="frontend"><rect x="242.0" y="398" width="310" height="192" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="242.0" y="410" width="4" height="168" rx="2" fill="#78abff"/>
+<text x="262.0" y="422" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="262.0" y="451" font-size="20" font-weight="650">Access layer</text>
+<text x="262.0" y="480" font-size="17" fill="#b4c3d5">HTTPS termination and Shiny</text>
+<text x="262.0" y="503" font-size="17" fill="#b4c3d5">WebSockets</text>
+<text x="262.0" y="526" font-size="17" fill="#b4c3d5">Private Core route or</text>
+<text x="262.0" y="549" font-size="17" fill="#b4c3d5">configured reverse tunnel</text>
+</g>
+<g data-flow-node="core"><rect x="242.0" y="698" width="310" height="171" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="242.0" y="710" width="4" height="147" rx="2" fill="#c3a3ff"/>
+<text x="262.0" y="722" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="262.0" y="751" font-size="20" font-weight="650">COPS application /</text>
+<text x="262.0" y="776" font-size="20" font-weight="650">management</text>
+<text x="262.0" y="805" font-size="17" fill="#b4c3d5">Configured Core listener; no</text>
+<text x="262.0" y="828" font-size="17" fill="#b4c3d5">public unprotected Shiny</text>
+</g>
+<g data-flow-node="node"><rect x="60.0" y="977" width="310" height="169" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="60.0" y="989" width="4" height="145" rx="2" fill="#69d5e9"/>
+<text x="80.0" y="1001" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="1030" font-size="20" font-weight="650">Managed-node agent</text>
+<text x="80.0" y="1059" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS</text>
+<text x="80.0" y="1082" font-size="17" fill="#b4c3d5">OS / GPU and OS-native</text>
+<text x="80.0" y="1105" font-size="17" fill="#b4c3d5">hardware; no IPMI</text>
+</g>
+<g data-flow-node="head"><rect x="424.0" y="977" width="310" height="146" rx="10" fill="#113540" stroke="#69d5e9" stroke-width="1.5"/>
+<rect x="424.0" y="989" width="4" height="122" rx="2" fill="#69d5e9"/>
+<text x="444.0" y="1001" font-size="11" letter-spacing="1.1" fill="#69d5e9" font-weight="700">LOCAL NODE</text>
+<text x="444.0" y="1030" font-size="20" font-weight="650">Scheduler-head agent</text>
+<text x="444.0" y="1059" font-size="17" fill="#b4c3d5">Verified HTTPS / mTLS</text>
+<text x="444.0" y="1082" font-size="17" fill="#b4c3d5">Local Slurm CLI</text>
+</g>
+</g></svg>

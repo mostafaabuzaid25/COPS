@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 794" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="backend-request-routing">
+<title id="title">Same-origin browser request routing</title>
+<desc id="desc">Shiny dispatches REST reads to the API handler and page requests to the application.. Browser: Same-origin fetch. Shiny ui(req): Route request by path. /api/v1/*: cops_http_api(); JSON httpResponse. Other paths: Normal application page; HTML response. Browser → Shiny ui(req). Shiny ui(req) → /api/v1/*. Shiny ui(req) → Other paths</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="794" height="794" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Same-origin browser request routing</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Shiny dispatches REST reads to the API handler and page requests to the</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">application.</text>
+<path data-flow-from="browser" data-flow-to="dispatch" d="M 397.0 267 V 321.0 H 397.0 V 375" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="dispatch" data-flow-to="api" d="M 397.0 498 V 552.0 H 215.0 V 606" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="dispatch" data-flow-to="page" d="M 397.0 498 V 552.0 H 579.0 V 606" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="browser"><rect x="242.0" y="144" width="310" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="242.0" y="156" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="262.0" y="168" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="262.0" y="197" font-size="20" font-weight="650">Browser</text>
+<text x="262.0" y="226" font-size="17" fill="#4f6278">Same-origin fetch</text>
+</g>
+<g data-flow-node="dispatch"><rect x="242.0" y="375" width="310" height="123" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="242.0" y="387" width="4" height="99" rx="2" fill="#6941b5"/>
+<text x="262.0" y="399" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="262.0" y="428" font-size="20" font-weight="650">Shiny ui(req)</text>
+<text x="262.0" y="457" font-size="17" fill="#4f6278">Route request by path</text>
+</g>
+<g data-flow-node="api"><rect x="60.0" y="606" width="310" height="146" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="618" width="4" height="122" rx="2" fill="#6941b5"/>
+<text x="80.0" y="630" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="659" font-size="20" font-weight="650">/api/v1/*</text>
+<text x="80.0" y="688" font-size="17" fill="#4f6278">cops_http_api()</text>
+<text x="80.0" y="711" font-size="17" fill="#4f6278">JSON httpResponse</text>
+</g>
+<g data-flow-node="page"><rect x="424.0" y="606" width="310" height="146" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="424.0" y="618" width="4" height="122" rx="2" fill="#2463d8"/>
+<text x="444.0" y="630" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="444.0" y="659" font-size="20" font-weight="650">Other paths</text>
+<text x="444.0" y="688" font-size="17" fill="#4f6278">Normal application page</text>
+<text x="444.0" y="711" font-size="17" fill="#4f6278">HTML response</text>
+</g>
+</g></svg>
