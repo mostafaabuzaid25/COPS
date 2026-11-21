@@ -1,0 +1,35 @@
+---
+# pki_db role — site values for group pki_db (Patroni + PG16 + etcd DCS).
+# Design: architecture.md §8, high-availability.md §Patroni specifics.
+# Non-secret only — see SECRET POLICY in all.yml.
+
+etcd_version: "3.5"                   # etcd3 3.5.x series (architecture §8)
+postgresql_version: 16
+patroni_scope: pki-ca-db              # cluster name (patroni.yml.tmpl)
+patroni_namespace: /db/
+patroni_api_user: patroni
+patroni_api_port: 8008
+
+pg_port: 5432
+db_replicator_user: replicator        # usernames are non-secret
+db_rewind_user: rewind
+step_db_user: step                    # least-privilege app role
+step_db_name: step
+
+etcd_client_port: 2379
+etcd_peer_port: 2380
+etcd_metrics_port: 2381               # bound mgmt-facing per HA table
+etcd_initial_cluster_token: pki-ca-etcd
+
+# ---- secrets for this group — supply via vault, e.g. --------------------
+# vault_patroni_api_password: <password>
+# vault_pg_superuser_password: <password>     # local-socket only account
+# vault_db_replicator_password: <password>
+# vault_db_rewind_password: <password>
+# vault_step_db_password: <password>          # SAME secret as pki_ca side
+#
+# Bootstrap cert material — signed ONCE by the offline root during the
+# ceremony (intermediate-ca/README.md "bootstrap leaves"), per host in
+# vaulted host_vars (e.g. host_vars/pki-db01/vault.yml):
+# vault_etcd_node_crt / vault_etcd_node_key   # etcd peer+client mTLS
+# vault_pg_server_crt   / vault_pg_server_key # postgres transport TLS

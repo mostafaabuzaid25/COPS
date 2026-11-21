@@ -1,0 +1,26 @@
+---
+# dns role — site values for group dns (Option A only).
+# Deploy ONLY if the institution delegates a child zone or cannot host
+# the records — Option B (institutional DNS) is the recommended default
+# (docs/infrastructure/dns.md §Selection). This group's playbook is a
+# no-op target unless Option A is approved.
+# Non-secret only — see SECRET POLICY in all.yml.
+
+# APPROVAL SWITCH — uncomment ONLY after the delegation decision lands:
+# dns_enabled: true
+
+dns_zone_name: infra.cops.case.edu    # delegated child zone (placeholder)
+technitium_version: "13"              # pinned major; see technitium README
+technitium_service_name: dns          # systemd unit created by the installer
+dns_admin_port: 5380                  # admin UI/API — mgmt network ONLY
+dns_recursion_allow:                  # authoritative-only posture:
+  - 127.0.0.1/32                      # recursion limited to loopback
+dns_forwarders:                       # institutional resolvers for anything
+  - 192.168.223.207                   # outside our zone (anti-shadowing —
+  - 192.168.216.41                    # never answer case.edu ourselves)
+dns_dnssec_enabled: false             # sign ONLY after institution confirms
+                                      # DS acceptance (dns.md security req.)
+dns_peer_sync_enabled: true           # dns01 primary ↔ dns02 secondary sync
+
+# ---- secrets for this group — supply via vault, e.g. --------------------
+# vault_technitium_api_token: <token>   # /etc/technitium/api-token 0600

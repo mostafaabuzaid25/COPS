@@ -1,0 +1,15 @@
+---
+# Stage 5 — Technitium authoritative DNS pair — OPTION A ONLY.
+# Deploy this layer ONLY if delegation is approved or the institution
+# cannot host the records; Option B (institutional DNS) is the
+# recommended default — dns.md §Decision. Under Option B the dns
+# inventory group stays EMPTY and this playbook is a no-op.
+#
+#   ansible-playbook -i inventories/production playbooks/dns.yml
+
+- name: dns — authoritative pair (conditional Option A)
+  hosts: dns
+  become: true
+  roles:
+    - role: dns
+      tags: dns

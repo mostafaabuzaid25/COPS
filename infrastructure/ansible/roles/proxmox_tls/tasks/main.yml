@@ -1,0 +1,232 @@
+---
+# proxmox_tls — pveproxy cert via the supported path. Rolling is owned by
+# the PLAYBOOK (serial: 1) — a failed node stops the batch; rollback is
+# per-node `pvenode cert set` of the pair in .backup (forward-only).
+- name: Assert this is a Proxmox node (pvenode present)
+  ansible.builtin.stat:
+    path: /usr/bin/pvenode
+  register: _pvenode
+  tags: [proxmox_tls]
+
+- name: Fail when pvenode is absent
+  ansible.builtin.fail:
+    msg: >-
+      /usr/bin/pvenode not found on {{ inventory_hostname }} — the
+      proxmox_tls role only runs on Proxmox VE nodes (pveproxy :8006).
+      Cluster-internal PKI (/etc/pve/priv) is never touched.
+  when:
+    - proxmox_tls_enabled | bool
+    - not _pvenode.stat.exists
+  tags: [proxmox_tls]
+
+- name: PKI dirs (certs + rollback backup)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ proxmox_tls_dir }}",        mode: '0755'}
+    - {path: "{{ proxmox_tls_backup_dir }}", mode: '0700'}
+  when: proxmox_tls_enabled | bool
+  tags: [proxmox_tls]
+
+- name: Install verified root PEM for chain verification
+  ansible.builtin.copy:
+    content: "{{ cops_root_ca_pem }}"
+    dest: "{{ proxmox_tls_root_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - proxmox_tls_enabled | bool
+    - cops_root_ca_pem | string | length > 0
+  tags: [proxmox_tls]
+
+# ---- step-cli (acme mode needs it for issuance) -------------------------
+- name: Install step-cli — Debian/Ubuntu (PVE)
+  when:
+    - proxmox_tls_enabled | bool
+    - proxmox_tls_mode == 'acme'
+    - ansible_os_family == 'Debian'
+  block:
+    - name: Add smallstep apt signing key
+      ansible.builtin.get_url:
+        url: "{{ step_ca_apt_repo_url }}/keys/apt/step-cli-keyring.gpg"
+        dest: /usr/share/keyrings/smallstep-keyring.gpg
+        mode: '0644'
+      register: _pve_key
+      until: _pve_key is succeeded
+      retries: 3
+      delay: 5
+      tags: [proxmox_tls]
+
+    - name: Add smallstep apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/smallstep-keyring.gpg] {{ step_ca_apt_repo_url }}/apt stable main"
+        filename: smallstep
+        state: present
+        update_cache: true
+      tags: [proxmox_tls]
+
+    - name: Install step-cli (pinned series)
+      ansible.builtin.apt:
+        name: "step-cli={{ step_cli_version }}*"
+        state: present
+        update_cache: true
+      tags: [proxmox_tls]
+  tags: [proxmox_tls]
+
+# ---- leaf acquisition ----------------------------------------------------
+- name: Obtain leaf via internal ACME (step ca certificate)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['step', 'ca', 'certificate',
+          '--provisioner', proxmox_tls_provisioner,
+          '--ca-url', proxmox_tls_ca_url,
+          '--root', proxmox_tls_root_file,
+          '--force', proxmox_tls_cn]
+         + (proxmox_tls_sans | map('regex_replace', '^(.*)$', '--san=\\1') | list)
+         + [proxmox_tls_cert_file, proxmox_tls_key_file] }}
+  args:
+    creates: "{{ proxmox_tls_cert_file }}"
+  register: _pve_issued
+  changed_when: _pve_issued.rc == 0
+  when:
+    - proxmox_tls_enabled | bool
+    - proxmox_tls_mode == 'acme'
+  tags: [proxmox_tls]
+
+- name: csr mode — generate node key + CSR
+  ansible.builtin.command:
+    argv: >-
+      {{ ['openssl', 'req', '-new', '-newkey', 'rsa:3072', '-nodes',
+          '-keyout', proxmox_tls_key_file,
+          '-out', proxmox_tls_csr_file,
+          '-subj', '/CN=' ~ proxmox_tls_cn,
+          '-addext',
+          'subjectAltName=' ~ proxmox_tls_san_ext] }}
+  args:
+    creates: "{{ proxmox_tls_csr_file }}"
+  changed_when: false
+  when:
+    - proxmox_tls_enabled | bool
+    - proxmox_tls_mode == 'csr'
+  tags: [proxmox_tls]
+
+- name: csr mode — sign via JWK provisioner token (vaulted)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['step', 'ca', 'sign', proxmox_tls_csr_file,
+          proxmox_tls_cert_file,
+          '--ca-url', proxmox_tls_ca_url,
+          '--root', proxmox_tls_root_file,
+          '--token', proxmox_tls_csr_token] }}
+  register: _pve_signed
+  changed_when: _pve_signed.rc == 0
+  no_log: true                       # provisioner token on argv
+  when:
+    - proxmox_tls_enabled | bool
+    - proxmox_tls_mode == 'csr'
+    - proxmox_tls_csr_token | string | length > 0
+  tags: [proxmox_tls]
+
+- name: csr mode — install an out-of-band signed leaf
+  ansible.builtin.copy:
+    content: "{{ proxmox_tls_signed_crt }}"
+    dest: "{{ proxmox_tls_cert_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - proxmox_tls_enabled | bool
+    - proxmox_tls_mode == 'csr'
+    - proxmox_tls_csr_token | string | length == 0
+    - proxmox_tls_signed_crt | string | length > 0
+  tags: [proxmox_tls]
+
+- name: Refuse a stale candidate (<48h validity — doc requirement)
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ proxmox_tls_cert_file }}", -checkend,
+           "{{ proxmox_tls_min_valid_seconds }}"]
+  changed_when: false
+  when: proxmox_tls_enabled | bool
+  tags: [proxmox_tls]
+
+- name: Snapshot the current pveproxy pair for per-node rollback
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ proxmox_tls_backup_dir }}/{{ item | basename }}.orig"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0600'
+    force: false                   # preserve the FIRST pre-COPS pair
+  loop:
+    - "{{ proxmox_tls_pveproxy_dir }}/pveproxy-ssl.pem"
+    - "{{ proxmox_tls_pveproxy_dir }}/pveproxy-ssl.key"
+  ignore_errors: true              # first enroll: no pair exists yet
+  when: proxmox_tls_enabled | bool
+  tags: [proxmox_tls]
+
+- name: Fingerprint of cert currently served by pveproxy (if any)
+  ansible.builtin.command:
+    argv: [openssl, x509, -in,
+           "{{ proxmox_tls_pveproxy_dir }}/pveproxy-ssl.pem",
+           -noout, -fingerprint, -sha256]
+  register: _pve_current_fp
+  changed_when: false
+  failed_when: false
+  when: proxmox_tls_enabled | bool
+  tags: [proxmox_tls]
+
+- name: Fingerprint of the new candidate
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ proxmox_tls_cert_file }}",
+           -noout, -fingerprint, -sha256]
+  register: _pve_new_fp
+  changed_when: false
+  when: proxmox_tls_enabled | bool
+  tags: [proxmox_tls]
+
+- name: Install the leaf via pvenode cert set (supported interface)
+  ansible.builtin.command:
+    argv: [pvenode, cert, set, "{{ proxmox_tls_cert_file }}",
+           "{{ proxmox_tls_key_file }}", "--restart", "0"]
+  register: _pve_cert_set
+  changed_when: _pve_cert_set.rc == 0
+  when:
+    - proxmox_tls_enabled | bool
+    - >
+      (_pve_current_fp.rc | default(1)) != 0 or
+      _pve_current_fp.stdout != _pve_new_fp.stdout
+  tags: [proxmox_tls]
+
+- name: Reload pveproxy after verified install
+  ansible.builtin.systemd:
+    name: pveproxy
+    state: reloaded
+  when:
+    - proxmox_tls_enabled | bool
+    - _pve_cert_set is changed
+  tags: [proxmox_tls]
+
+- name: Verify :8006 chain + hostname against the COPS root
+  ansible.builtin.command:
+    argv:
+      - /bin/sh
+      - -c
+      - >-
+        openssl s_client -connect localhost:8006
+        -servername {{ ansible_fqdn }}
+        -verify_hostname {{ ansible_fqdn }}
+        -CAfile {{ proxmox_tls_root_file }}
+        -verify_return_error </dev/null
+  register: _pve_verify
+  changed_when: false
+  retries: 3
+  delay: 5
+  until: _pve_verify.rc == 0
+  when: proxmox_tls_enabled | bool
+  tags: [proxmox_tls]

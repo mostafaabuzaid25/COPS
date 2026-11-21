@@ -1,0 +1,127 @@
+---
+# pki_db etcd — 3-node mTLS DCS for Patroni. architecture.md §8:
+# etcd 3.5 co-located on the DB members; transport TLS uses bootstrap
+# certs signed once by the offline root (intermediate-ca/README.md),
+# then normal ACME renewal.
+- name: Install EPEL for etcd (RHEL — etcd lives in EPEL)
+  ansible.builtin.package:
+    name: epel-release
+    state: present
+  when: ansible_os_family == 'RedHat'
+  tags: [pki_db, etcd]
+
+- name: Install etcd server + client
+  ansible.builtin.package:
+    name: "{{ _etcd_pkgs }}"
+    state: present
+  vars:
+    # Ubuntu ships etcd-server/etcd-client; RHEL ships `etcd` (EPEL).
+    # Pinned-series upstream tarball is an accepted alternative — set
+    # etcd_version and adapt for air-gapped sites.
+    _etcd_pkgs: >-
+      {{ ['etcd-server', 'etcd-client'] if ansible_os_family == 'Debian'
+         else ['etcd'] }}
+  tags: [pki_db, etcd]
+
+- name: Ensure etcd system group exists (pre-package safety net)
+  ansible.builtin.group:
+    name: etcd
+    system: true
+  tags: [pki_db, etcd]
+
+- name: Ensure etcd system user exists
+  ansible.builtin.user:
+    name: etcd
+    group: etcd
+    system: true
+    home: /var/lib/etcd
+    shell: /usr/sbin/nologin
+    create_home: false
+  tags: [pki_db, etcd]
+
+- name: Ensure etcd dirs
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /var/lib/etcd,  owner: etcd, group: etcd, mode: '0700'}
+    - {path: /etc/etcd,      owner: root, group: root, mode: '0755'}
+    - {path: /etc/patroni,   owner: root, group: root, mode: '0755'}
+  tags: [pki_db, etcd]
+
+# TLS material lives under /etc/patroni/etcd-* per patroni.yml.tmpl —
+# etcd reads server/peer paths (group etcd), patroni reads client paths
+# (group postgres). One bootstrap leaf may serve all uses.
+- name: Install etcd CA + node peer/server certs
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {dest: /etc/patroni/etcd-ca.pem,      content: "{{ pki_db_etcd_ca_pem }}",    owner: root, group: root,     mode: '0644'}
+    - {dest: /etc/patroni/etcd-peer.crt,    content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: etcd,     mode: '0644'}
+    - {dest: /etc/patroni/etcd-server.crt,  content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: etcd,     mode: '0644'}
+    - {dest: /etc/patroni/etcd-client.crt,  content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: postgres, mode: '0644'}
+  tags: [pki_db, etcd]
+
+- name: Install etcd node keys (peer/server + patroni client)
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {dest: /etc/patroni/etcd-peer.key,    content: "{{ pki_db_etcd_node_key }}",  owner: root, group: etcd,     mode: '0640'}
+    - {dest: /etc/patroni/etcd-server.key,  content: "{{ pki_db_etcd_node_key }}",  owner: root, group: etcd,     mode: '0640'}
+    - {dest: /etc/patroni/etcd-client.key,  content: "{{ pki_db_etcd_node_key }}",  owner: root, group: postgres, mode: '0640'}
+  no_log: true                       # private key material
+  tags: [pki_db, etcd]
+
+- name: Render etcd environment config (mTLS peer + client)
+  ansible.builtin.template:
+    src: etcd.conf.j2
+    dest: /etc/etcd/etcd.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart etcd
+  tags: [pki_db, etcd]
+
+- name: Install hardened etcd systemd unit
+  ansible.builtin.copy:
+    src: etcd.service
+    dest: /etc/systemd/system/etcd.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify:
+    - Reload systemd
+    - Restart etcd
+  tags: [pki_db, etcd]
+
+- name: Enable and start etcd
+  ansible.builtin.systemd:
+    name: etcd
+    enabled: true
+    state: started
+  tags: [pki_db, etcd]
+
+- name: Wait for etcd member health (metrics listener — no client auth)
+  # client-cert-auth applies to :2379; the dedicated metrics listener
+  # serves /health + /metrics on loopback without client certs
+  # (HA doc health surface: etcd :2381 metrics, mgmt only).
+  ansible.builtin.uri:
+    url: "http://localhost:{{ etcd_metrics_port }}/health"
+    status_code: 200
+    timeout: 10
+  register: _etcd_health
+  until: _etcd_health.status == 200
+  retries: 12
+  delay: 5
+  tags: [pki_db, etcd]

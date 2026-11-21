@@ -1,0 +1,37 @@
+; Proposed zone for the delegated infrastructure namespace (Option A).
+; Zone name placeholder: infra.cops.case.edu — the delegated child.
+; Addresses are RFC 5737 documentation placeholders pending allocation.
+$ORIGIN infra.cops.case.edu.
+$TTL 300
+
+@       IN  SOA dns01.infra.cops.case.edu. hostmaster.case.edu. (
+                2026112101 ; serial (YYYYMMDDNN)
+                300        ; refresh
+                60         ; retry
+                604800     ; expire
+                300 )      ; negative TTL
+
+        IN  NS  dns01.infra.cops.case.edu.
+        IN  NS  dns02.infra.cops.case.edu.
+
+dns01       IN  A   192.0.2.11    ; 〈DNS01_IP〉
+dns02       IN  A   192.0.2.12    ; 〈DNS02_IP〉
+
+ca          IN  A   192.0.2.53    ; 〈VIP_CA〉   TTL 120 in production
+ca01        IN  A   192.0.2.21    ; 〈CA01_IP〉
+ca02        IN  A   192.0.2.22    ; 〈CA02_IP〉
+
+pki-db01    IN  A   192.0.2.31    ; 〈DB01_IP〉
+pki-db02    IN  A   192.0.2.32    ; 〈DB02_IP〉
+pki-db03    IN  A   192.0.2.33    ; 〈DB03_IP〉
+
+pki-lb01    IN  A   192.0.2.41    ; 〈LB01_IP〉
+pki-lb02    IN  A   192.0.2.42    ; 〈LB02_IP〉
+
+; Stable service endpoint (Option A path). Under Option B, ca.cops.case.edu
+; is a direct A record to the VIP — no CNAME needed.
+ca.cops.case.edu.   IN  CNAME   ca.infra.cops.case.edu.
+
+; DNS-01 challenge writes are dynamic updates to _acme-challenge.* under
+; this zone — allowed ONLY from the acme_dns01 role account (TSIG key or
+; Technitium scoped API token). Never a wildcard _acme-challenge write.

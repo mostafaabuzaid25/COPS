@@ -1,0 +1,24 @@
+---
+# pki_monitoring — node_exporter textfile collector for cert expiry,
+# renewal failures, and VRRP state (infrastructure/monitoring/textfile).
+pki_monitoring_textfile_dir: /var/lib/node_exporter/textfile
+  # must match node_exporter's --collector.textfile.directory; the
+  # exporter itself is deployed by the site baseline (not this role)
+pki_monitoring_libexec: /usr/local/libexec/cops-pki
+pki_monitoring_certs_file: /etc/cops-pki/watched-certs.txt
+pki_monitoring_interval: 60s          # collector cadence (every 60 s)
+
+# Cert files watched by cops_cert_check.sh (path per line). Defaults
+# cover the PKI stack; extend per host/group with enrolled service certs.
+pki_monitoring_watched_certs:
+  - /etc/step-ca/certs/root_ca.crt
+  - /etc/step-ca/certs/intermediate_ca.crt
+  - /etc/haproxy/ca-trust/cops-root-ca.pem
+  - /etc/patroni/tls/server.crt
+  - /etc/patroni/etcd-server.crt
+  - /etc/cops-pki/pveproxy-leaf.pem
+  - /etc/cops-pki/root-ca.pem
+
+# Prometheus-side wiring is a MANUAL merge — see
+# infrastructure/monitoring/prometheus/prometheus.yml.snippet and
+# rules/pki-alerts.yml. This role only produces the node-local metrics.

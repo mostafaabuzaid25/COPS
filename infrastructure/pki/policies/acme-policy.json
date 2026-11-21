@@ -1,0 +1,22 @@
+{
+  "_comment": "Issuance policy for provisioner internal-acme. Mirrored into ca.json authority.policy.x509 by the step_ca role; this file is the reviewable source of truth. deny ** is the catch-all: only the listed names may issue.",
+  "x509": {
+    "allow": {
+      "dns": [
+        "cops.case.edu",
+        "*.cops.case.edu"
+      ],
+      "ip": [],
+      "email": [],
+      "uri": []
+    },
+    "deny": {
+      "dns": ["**"],
+      "ip": [],
+      "email": [],
+      "uri": []
+    },
+    "allowWildcardNames": false,
+    "allowLiteralNames": false
+  }
+}

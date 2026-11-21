@@ -1,0 +1,40 @@
+---
+# Global non-secret constants — COPS internal PKI/DNS deployment.
+# Values are RFC 5737 placeholders matching docs/infrastructure/
+# architecture.md §3; replace at allocation time.
+#
+# SECRET POLICY: this file holds non-secret defaults ONLY. Every secret
+# is a "{{ vault_* }}" reference defined in role defaults and supplied
+# from an approved secret store (ansible-vault encrypted group_vars or an
+# external store) — never a literal here.
+
+# ---- naming / endpoints -------------------------------------------------
+infra_domain: cops.case.edu           # service namespace (architecture.md §3)
+ca_endpoint_name: ca.cops.case.edu    # stable ACME/CA endpoint → VIP
+ca_url: https://ca.cops.case.edu      # ACME clients dial this
+ca_listen_port: 443                   # step-ca + HAProxy frontend port
+
+# ---- CA endpoint VIP (keepalived on pki_lb) ------------------------------
+pki_vip_address: 192.0.2.53           # 〈VIP_CA〉 — must share an L2 segment
+                                      # between lb01/lb02, else use the DNS
+                                      # failover alternative (high-availability.md)
+pki_vip_prefixlen: 32                 # /32 → role sets ip_nonlocal_bind
+
+# ---- firewall source scopes (security-model.md §Network segmentation) ----
+managed_cidrs:                        # ACME clients / managed segments
+  - 192.0.2.0/24
+mgmt_cidrs:                           # ops access: ssh, stats, Patroni REST
+  - 198.51.100.0/24
+monitoring_cidrs:                     # prometheus scrape sources
+  - 198.51.100.90/32
+
+# ---- public ceremony artifacts (non-secret, integrity-pinned) ------------
+# cops_root_ca_pem holds the PUBLIC COPS Root CA certificate (PEM block).
+# It is not a secret, but it is integrity-critical: ca_trust / step_ca /
+# pki_lb verify it against ca_trust_expected_fingerprint before install —
+# the fingerprint arrives out-of-band from the root ceremony
+# (trust-distribution.md — never trust-on-first-use).
+cops_root_ca_pem: ""                  # e.g. "-----BEGIN CERTIFICATE-----\n…"
+ca_trust_expected_fingerprint: ""     # SHA-256 fp — openssl 'SHA256
+                                      # Fingerprint=XX:YY…' form or bare hex
+cops_intermediate_ca_pem: ""          # public intermediate cert (PEM block)

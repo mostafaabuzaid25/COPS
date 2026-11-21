@@ -1,0 +1,99 @@
+---
+# pki_lb firewall — security-model.md §Network segmentation:
+#   443        ← managed cidrs (the ACME/CA endpoint via the VIP)
+#   8404       ← mgmt cidrs only (stats)
+#   proto 112  ← VRRP between the LB peers only
+- name: Firewall — nftables (Debian/Ubuntu)
+  when: ansible_os_family == 'Debian'
+  block:
+    - name: Install nftables
+      ansible.builtin.package:
+        name: nftables
+        state: present
+      tags: [pki_lb, firewall]
+
+    - name: Ensure /etc/nftables.d include exists in nftables.conf
+      ansible.builtin.blockinfile:
+        path: /etc/nftables.conf
+        marker: '# {mark} COPS nftables include'
+        block: 'include "/etc/nftables.d/*.nft"'
+        insertafter: EOF
+        create: true
+      notify: Reload nftables
+      tags: [pki_lb, firewall]
+
+    - name: Install pki_lb nftables rules
+      ansible.builtin.template:
+        src: cops-pki-lb.nft.j2
+        dest: /etc/nftables.d/cops-pki-lb.nft
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload nftables
+      tags: [pki_lb, firewall]
+
+    - name: Enable nftables service
+      ansible.builtin.systemd:
+        name: nftables
+        enabled: true
+        state: started
+      tags: [pki_lb, firewall]
+  tags: [pki_lb, firewall]
+
+- name: Firewall — firewalld (RHEL)
+  when: ansible_os_family == 'RedHat'
+  block:
+    - name: Install + enable firewalld
+      ansible.builtin.package:
+        name: firewalld
+        state: present
+      tags: [pki_lb, firewall]
+
+    - name: Start firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        enabled: true
+        state: started
+      tags: [pki_lb, firewall]
+
+    - name: Allow CA endpoint :443 from managed cidrs
+      ansible.posix.firewalld:
+        rich_rule: "rule family=ipv4 source address={{ item }} port port={{ ca_listen_port }} protocol=tcp accept"
+        state: enabled
+        permanent: true
+        immediate: true
+      loop: "{{ managed_cidrs }}"
+      tags: [pki_lb, firewall]
+
+    - name: Allow haproxy stats :8404 from mgmt cidrs only
+      ansible.posix.firewalld:
+        rich_rule: "rule family=ipv4 source address={{ item }} port port=8404 protocol=tcp accept"
+        state: enabled
+        permanent: true
+        immediate: true
+      loop: "{{ mgmt_cidrs }}"
+      tags: [pki_lb, firewall]
+
+    - name: Allow VRRP (protocol 112) between LB peers only
+      ansible.posix.firewalld:
+        rich_rule: "rule family=ipv4 source address={{ item }} protocol value=112 accept"
+        state: enabled
+        permanent: true
+        immediate: true
+      loop: "{{ _lb_peers }}"
+      vars:
+        _lb_peers: >-
+          {{ groups['pki_lb'] | default([])
+             | map('extract', hostvars, 'ansible_host') | list
+             | difference([ansible_host]) }}
+      tags: [pki_lb, firewall]
+
+    - name: Allow ssh from management cidrs only
+      ansible.posix.firewalld:
+        rich_rule: "rule family=ipv4 source address={{ item }} service name=ssh accept"
+        state: enabled
+        permanent: true
+        immediate: true
+      loop: "{{ mgmt_cidrs }}"
+      tags: [pki_lb, firewall]
+  tags: [pki_lb, firewall]

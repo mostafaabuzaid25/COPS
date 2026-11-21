@@ -1,0 +1,21 @@
+# pki_db host firewall — security-model.md §Network segmentation.
+# Default-deny inbound; the only allows are the DB role's flows below
+# + ssh from mgmt.
+table inet cops_pki_db {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state { established, related } accept
+        ip protocol icmp accept
+        ip6 nexthdr ipv6-icmp accept
+
+        tcp dport 22 ip saddr { {{ mgmt_cidrs | join(', ') }} } accept comment "ssh — mgmt only"
+
+        # PostgreSQL: CA app (via sidecar→leader) + DB-peer replication
+        tcp dport {{ pg_port }} ip saddr { {{ ([ca01_address, ca02_address] + _fw_db_addrs) | join(', ') }} } accept comment "postgres: CA + replication"
+        # etcd client/peer: members + monitoring scrape
+        tcp dport { {{ etcd_client_port }}, {{ etcd_peer_port }} } ip saddr { {{ (_fw_db_addrs + monitoring_cidrs) | join(', ') }} } accept comment "etcd mTLS"
+        # Patroni REST: ca (sidecar /primary), lb, monitoring, members
+        tcp dport {{ patroni_api_port }} ip saddr { {{ ([ca01_address, ca02_address] + _fw_db_addrs + _fw_lb_addrs + monitoring_cidrs) | join(', ') }} } accept comment "patroni REST"
+    }
+}

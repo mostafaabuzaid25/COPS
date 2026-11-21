@@ -1,0 +1,15 @@
+# CSR config for COPS Infrastructure Issuing CA.
+# Used in the root-ceremony step 2. No secrets — safe to commit.
+[ req ]
+distinguished_name = dn
+req_extensions     = v3_req
+prompt             = no
+
+[ dn ]
+O  = CWRU
+CN = COPS Infrastructure Issuing CA
+
+[ v3_req ]
+basicConstraints = critical, CA:true, pathlen:0
+keyUsage         = critical, digitalSignature, cRLSign, cRLSign, keyCertSign
+subjectKeyIdentifier = hash

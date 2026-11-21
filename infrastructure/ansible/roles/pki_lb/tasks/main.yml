@@ -1,0 +1,100 @@
+---
+# pki_lb — HAProxy TLS-passthrough frontend for ca.cops.case.edu +
+# keepalived VIP. Terminating TLS here is rejected by design
+# (haproxy-ca.cfg header): the CA node's own cert reaches clients
+# unchanged while check-ssl verifies it — no TLS bypass.
+- name: Install haproxy + keepalived + socat
+  ansible.builtin.package:
+    name: "{{ _lb_pkgs }}"
+    state: present
+  vars:
+    _lb_pkgs: >-
+      {{ ['haproxy', 'keepalived', 'socat', 'openssl']
+         if ansible_os_family == 'Debian'
+         else ['haproxy', 'keepalived', 'socat', 'openssl'] }}
+  tags: [pki_lb]
+
+- name: Assert haproxy meets the 2.8 LTS floor
+  ansible.builtin.command: haproxy -v
+  register: _haproxy_v
+  changed_when: false
+  tags: [pki_lb]
+
+- name: Check haproxy version floor
+  ansible.builtin.assert:
+    that:
+      - _haproxy_v.stdout is regex('([2-9]\\.[89]|[3-9]\\.|\\d{2,}\\.)')
+    fail_msg: >-
+      haproxy "{{ _haproxy_v.stdout }}" is below the 2.8 LTS floor —
+      architecture.md §9 requires ≥2.8
+  tags: [pki_lb]
+
+- name: Create haproxy ca-trust dir
+  ansible.builtin.file:
+    path: /etc/haproxy/ca-trust
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  tags: [pki_lb]
+
+- name: Install verified root for backend check-ssl
+  ansible.builtin.copy:
+    content: "{{ pki_lb_root_ca_pem }}"
+    dest: /etc/haproxy/ca-trust/cops-root-ca.pem
+    owner: root
+    group: root
+    mode: '0644'
+  when: pki_lb_root_ca_pem | string | length > 0
+  tags: [pki_lb]
+
+- name: Verify backend CA file fingerprint before haproxy uses it
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, /etc/haproxy/ca-trust/cops-root-ca.pem,
+           -noout, -fingerprint, -sha256]
+  register: _lb_root_fp
+  changed_when: false
+  when: pki_lb_root_ca_pem | string | length > 0
+  tags: [pki_lb]
+
+- name: Fail closed on backend CA fingerprint mismatch
+  ansible.builtin.assert:
+    that:
+      - (_lb_root_fp.stdout | regex_replace('^.*=', '')
+         | regex_replace(':', '') | lower)
+        == (pki_lb_root_ca_fingerprint | string
+            | regex_replace('^.*=', '') | regex_replace(':', '') | lower)
+    fail_msg: >-
+      /etc/haproxy/ca-trust/cops-root-ca.pem fingerprint mismatch —
+      refusing to let the LB verify backends against an unverified CA
+  when:
+    - pki_lb_root_ca_pem | string | length > 0
+    - pki_lb_root_ca_fingerprint | string | length > 0
+  tags: [pki_lb]
+
+- name: Deploy haproxy.cfg (TLS passthrough + verified backend checks)
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: '0640'
+    validate: /usr/sbin/haproxy -c -f %s
+  no_log: true                       # stats auth credential inside
+  notify: Reload haproxy
+  tags: [pki_lb]
+
+- name: Configure keepalived VRRP for the CA VIP
+  ansible.builtin.include_tasks: keepalived.yml
+  tags: [pki_lb, keepalived]
+
+- name: Configure host firewall for the LB role
+  ansible.builtin.include_tasks: firewall.yml
+  tags: [pki_lb, firewall]
+
+- name: Enable and start haproxy
+  ansible.builtin.systemd:
+    name: haproxy
+    enabled: true
+    state: started
+  tags: [pki_lb]

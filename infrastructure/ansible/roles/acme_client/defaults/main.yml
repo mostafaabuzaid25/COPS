@@ -1,0 +1,54 @@
+---
+# acme_client — enroll one host's certs against the COPS step-ca ACME
+# endpoint. Contract: docs/infrastructure/certificate-renewal.md
+# (client model, unit pattern) + infrastructure/pki/acme/README.md.
+acme_client_enabled: true
+
+# CA endpoint + provisioner (architecture.md §6 issuance path).
+acme_client_ca_url: "{{ ca_url | default('https://ca.cops.case.edu') }}"
+acme_client_provisioner: internal-acme
+
+# Pinned step-cli series — same tested range as the CA (bootstrap.sh).
+step_cli_version: "0.28"
+step_ca_apt_repo_url: "https://packages.smallstep.com"
+step_ca_yum_repo_url: "https://packages.smallstep.com/stable/smallstep.repo"
+
+# Fingerprint for `step ca bootstrap` — the SAME pinned root SHA-256
+# used by ca_trust (required; no TOFU). Set in group_vars/all.yml.
+acme_client_bootstrap_fingerprint: "{{ ca_trust_expected_fingerprint | default('') }}"
+
+# Role-owned verified copy of the root — distro-independent ROOT_FILE
+# for renew-cert.sh env files (system-store paths differ Debian/RHEL).
+acme_client_root_file: /etc/cops-pki/root-ca.pem
+
+acme_client_pki_dir: /etc/cops-pki
+acme_client_certs_d: "{{ acme_client_pki_dir }}/certs.d"
+acme_client_libexec: /usr/local/libexec/cops-pki
+# ^ install root for renew-cert.sh + deploy hooks — MUST match the
+# ExecStart paths baked into cops-cert-renew@.service.
+
+# One entry per enrolled cert (certificate-renewal.md §enroll):
+#   name:        unit instance name → cops-cert-renew@<name> + <name>.env
+#   cert_cn:     subject CN (primary DNS name)
+#   cert_sans:   extra SAN DNS names (list; may be [])
+#   cert_file:   public leaf path (0644)
+#   key_file:    private key path (0600)
+#   deploy_hook: basename of a hook installed under acme_client_libexec
+#                (reload-nginx.sh / reload-haproxy.sh / reload-postgres.sh
+#                / reload-pveproxy.sh), or "" for none
+#   ca_url / root_file / min_remaining: optional per-cert overrides
+acme_client_certs: []
+# - name: cops-frontend
+#   cert_cn: cops.case.edu
+#   cert_sans: [cops.case.edu]
+#   cert_file: /etc/nginx/cops.pem
+#   key_file: /etc/nginx/cops.key
+#   deploy_hook: reload-nginx.sh
+
+acme_client_default_min_remaining: 201600   # 56 h ≈ ⅓ of the 7-day policy
+
+# Challenge reachability (certificate-renewal.md §matrix): enrolling a
+# service also requires the CA nodes to reach THIS host on the challenge
+# port (:80 HTTP-01, :443 TLS-ALPN-01, or DNS-01 for approved wildcards)
+# — open that flow per the onboarding procedure in the operations
+# runbook; this role manages no firewall rules itself.

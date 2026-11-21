@@ -1,0 +1,28 @@
+---
+# pki_db handlers — restarts go through the HA-aware order: etcd config
+# restarts etcd; patroni.yml/TLS changes restart patroni (which manages
+# postgres — never restart postgres directly, HA doc).
+- name: Restart etcd
+  ansible.builtin.systemd:
+    name: etcd
+    state: restarted
+  listen: Restart etcd
+  # Rolling by nature: the play applies per host; a member restart keeps
+  # quorum (2 of 3). For deliberate full restarts run --limit serially.
+
+- name: Restart patroni
+  ansible.builtin.systemd:
+    name: patroni
+    state: restarted
+  listen: Restart patroni
+
+- name: Reload nftables
+  ansible.builtin.service:
+    name: nftables
+    state: reloaded
+  listen: Reload nftables
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd

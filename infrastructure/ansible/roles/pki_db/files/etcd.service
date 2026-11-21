@@ -1,0 +1,28 @@
+[Unit]
+Description=etcd — DCS for the COPS PKI Patroni cluster
+Documentation=https://etcd.io/docs
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/etcd/etcd.conf
+
+[Service]
+Type=simple
+User=etcd
+Group=etcd
+EnvironmentFile=/etc/etcd/etcd.conf
+ExecStart=/usr/bin/etcd
+Restart=always
+RestartSec=5
+TimeoutSec=120
+# ---- hardening, same posture as patroni.service (security-model.md) --
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/etcd
+ReadOnlyPaths=/etc/patroni
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

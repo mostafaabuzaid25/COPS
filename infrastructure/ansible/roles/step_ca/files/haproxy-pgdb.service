@@ -1,0 +1,22 @@
+[Unit]
+Description=HAProxy loopback sidecar — Patroni leader router for step-ca
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/haproxy-pgdb
+ExecStartPre=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy-pgdb.cfg -c -q
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy-pgdb.cfg -p /run/haproxy-pgdb.pid
+ExecReload=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy-pgdb.cfg -c -q
+ExecReload=/bin/kill -USR2 $MAINPID
+KillMode=mixed
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/run
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,52 @@
+---
+# ca_trust — fingerprint-verified COPS Root CA anchor install.
+# Contract: docs/infrastructure/trust-distribution.md — the role installs
+# PUBLIC root material only, verified against a pinned SHA-256
+# fingerprint obtained out-of-band at the root ceremony (never TOFU).
+# Private keys are never distributed by this or any role.
+ca_trust_enabled: true
+
+# REQUIRED integrity pin — NO DEFAULT on purpose. openssl-format
+# "SHA256 Fingerprint=XX:YY:…" or bare hex; the role fails closed when
+# unset or mismatched. Set in group_vars (all.yml) from the ceremony log.
+# ca_trust_expected_fingerprint: "SHA256 Fingerprint=XX:YY:…"
+
+# Root material list — supports the rotation model
+# (trust-distribution.md §Rotation): additive run [old, new], then a
+# SEPARATE removal run [new] + ca_trust_remove_stale: true.
+# Each entry: {name, content (PEM) | src (controller path), fingerprint}
+# — fingerprint optional when there's exactly the primary root (falls
+# back to ca_trust_expected_fingerprint).
+ca_trust_roots: []
+# - name: cops-root-ca
+#   content: "{{ cops_root_ca_pem }}"
+#   fingerprint: "{{ ca_trust_expected_fingerprint }}"
+# - name: cops-root-ca-next
+#   content: "{{ cops_root_ca_next_pem }}"
+#   fingerprint: "<new root SHA-256>"
+
+# When true, anchors previously installed by this role but absent from
+# ca_trust_roots are REMOVED — separate change window only, never
+# bundled with an addition run.
+ca_trust_remove_stale: false
+
+# Trust scope (trust-distribution.md §Trust scope): 'system' installs
+# into the OS store; 'app' writes into a service-owned bundle via
+# ca_trust_app_bundle (Java keystores/browsers are per-app invocations —
+# never the same change).
+ca_trust_scope: system
+ca_trust_app_bundle: ""               # required when scope=app
+
+# Root PEM for the default single-anchor case (public ceremony
+# artifact, pinned by the fingerprint var).
+ca_root_pem: "{{ cops_root_ca_pem | default('') }}"
+
+ca_trust_name: cops-root-ca           # anchor file basename
+ca_trust_staging_dir: /etc/cops-pki/ca-trust
+ca_trust_manifest: /etc/cops-pki/ca-trust.manifest
+
+# Per-family anchors — paths per trust-distribution.md; do not invent.
+ca_trust_debian_anchor_dir: /usr/local/share/ca-certificates
+ca_trust_redhat_anchor_dir: /etc/pki/ca-trust/source/anchors
+ca_trust_debian_update_cmd: /usr/sbin/update-ca-certificates
+ca_trust_redhat_update_cmd: /usr/bin/update-ca-trust extract

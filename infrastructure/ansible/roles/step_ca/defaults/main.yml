@@ -1,0 +1,71 @@
+---
+# step_ca role defaults — Smallstep issuing CA, identical logical CA on
+# ca01 + ca02 (pki.md: same root, intermediate identity, policy and
+# Postgres backend on every member).
+step_ca_enabled: true
+step_ca_user: step                  # the shipped unit runs User=step
+step_ca_group: step
+step_ca_etc: /etc/step-ca
+step_ca_lib: /var/lib/step-ca
+step_ca_listen_port: 443
+
+# Pinned package series — infrastructure/pki/smallstep/bootstrap.sh
+# gates the TESTED schema range 0.27–0.29 (pki.md version check). Keep
+# the pin inside it; moving it requires lab revalidation.
+step_ca_version: "0.28"
+step_cli_version: "0.28"
+step_ca_apt_repo_url: "https://packages.smallstep.com"
+step_ca_yum_repo_url: "https://packages.smallstep.com/stable/smallstep.repo"
+
+step_ca_dns_names:
+  - ca.cops.case.edu
+  - ca01.cops.case.edu
+  - ca02.cops.case.edu
+  - localhost
+step_ca_db_name: step
+# Env-expanded credential indirection (pki.md): $(STEP_DB_PASSWORD) is
+# substituted by step-ca at load; value injected via a systemd drop-in
+# EnvironmentFile (/etc/step-ca/secrets/db.env) — never inline.
+step_ca_data_source: >-
+  postgresql://step:$(STEP_DB_PASSWORD)@localhost:5432/step?sslmode=verify-full&sslrootcert=/etc/step-ca/certs/root_ca.crt
+step_ca_monitor_address: ""
+
+# Issuance policy mirrored into ca.json — the operational control;
+# the intermediate's nameConstraints is the technical ceiling (pki.md).
+step_ca_policy_allow_dns:
+  - cops.case.edu
+  - "*.cops.case.edu"
+step_ca_policy_deny_dns:
+  - "**"
+step_ca_policy_allow_email: []
+step_ca_policy_allow_ip: []
+step_ca_policy_allow_uri: []
+step_ca_policy_deny_ip: []
+step_ca_policy_deny_uri: []
+step_ca_policy_allow_wildcards: false
+step_ca_wildcard_allow_dns:
+  - "*.cops.case.edu"
+
+# Full openssl-format expected root fingerprint handed to bootstrap.sh
+# as EXPECTED_ROOT_FP — e.g. "SHA256 Fingerprint=AB:CD:…". Also used to
+# pin-check the deployed root. Set from the ceremony log before deploy.
+step_ca_expected_root_fingerprint: ""
+
+# ---- secrets — NEVER literals; vault or external store only ------------
+step_ca_intermediate_key: "{{ vault_step_ca_intermediate_key }}"
+  # issuing CA private key → /etc/step-ca/secrets/intermediate_ca.key
+  # (0600 step:step — bootstrap.sh enforces). Identical on BOTH CAs; it
+  # may instead be pushed out-of-band → step_ca_install_secrets: false.
+step_ca_db_password: "{{ vault_step_db_password }}"
+  # scram credential for the `step` DB role; SAME value pki_db creates.
+
+# Public ceremony artifacts (integrity-pinned, not secret):
+step_ca_root_ca_crt: "{{ cops_root_ca_pem }}"
+step_ca_intermediate_crt: "{{ cops_intermediate_ca_pem }}"
+step_ca_install_secrets: true
+
+# ---- loopback DB sidecar (architecture.md §8) ---------------------------
+step_ca_db_sidecar: true
+db01_address: "{{ hostvars['pki-db01']['ansible_host'] | default('192.0.2.31') }}"
+db02_address: "{{ hostvars['pki-db02']['ansible_host'] | default('192.0.2.32') }}"
+db03_address: "{{ hostvars['pki-db03']['ansible_host'] | default('192.0.2.33') }}"

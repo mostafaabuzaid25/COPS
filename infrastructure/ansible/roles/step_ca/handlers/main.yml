@@ -1,0 +1,26 @@
+---
+# step_ca handlers — restart ordering per security-model/operations
+# runbook. Policy changes restart step-ca; run --limit ca01 then ca02
+# with verify-ca.sh between for a rolling policy change.
+- name: Restart step-ca
+  ansible.builtin.systemd:
+    name: step-ca
+    state: restarted
+  listen: Restart step-ca
+
+- name: Restart haproxy-pgdb
+  ansible.builtin.systemd:
+    name: haproxy-pgdb
+    state: restarted
+  listen: Restart haproxy-pgdb
+
+- name: Reload nftables
+  ansible.builtin.service:
+    name: nftables
+    state: reloaded
+  listen: Reload nftables
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd

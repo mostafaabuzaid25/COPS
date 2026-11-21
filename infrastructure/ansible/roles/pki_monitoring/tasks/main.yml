@@ -1,0 +1,60 @@
+---
+# pki_monitoring — textfile collector + 60 s systemd timer.
+# The prometheus.yml / alertmanager merges are manual per the monitoring
+# README — this role only emits node-local metrics.
+- name: Ensure node_exporter textfile dir exists
+  ansible.builtin.file:
+    path: "{{ pki_monitoring_textfile_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  tags: [pki_monitoring]
+  # node_exporter runs with --collector.textfile.directory pointing here
+  # (site baseline). The collector writes cops_pki.prom atomically.
+
+- name: Install the cops_cert_check.sh collector
+  ansible.builtin.copy:
+    src: cops_cert_check.sh
+    dest: "{{ pki_monitoring_libexec }}/cops_cert_check.sh"
+    owner: root
+    group: root
+    mode: '0755'
+  tags: [pki_monitoring]
+
+- name: Install watched-certs list
+  ansible.builtin.template:
+    src: watched-certs.txt.j2
+    dest: "{{ pki_monitoring_certs_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  tags: [pki_monitoring]
+
+- name: Install collector service + 60 s timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - cops-cert-check.service
+    - cops-cert-check.timer
+  notify: systemd daemon reload
+  tags: [pki_monitoring]
+
+- name: Enable the collector timer
+  ansible.builtin.systemd:
+    name: cops-cert-check.timer
+    enabled: true
+    state: started
+  tags: [pki_monitoring]
+
+# ---- manual step (documented, not automated) -----------------------------
+# Merge into the site prometheus.yml + alertmanager.yml:
+#   infrastructure/monitoring/prometheus/prometheus.yml.snippet  (scrapes)
+#   infrastructure/monitoring/prometheus/rules/pki-alerts.yml    (alerts)
+#   infrastructure/monitoring/alertmanager/alertmanager.yml.snippet
+#   infrastructure/monitoring/blackbox/blackbox.yml.snippet
+# Scrape targets are management-network endpoints; no secrets in labels.

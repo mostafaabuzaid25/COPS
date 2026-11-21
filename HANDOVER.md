@@ -51,8 +51,22 @@ coordination.
 - `cops-mgm2` — secondary management server (R730, two P100 GPUs).
   `192.168.196.47` / `drac-cops-mgm2` .180.47 / `cops-mgm2t` .212.47 —
   the gpu038 chassis repurposed.
-- `cops-mgm3` — third management host.  `192.168.196.140` /
-  `drac-cops-mgm3` .180.140 / `cops-mgm3t` .212.140.
+- `cops-mgm3` — third management host.  `192.168.196.141` /
+  `drac-cops-mgm3` .180.141 / `cops-mgm3t` .212.141 (verified
+  2026-11-21; earlier notes listed .140).
+- **cops Proxmox cluster (2026-11):** all three mgm hosts run Proxmox
+  VE in cluster `cops` (knet; link0 = highband `.212.x/20`, link1 =
+  mgmt `.196.x/20`).  Highband lives on `vmbr212` bridging the 25G
+  port (`interfaces.d/cops-highband`; mgm1 = `.212.43`, mgm2 =
+  `.212.47`, mgm3 = `.212.141`).  mgm1+mgm3 link0 verified connected
+  2026-11-21; **mgm2's 25G ports are all patched to the public
+  192.5.110.0/24 segment** — `.208/20` unreachable there until a
+  repatch/switch-VLAN fix; see `cops-highband` NOTE on mgm2 for the
+  deferred default-route post-ups.  Card audit: mgm1 carries a QLogic
+  QL45000 25G (`00:0e:1e:*` MACs, `enp131s0f0`); mgm2/mgm3 instead carry
+  2× dual-port Mellanox ConnectX-4 Lx (`24:8a:07:*`, `np`-suffixed
+  ports) — the inventoried QLogic `00:0e:1e:d4:52:cc` for mgm2 is not
+  installed; a CX4-Lx port is proven sufficient (mgm3 runs one).
 - `labstore` — storage host (repurposed comp240).  `192.168.207.141` /
   `drac-labstore` .177.141.  (`comp240t`/`compt240` still occupies
   .209.141; `rdsbes1901` keeps .223.141.)

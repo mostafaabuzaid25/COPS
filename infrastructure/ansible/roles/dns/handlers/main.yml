@@ -1,0 +1,18 @@
+---
+# dns handlers
+- name: Restart technitium
+  ansible.builtin.systemd:
+    name: "{{ technitium_service_name }}"
+    state: restarted
+  listen: Restart technitium
+
+- name: Reload nftables
+  ansible.builtin.service:
+    name: nftables
+    state: reloaded
+  listen: Reload nftables
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd

@@ -1,0 +1,51 @@
+---
+# proxmox_tls — replace the pveproxy :8006 web/API cert through the
+# SUPPORTED interface only (`pvenode cert set` + reload).
+# Design: docs/infrastructure/proxmox-integration.md — the cluster-
+# internal PKI under /etc/pve/priv/ is never touched.
+proxmox_tls_enabled: true
+
+# Leaf acquisition mode (proxmox-integration.md §Automation step 2):
+#   acme — `step ca certificate` against the internal ACME provisioner
+#          (TLS-ALPN-01 where :443 reachability exists, else HTTP-01)
+#   csr  — generate key+CSR locally, sign via a JWK provisioner token
+#          (vaulted) or deliver the signed leaf out-of-band
+proxmox_tls_mode: acme
+
+proxmox_tls_dir: /etc/cops-pki
+proxmox_tls_backup_dir: "{{ proxmox_tls_dir }}/.backup"
+proxmox_tls_cert_file: "{{ proxmox_tls_dir }}/pveproxy-leaf.pem"
+proxmox_tls_key_file: "{{ proxmox_tls_dir }}/pveproxy-leaf.key"
+proxmox_tls_csr_file: "{{ proxmox_tls_dir }}/pveproxy-leaf.csr"
+proxmox_tls_pveproxy_dir: "/etc/pve/nodes/{{ ansible_hostname }}"
+
+# Identity — SANs must include every name admins use (proxmox-
+# integration.md §Cluster notes): FQDN, short name, `pve`, node IP.
+# IP SANs go in the CSR correctly typed (IP:); on the CA side they need
+# step_ca_policy_allow_ip allowance — DNS SANs are the default path.
+proxmox_tls_cn: "{{ ansible_fqdn }}"
+proxmox_tls_sans_dns: "{{ [ansible_fqdn, ansible_hostname, 'pve'] | unique | list }}"
+proxmox_tls_sans_ip: "{{ [ansible_host] | unique | list }}"
+# ACME --san args (DNS names); subjectAltName ext with correct typing.
+proxmox_tls_sans: "{{ proxmox_tls_sans_dns }}"
+proxmox_tls_san_ext: >-
+  {{ (proxmox_tls_sans_dns | map('regex_replace', '^(.*)$', 'DNS:\\1') | list)
+     + (proxmox_tls_sans_ip | map('regex_replace', '^(.*)$', 'IP:\\1') | list)
+     | join(',') }}
+
+proxmox_tls_ca_url: "{{ ca_url | default('https://ca.cops.case.edu') }}"
+proxmox_tls_provisioner: internal-acme
+proxmox_tls_root_file: /etc/cops-pki/root-ca.pem
+proxmox_tls_min_valid_seconds: 172800   # refuse stale candidates (48 h —
+                                        # acquisition/install separation)
+
+# step-cli pin (same tested series as step_ca)
+step_cli_version: "0.28"
+step_ca_apt_repo_url: "https://packages.smallstep.com"
+step_ca_yum_repo_url: "https://packages.smallstep.com/stable/smallstep.repo"
+
+# ---- secrets — NEVER literals ------------------------------------------
+# csr mode only: JWK provisioner token for `step ca sign` (or leave unset
+# and deliver the signed leaf via proxmox_tls_signed_crt out-of-band).
+proxmox_tls_csr_token: "{{ vault_proxmox_csr_token | default('') }}"
+proxmox_tls_signed_crt: "{{ vault_proxmox_signed_crt | default('') }}"

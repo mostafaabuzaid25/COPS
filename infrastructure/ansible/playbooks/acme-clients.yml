@@ -1,0 +1,16 @@
+---
+# Stage 8 — enroll managed services into internal-ACME renewal.
+# Design: docs/infrastructure/certificate-renewal.md (client model,
+# challenge matrix, unit pattern). Per-service cert definitions go in
+# host/group vars as `acme_client_certs:` entries.
+#
+# ca_trust runs first — `step ca bootstrap` and every renewal verify the
+# CA chain against the installed root anchor.
+- name: Enroll ACME-managed certificates on managed hosts
+  hosts: managed_hosts
+  become: true
+  roles:
+    - role: ca_trust
+      tags: [ca_trust]
+    - role: acme_client
+      tags: [acme_client]

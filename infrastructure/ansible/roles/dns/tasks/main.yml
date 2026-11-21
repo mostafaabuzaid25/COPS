@@ -1,0 +1,136 @@
+---
+# dns — Technitium authoritative pair (Option A only; dns.md).
+# Configuration contract: infrastructure/dns/technitium/README.md —
+# authoritative-only, peer-only transfers, mgmt-bound admin, scoped
+# dynamic updates for DNS-01.
+- name: Gate — Option A (delegated DNS) explicitly approved?
+  ansible.builtin.assert:
+    that:
+      - dns_enabled | bool
+    fail_msg: >-
+      dns role disabled — Option B (institutional DNS) is the
+      recommended default. Set dns_enabled: true in
+      group_vars/dns.yml ONLY after the delegation decision
+      (dns.md §Selection) is approved.
+  tags: [dns]
+
+- name: Deploy Technitium authoritative pair
+  when: dns_enabled | bool
+  tags: [dns]
+  block:
+    - name: Install Technitium prerequisites
+      ansible.builtin.package:
+        name: "{{ _dns_prereq_pkgs }}"
+        state: present
+      vars:
+        _dns_prereq_pkgs: >-
+          {{ ['curl', 'ca-certificates', 'libicu-dev', 'python3']
+             if ansible_os_family == 'Debian'
+             else ['curl', 'ca-certificates', 'libicu', 'python3'] }}
+      tags: [dns]
+
+    # Official installer (pinned major via technitium_version — the installer
+    # resolves the latest build in that series; snapshot the script for
+    # air-gapped/exact-pin sites).
+    - name: Fetch Technitium installer (pinned series)
+      ansible.builtin.get_url:
+        url: https://download.technitium.com/dns/install.sh
+        dest: /usr/local/src/technitium-install.sh
+        mode: '0755'
+      register: _technitium_dl
+      until: _technitium_dl is succeeded
+      retries: 3
+      delay: 5
+      tags: [dns]
+
+    - name: Install Technitium DNS server (once)
+      ansible.builtin.command: /usr/local/src/technitium-install.sh
+      args:
+        creates: "{{ technitium_install_dir }}/DnsServerApp.dll"
+      environment:
+        DOTNET_INSTALL_DIR: "{{ technitium_install_dir }}"
+      tags: [dns]
+      # RHEL alternative documented in the technitium README: the
+      # technitium/dns-server container image — same config contract.
+
+    - name: Create technitium config + zone dirs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0750'
+      loop:
+        - "{{ technitium_conf_dir }}"
+        - "{{ technitium_conf_dir }}/zones"
+      tags: [dns]
+
+    - name: Install admin API token (root-only — DNS-01 + automation auth)
+      ansible.builtin.copy:
+        content: "{{ technitium_api_token }}\n"
+        dest: "{{ technitium_conf_dir }}/api-token"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      tags: [dns, secrets]
+
+    - name: Install the API helper client
+      ansible.builtin.copy:
+        src: technitium-api.py
+        dest: /usr/local/libexec/cops-pki/technitium-api.py
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [dns]
+
+    - name: Stage the delegated zone reference (source of truth for records)
+      ansible.builtin.copy:
+        src: cops-infra.zone
+        dest: "{{ technitium_conf_dir }}/zones/{{ dns_zone_name }}.zone"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [dns]
+      # Zone create/record sync happens through the admin API/UI — the
+      # shipped zone file is the reviewed source of truth; verify-dns.sh
+      # diffs live answers against it (anti-shadowing guard).
+
+    - name: Assert the zone origin is the delegated child only (anti-shadow)
+      ansible.builtin.command:
+        argv: [grep, -cF, "$ORIGIN {{ dns_zone_name }}.",
+               "{{ technitium_conf_dir }}/zones/{{ dns_zone_name }}.zone"]
+      register: _zone_origin
+      failed_when: _zone_origin.stdout | int < 1
+      changed_when: false
+      tags: [dns]
+
+    - name: Enable and start Technitium
+      ansible.builtin.systemd:
+        name: "{{ technitium_service_name }}"
+        enabled: true
+        state: started
+      tags: [dns]
+
+    - name: Configure host firewall for the DNS role
+      ansible.builtin.include_tasks: firewall.yml
+      tags: [dns, firewall]
+
+    - name: Wait for the admin API (mgmt-bound) to come up
+      ansible.builtin.uri:
+        url: "http://localhost:{{ dns_admin_port }}/"
+        status_code: [200, 302]
+        timeout: 10
+      register: _technitium_ui
+      until: _technitium_ui.status in [200, 302]
+      retries: 12
+      delay: 5
+      failed_when: false
+      tags: [dns]
+
+    # Admin-API health is verified with technitium-api.py `health` once the
+    # admin listener's own TLS cert is enrolled (the client correctly refuses
+    # self-signed admin certs — verification stays strict):
+    #   /usr/local/libexec/cops-pki/technitium-api.py \
+    #     https://<node>:5380 /etc/technitium/api-token health
+

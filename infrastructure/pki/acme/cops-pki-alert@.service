@@ -1,0 +1,13 @@
+[Unit]
+Description=Alert hook for failed COPS PKI unit %i
+
+[Service]
+Type=oneshot
+# Metadata only — the failure name, never secrets.
+ExecStart=/usr/bin/logger -t cops-pki "unit=%i result=failed alert=renewal_failure"
+# Wire the site's notification path here (mail/webhook) via a local
+# script, e.g. /usr/local/libexec/cops-pki/notify-failure.sh %i
+ExecStart=-/usr/local/libexec/cops-pki/notify-failure.sh %i
+
+[Install]
+WantedBy=multi-user.target

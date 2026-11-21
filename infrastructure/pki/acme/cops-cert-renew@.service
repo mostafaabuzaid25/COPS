@@ -1,0 +1,23 @@
+[Unit]
+Description=COPS PKI certificate renewal — %i
+After=network-online.target
+Wants=network-online.target
+OnFailure=cops-pki-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cops-pki/renew-cert.sh %i
+# renewal must never block a boot or hold other units
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/etc/cops-pki /run/cops-cert-renew /etc/pve/nodes /etc/nginx /etc/haproxy /etc/step-ca
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

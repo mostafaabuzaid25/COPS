@@ -1,0 +1,24 @@
+# step_ca host firewall — security-model.md §Network segmentation.
+# Default-deny inbound: this chain's only allows are the CA endpoint
+# :443 from managed nets + ssh from mgmt. Outbound :80/:443
+# (HTTP-01/TLS-ALPN-01 to requesters) rides the default output-accept
+# posture. NOTE: if several COPS firewall roles ever land on one host,
+# merge their allows into this single chain rather than add a second
+# drop-policy base chain (first drop chain wins at equal priority).
+table inet cops_step_ca {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state { established, related } accept
+        ip protocol icmp accept
+        ip6 nexthdr ipv6-icmp accept
+
+        tcp dport 22 ip saddr { {{ mgmt_cidrs | join(', ') }} } accept comment "ssh — mgmt only"
+        tcp dport {{ step_ca_listen_port }} ip saddr { {{ managed_cidrs | join(', ') }} } accept comment "ACME/CA API"
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+        tcp dport { 80, 443 } accept comment "challenge reachability to requesters"
+    }
+}

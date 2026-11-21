@@ -47,6 +47,7 @@ Give the service write access only to files it is expected to manage.
 | Target Agent | `COPS_AGENT_PORT` (or legacy `COPS_EXPORTER_PORT`), `COPS_EXPORTER_TOKEN_FILE`, allow/token settings |
 | Authentication/audit | `COPS_AUTH_DB`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports | notification config, library/report directories, sender identity |
+| Infrastructure PKI | `COPS_PKI_CA_URL`, `COPS_PKI_ROOT_PEM`, `COPS_PKI_WATCHED_CERTS` — read-only `/api/v1/pki/status` inputs (`config:admin`); see `docs/infrastructure/` |
 
 Keep Shiny behind the configured HTTPS proxy: loopback for conventional
 same-host access, or an explicitly protected private address for Core LXC.

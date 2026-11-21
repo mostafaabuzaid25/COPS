@@ -619,6 +619,10 @@ cops_api_routes <- function() {
     list(pat = "^/api/v1/reputation/policies$", method = "GET",
          cap = "user:profile:view",
          handler = cops_api_lazy("cops_api_reputation_policies")),
+    # Read-only infrastructure-PKI status (certs/CA endpoint/DNS). Same
+    # admin gate as /api/v1/metrics — status reads, never mutations.
+    list(pat = "^/api/v1/pki/status$", method = "GET",
+         cap = "config:admin", handler = cops_api_lazy("cops_api_pki_status")),
     list(pat = "^/api/v1/metrics$", method = "GET",
          cap = "config:admin", handler = cops_api_metrics_route)
   )

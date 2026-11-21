@@ -1,0 +1,22 @@
+# blackbox exporter modules for verified TLS + DNS probes.
+modules:
+  tls_verify:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      fail_if_not_ssl: true
+      tls_config:
+        ca_file: /etc/prometheus/ca-trust/cops-root-ca.pem
+        # verification of cert+hostname is the POINT — never insecure
+        insecure_skip_verify: false
+      valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+
+  dns_a:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: ca.cops.case.edu
+      query_type: A
+      valid_rcodes: [NOERROR]
+      transport_protocol: udp

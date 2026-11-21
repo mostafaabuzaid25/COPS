@@ -1,0 +1,12 @@
+---
+# Collection requirements — install with:
+#   ansible-galaxy collection install -r requirements.yml
+#
+# No roles from Galaxy — all roles are local under roles/.
+collections:
+  - name: ansible.posix        # firewalld + sysctl modules (RHEL path)
+    version: ">=1.5.0"
+  - name: community.general    # misc helpers (kept for nftables/util modules)
+    version: ">=7.0.0"
+  - name: community.postgresql # postgresql_user/postgresql_db — step DB bootstrap
+    version: ">=3.4.0"

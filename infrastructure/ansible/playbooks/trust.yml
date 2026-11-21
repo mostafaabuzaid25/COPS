@@ -1,0 +1,25 @@
+---
+# Stage 7 — distribute the public COPS Root CA to every trusting host.
+# Design: docs/infrastructure/trust-distribution.md — public material
+# only, fingerprint-verified, fail closed. Apply order #7.
+#
+#   ansible-playbook -i inventories/production playbooks/trust.yml
+#
+# Covers the PKI stack itself (stack components trust their own chain)
+# plus managed_hosts. PVE members roll serially — they may carry
+# workloads; trust install is additive and safe but roll anyway.
+
+- name: ca_trust — root anchor on stack + managed hosts (non-PVE)
+  hosts: pki:managed_hosts:!proxmox
+  become: true
+  roles:
+    - role: ca_trust
+      tags: ca_trust
+
+- name: ca_trust — root anchor on PVE nodes (rolling)
+  hosts: proxmox
+  become: true
+  serial: 1
+  roles:
+    - role: ca_trust
+      tags: ca_trust

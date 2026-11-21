@@ -1,0 +1,18 @@
+# pki_lb host firewall — security-model.md §Network segmentation.
+# Default-deny inbound; allows: CA endpoint :443 from managed nets,
+# stats :8404 mgmt only, VRRP (ip proto 112) from the peer LB only,
+# ssh from mgmt.
+table inet cops_pki_lb {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state { established, related } accept
+        ip protocol icmp accept
+        ip6 nexthdr ipv6-icmp accept
+
+        tcp dport 22 ip saddr { {{ mgmt_cidrs | join(', ') }} } accept comment "ssh — mgmt only"
+        tcp dport {{ ca_listen_port }} ip saddr { {{ managed_cidrs | join(', ') }} } accept comment "CA endpoint VIP"
+        tcp dport 8404 ip saddr { {{ mgmt_cidrs | join(', ') }} } accept comment "haproxy stats — mgmt"
+        ip protocol vrrp ip saddr { {{ _lb_peers | join(', ') }} } accept comment "VRRP — LB peer only"
+    }
+}

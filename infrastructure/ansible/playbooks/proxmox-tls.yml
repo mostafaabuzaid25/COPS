@@ -1,0 +1,18 @@
+---
+# Stage 9 — Proxmox pveproxy certificates via the SUPPORTED interface
+# (`pvenode cert set` + pveproxy reload). Design:
+# docs/infrastructure/proxmox-integration.md.
+#
+# serial: 1 is REQUIRED — a failed node stops the batch; pveproxy reload
+# drops active web sessions so nodes are never reloaded simultaneously.
+# Forward-only per doc: rollback is per-node `pvenode cert set` of the
+# pair snapshotted under /etc/cops-pki/.backup/.
+- name: Install Proxmox pveproxy TLS certificates (rolling)
+  hosts: proxmox
+  become: true
+  serial: 1
+  roles:
+    - role: ca_trust
+      tags: [ca_trust]
+    - role: proxmox_tls
+      tags: [proxmox_tls]

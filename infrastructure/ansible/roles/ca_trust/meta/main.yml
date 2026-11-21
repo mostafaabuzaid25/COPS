@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: ca_trust
+  author: COPS Infrastructure
+  description: >-
+    Fingerprint-verified COPS Root CA anchor install for Ubuntu/Debian,
+    RHEL and Proxmox trust stores. Public material only, fail-closed.
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+    - name: EL
+      versions: ["9", "10"]
+    - name: Debian
+      versions: [bookworm]

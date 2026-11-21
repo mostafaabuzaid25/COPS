@@ -90,6 +90,11 @@ COPS_SITE_DEFAULTS <- list(
   data_service_token_file = "",
   data_service_ca_file = "",
   data_service_timeout_s = 15L,
+  # Read-only infrastructure PKI status (docs/infrastructure/).  Empty
+  # ca_url = CA endpoint unmonitored/not deployed — honest not_configured.
+  pki_ca_url = "",
+  pki_root_pem = "/etc/ssl/certs/cops-root-ca.pem",
+  pki_watched_certs = "",
   api_base = "http://127.0.0.1:8000",
   api_token_file = "/etc/cops-hpc-ops/api.token",
   exporter_token_file = "/etc/cops-hpc-ops/exporter.token",
@@ -268,6 +273,9 @@ cops_site_env <- function() {
     data_service_token_file = Sys.getenv("COPS_DATA_SERVICE_TOKEN_FILE", ""),
     data_service_ca_file = Sys.getenv("COPS_DATA_SERVICE_CA_FILE", ""),
     data_service_timeout_s = as.numeric(Sys.getenv("COPS_DATA_SERVICE_TIMEOUT_S", "0")),
+    pki_ca_url = Sys.getenv("COPS_PKI_CA_URL", ""),
+    pki_root_pem = Sys.getenv("COPS_PKI_ROOT_PEM", ""),
+    pki_watched_certs = Sys.getenv("COPS_PKI_WATCHED_CERTS", ""),
     api_base = Sys.getenv("COPS_API_BASE", ""),
     api_token_file = Sys.getenv("COPS_API_TOKEN_FILE", ""),
     exporter_token_file = Sys.getenv("COPS_EXPORTER_TOKEN_FILE", ""),

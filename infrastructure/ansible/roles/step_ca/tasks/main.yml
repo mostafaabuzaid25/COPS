@@ -1,0 +1,243 @@
+---
+# step_ca — Smallstep issuing CA on ca01/ca02.
+# Design: docs/infrastructure/pki.md + security-model.md §hardening.
+
+- name: Preflight — ceremony artifacts + secrets wired
+  ansible.builtin.assert:
+    that:
+      - step_ca_root_ca_crt | length > 0
+      - step_ca_intermediate_crt | length > 0
+      - step_ca_intermediate_key | length > 0
+      - step_ca_db_password | length > 0
+    fail_msg: >-
+      Missing root/intermediate material or vault secrets
+      (vault_step_ca_intermediate_key / vault_step_db_password).
+      The CA cannot bootstrap honestly without them — see
+      infrastructure/pki/intermediate-ca/README.md.
+  when:
+    - step_ca_enabled | bool
+    - step_ca_install_secrets | bool
+  tags: [step_ca]
+
+- name: Install base prerequisites
+  ansible.builtin.package:
+    name: "{{ _stepca_prereq_pkgs }}"
+    state: present
+  vars:
+    _stepca_prereq_pkgs: >-
+      {{ ['curl', 'ca-certificates', 'gnupg', 'openssl', 'python3']
+         if ansible_os_family == 'Debian'
+         else ['curl', 'ca-certificates', 'gnupg2', 'openssl', 'python3'] }}
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+# ---- pinned install, per distro ----------------------------------------
+# Repo approach per pki.md §version check: pinned smallstep repo + pin
+# inside bootstrap.sh's tested schema range (0.27–0.29). Exact point
+# versions can be pinned further via step_ca_version overrides.
+- name: Install step packages — Debian/Ubuntu (apt.smallstep.com)
+  when:
+    - step_ca_enabled | bool
+    - ansible_os_family == 'Debian'
+  block:
+    - name: Add smallstep apt signing key
+      ansible.builtin.get_url:
+        url: "{{ step_ca_apt_repo_url }}/keys/apt/step-cli-keyring.gpg"
+        dest: /usr/share/keyrings/smallstep-keyring.gpg
+        mode: '0644'
+      register: _smallstep_key
+      until: _smallstep_key is succeeded
+      retries: 3
+      delay: 5
+      tags: [step_ca]
+
+    - name: Add smallstep apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/smallstep-keyring.gpg] {{ step_ca_apt_repo_url }}/apt stable main"
+        filename: smallstep
+        state: present
+        update_cache: true
+      tags: [step_ca]
+
+    - name: Install step-cli and step-ca (pinned series)
+      ansible.builtin.apt:
+        name:
+          - "step-cli={{ step_cli_version }}*"
+          - "step-ca={{ step_ca_version }}*"
+        state: present
+        update_cache: true
+      tags: [step_ca]
+  tags: [step_ca]
+
+- name: Install step packages — RHEL (smallstep rpm repo)
+  when:
+    - step_ca_enabled | bool
+    - ansible_os_family == 'RedHat'
+  block:
+    - name: Add smallstep yum repository
+      ansible.builtin.yum_repository:
+        name: smallstep
+        description: Smallstep packages
+        baseurl: "{{ step_ca_yum_repo_url }}"
+        gpgcheck: true
+        gpgkey: "{{ step_ca_apt_repo_url }}/keys/rpm/step-cli-key.gpg"
+        enabled: true
+      tags: [step_ca]
+
+    - name: Install step-cli and step-ca (pinned series)
+      ansible.builtin.dnf:
+        name:
+          - "step-cli-{{ step_cli_version }}.*"
+          - "step-ca-{{ step_ca_version }}.*"
+        state: present
+        disable_gpg_check: false
+      tags: [step_ca]
+  tags: [step_ca]
+
+- name: Read installed step-ca version
+  ansible.builtin.command: step-ca --version
+  register: _stepca_version
+  changed_when: false
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Assert step-ca is inside the tested schema range (0.27–0.29)
+  # pki.md: config keys change across releases — never ship unverified
+  # keys silently; assert BEFORE writing ca.json. Same range as
+  # bootstrap.sh's version gate.
+  ansible.builtin.assert:
+    that:
+      - _stepca_version.stdout is regex('0\\.(27|28|29)\\.')
+    fail_msg: >-
+      step-ca "{{ _stepca_version.stdout }}" outside tested range
+      0.27–0.29 — verify ca.json schema keys per
+      docs/infrastructure/pki.md before deploying
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Create the step service group
+  ansible.builtin.group:
+    name: "{{ step_ca_group }}"
+    system: true
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Create the step service user (matches shipped unit User=step)
+  ansible.builtin.user:
+    name: "{{ step_ca_user }}"
+    group: "{{ step_ca_group }}"
+    system: true
+    home: "{{ step_ca_lib }}"
+    shell: /usr/sbin/nologin
+    create_home: false
+    comment: smallstep CA service
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Create step-ca directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    # config 0750 / certs 0755 / secrets 0700 / state 0700 —
+    # security-model.md custody table + bootstrap.sh expectations.
+    - {path: "{{ step_ca_etc }}",                 owner: root, group: "{{ step_ca_group }}", mode: '0750'}
+    - {path: "{{ step_ca_etc }}/config",          owner: root, group: "{{ step_ca_group }}", mode: '0750'}
+    - {path: "{{ step_ca_etc }}/certs",           owner: root, group: "{{ step_ca_group }}", mode: '0755'}
+    - {path: "{{ step_ca_etc }}/secrets",         owner: "{{ step_ca_user }}", group: "{{ step_ca_group }}", mode: '0700'}
+    - {path: "{{ step_ca_lib }}",                 owner: "{{ step_ca_user }}", group: "{{ step_ca_group }}", mode: '0700'}
+    - {path: /usr/local/libexec/cops-pki,         owner: root, group: root, mode: '0755'}
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Install CA + DB identity material (root/intermediate/DB secret)
+  ansible.builtin.include_tasks: secrets.yml
+  when:
+    - step_ca_enabled | bool
+    - step_ca_install_secrets | bool
+  tags: [step_ca, secrets]
+
+- name: Deploy ca.json (authority config + issuance policy)
+  ansible.builtin.template:
+    src: ca.json.j2
+    dest: "{{ step_ca_etc }}/config/ca.json"
+    owner: root
+    group: "{{ step_ca_group }}"
+    mode: '0640'
+    validate: python3 -c 'import json,sys; json.load(open(sys.argv[1]))' %s
+  notify: Restart step-ca
+  when: step_ca_enabled | bool
+  tags: [step_ca, policy]         # `policy` tag = runbook policy-change path
+
+- name: Install step-ca systemd unit (hardened — security-model.md)
+  ansible.builtin.template:
+    src: step-ca.service.j2
+    dest: /etc/systemd/system/step-ca.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify:
+    - Reload systemd
+    - Restart step-ca
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Deploy the Patroni-leader loopback sidecar (haproxy-pgdb)
+  ansible.builtin.include_tasks: db-sidecar.yml
+  when:
+    - step_ca_enabled | bool
+    - step_ca_db_sidecar | bool
+  tags: [step_ca, db_sidecar]
+
+- name: Install bootstrap validation script
+  ansible.builtin.copy:
+    src: bootstrap-step-ca.sh
+    dest: /usr/local/libexec/cops-pki/bootstrap-step-ca.sh
+    owner: root
+    group: root
+    mode: '0755'
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Run bootstrap validation (fails closed before service start)
+  # bootstrap.sh: toolchain+version gate, file/mode/ownership checks,
+  # JSON parse, chain verify, CN allowlist, key↔cert match, sslmode gate.
+  ansible.builtin.command: /usr/local/libexec/cops-pki/bootstrap-step-ca.sh
+  environment:
+    EXPECTED_ROOT_FP: "{{ step_ca_expected_root_fingerprint }}"
+  changed_when: false
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Configure host firewall for the CA role
+  ansible.builtin.include_tasks: firewall.yml
+  when: step_ca_enabled | bool
+  tags: [step_ca, firewall]
+
+- name: Enable and start step-ca
+  ansible.builtin.systemd:
+    name: step-ca
+    enabled: true
+    state: started
+  when: step_ca_enabled | bool
+  tags: [step_ca]
+
+- name: Verify /health returns 200 over VERIFIED TLS (never a bypass)
+  # pki.md + haproxy-ca.cfg: backend identity is verified, not trusted —
+  # the CA's serving cert must chain to our root (dnsNames includes
+  # localhost, so hostname verification passes).
+  ansible.builtin.uri:
+    url: "https://localhost:{{ step_ca_listen_port }}/health"
+    validate_certs: true
+    ca_path: "{{ step_ca_etc }}/certs/root_ca.crt"
+    status_code: 200
+    timeout: 10
+  register: _stepca_health
+  until: _stepca_health.status == 200
+  retries: 6
+  delay: 5
+  when: step_ca_enabled | bool
+  tags: [step_ca]

@@ -1,0 +1,36 @@
+---
+# dns role defaults — Technitium authorities (Option A ONLY).
+# Deploy condition: institutional delegation approved or institution
+# cannot host the records — dns.md §Selection recommends Option B; this
+# role is unused under B.
+#
+# Hard gate: every task is skipped unless dns_enabled: true is set
+# explicitly (group_vars/dns.yml). Combined with an empty dns group,
+# the role is a guaranteed no-op until Option A is approved.
+dns_enabled: false
+dns_zone_name: infra.cops.case.edu    # delegated child zone (placeholder)
+technitium_version: "13"              # pinned major series
+technitium_service_name: dns          # systemd unit from the installer
+technitium_install_dir: /opt/technitium/dns
+technitium_conf_dir: /etc/technitium
+dns_admin_port: 5380                  # admin UI/API — mgmt network ONLY
+
+# Configuration contract (technitium/README.md — enforced below):
+dns_recursion_allow:
+  - 127.0.0.1/32                      # authoritative-only posture
+dns_forwarders:                       # institutional resolvers for
+  - 192.168.223.207                   # anything outside our zone — we
+  - 192.168.216.41                    # never answer case.edu ourselves
+dns_dnssec_enabled: false             # sign ONLY after DS acceptance is
+                                      # confirmed (dns.md security req.)
+dns_peer_sync_enabled: true           # primary↔secondary zone sync —
+                                      # restricted to the peer IP
+dns_peer_address: >-
+  {{ (groups['dns'] | default([])
+     | map('extract', hostvars, 'ansible_host') | list
+     | difference([ansible_host]) | first) | default('') }}
+
+# ---- secrets — NEVER literals ------------------------------------------
+# Admin API token → /etc/technitium/api-token 0600 (technitium README
+# contract; used by technitium-api.py + DNS-01 automation).
+technitium_api_token: "{{ vault_technitium_api_token }}"
