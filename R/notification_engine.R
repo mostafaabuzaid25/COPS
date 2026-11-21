@@ -23,6 +23,11 @@ cops_notify_process_snapshot <- function(current, previous = NULL, con = NULL,
               cops_notify_diff_infra(current$infrastructure,
                                      previous$infrastructure, con),
               cops_notify_diff_collection(current, previous, con))
+  # SEL is an append-only evidence stream, independent of Slurm transitions.
+  # Its checkpoint remembers records that rolled out of the bounded SEL view.
+  sel <- cops_notify_diff_sel(current$nodes, previous$nodes, previous$sel_seen)
+  events <- c(events, sel$events)
+  current$sel_seen <- sel$state
   # Agent heartbeat liveness — the registry's assets.last_seen is the
   # authoritative liveness signal (the SSH/BMC diffs above are legacy).
   # Isolated so a registry hiccup never aborts the other passes; its
@@ -72,6 +77,132 @@ cops_notify_save_current_snapshot <- function(current) {
   }
   Sys.chmod(path, mode = "0600")
   invisible(TRUE)
+}
+
+#' Normalize a successful SEL observation without initiating any hardware read.
+#' NULL means unavailable/partial evidence; empty records is a verified empty log.
+cops_notify_sel_observation <- function(node) {
+  sel <- node[["sel"]] %||% node[["bmc"]][["sel"]]
+  if (!is.list(sel)) return(NULL)
+  status <- tolower(cops_or_dash(sel$status, ""))
+  if (!status %in% c("ok", "success", "collected", "0") ||
+      identical(sel$fresh, FALSE) || isTRUE(sel$stale) || isTRUE(sel$partial) ||
+      identical(sel$sel_state, "unknown_after_clear")) return(NULL)
+  # An explicit interactive SEL read has its own freshness, independent of
+  # the older IPMI collection envelope. Legacy rows rely on that envelope.
+  if (!isTRUE(sel$fresh) &&
+      tolower(cops_or_dash(node$sources$ipmi$state, "")) %in%
+        c("stale", "failed", "error", "missing", "unreachable")) return(NULL)
+  raw <- cops_or_dash(sel$raw, "")
+  records <- sel$events
+  if (is.data.frame(records)) records <- lapply(seq_len(nrow(records)), function(i)
+    as.list(records[i, , drop = FALSE]))
+  if (!length(records) && nzchar(raw)) {
+    if (!exists("cops_parse_sel_raw", mode = "function")) return(NULL)
+    records <- cops_parse_sel_raw(raw)
+    if (!length(records) && !grepl("SEL has no entries", raw, ignore.case = TRUE)) return(NULL)
+  }
+  if (is.null(records)) records <- list()
+  if (!is.list(records) || any(!vapply(records, is.list, logical(1)))) return(NULL)
+  count <- suppressWarnings(as.integer(sel$entries %||% sel$count %||% 0L)[1])
+  if (!length(records) && is.finite(count) && count > 0) return(NULL)
+  lines <- trimws(strsplit(raw, "\n", fixed = TRUE)[[1]])
+  normalized <- list()
+  for (record in records) {
+    field <- function(name) trimws(cops_or_dash(record[[name]], ""))
+    entry <- list(record_id = field("record_id"), timestamp = field("timestamp"),
+      sensor = field("sensor"), description = field("description"),
+      direction = cops_or_dash(field("state"), field("direction")))
+    # Empty/malformed rows cannot establish a baseline or an event identity.
+    if (!nzchar(entry$sensor) && !nzchar(entry$description)) return(NULL)
+    entry$key <- digest::digest(as.character(jsonlite::toJSON(entry, auto_unbox = TRUE)),
+                                "sha1", serialize = FALSE)
+    severity <- toupper(field("severity"))
+    if (severity == "RECOVERED" || grepl("de[- ]?assert", entry$direction, ignore.case = TRUE)) {
+      severity <- "INFO"
+    }
+    if (!severity %in% c("INFO", "WARNING", "HIGH", "CRITICAL")) severity <- "INFO"
+    entry$severity <- severity
+    # Keep the exact source line when available. Structured-only records
+    # retain all of their normalized evidence in a readable representation.
+    matches <- lines[vapply(lines, function(line) {
+      parts <- trimws(strsplit(line, "|", fixed = TRUE)[[1]])
+      length(parts) > 1L && nzchar(entry$record_id) && identical(parts[1], entry$record_id)
+    }, logical(1))]
+    entry$raw <- if (length(matches) == 1L) matches[1] else
+      paste(entry$record_id, entry$timestamp, entry$sensor,
+            entry$description, entry$direction, sep = " | ")
+    normalized[[entry$key]] <- entry
+  }
+  list(records = normalized, collected_at = cops_or_dash(sel$collected_at,
+    cops_or_dash(node$sources$ipmi$collected_at, "")),
+    source = cops_or_dash(sel$source, "sel"),
+    source_type = cops_or_dash(sel$source_type, ""),
+    transport = cops_or_dash(sel$transport, ""))
+}
+
+#' New SEL records join the hardware feed as LOGGED activity, not inferred
+#' incidents. A bounded log losing a row or being cleared proves no recovery.
+#' The first usable observation seeds a silent baseline; later records each
+#' have a deterministic event ID, protecting delivery even after checkpoint
+#' failure/replay. Seen hashes survive missing nodes and bounded-log rollover.
+cops_notify_diff_sel <- function(curr, prev = NULL, state = NULL) {
+  state <- if (is.list(state)) state else list()
+  events <- list()
+  nodes_by_name <- function(nodes) {
+    result <- list()
+    for (i in seq_along(nodes)) {
+      node <- nodes[[i]]
+      if (!is.list(node)) next
+      name <- cops_or_dash(node$node,
+        cops_or_dash(node$hostname, cops_or_dash(names(nodes)[i], "")))
+      if (nzchar(name)) result[[tolower(name)]] <- node
+    }
+    result
+  }
+  previous <- nodes_by_name(prev)
+  current <- nodes_by_name(curr)
+  # Upgrade the old checkpoint before inspecting current evidence. A failed
+  # or older first read must not erase the last successful baseline.
+  for (name in names(previous)) {
+    if (!is.null(state[[name]])) next
+    old <- cops_notify_sel_observation(previous[[name]])
+    if (!is.null(old)) state[[name]] <- list(keys = names(old$records), collected_at = old$collected_at)
+  }
+  for (name in names(current)) {
+    node <- current[[name]]
+    observation <- cops_notify_sel_observation(node)
+    if (is.null(observation)) next
+    known <- state[[name]]
+    stamp <- cops_notify_parse_time(observation$collected_at)
+    prior_stamp <- cops_notify_parse_time(known$collected_at)
+    if (!is.na(stamp) && !is.na(prior_stamp) && stamp < prior_stamp) next
+    keys <- names(observation$records)
+    new_keys <- if (is.null(known)) character() else setdiff(keys, known$keys)
+    for (key in new_keys) {
+      record <- observation$records[[key]]
+      hostname <- cops_or_dash(node$node, cops_or_dash(node$hostname, name))
+      ev <- cops_notify_event("SEL_EVENT", "SEL", record$severity, "LOGGED",
+        summary = paste0(hostname, " SEL: ", cops_or_dash(record$sensor, "event"),
+          if (nzchar(record$description)) paste0(" — ", record$description) else ""),
+        details = record$raw, hostname = hostname, cluster = node$cluster,
+        rack = node$rack, component = key, source = observation$source,
+        current_value = record$direction, snapshot_timestamp = observation$collected_at,
+        recommendation = "Review the SEL entry and current hardware health.",
+        metadata = list(record_id = record$record_id, event_timestamp = record$timestamp,
+          direction = record$direction, sel_raw = record$raw,
+          sel_explanation = record$description, source_type = observation$source_type,
+          transport = observation$transport, bmc_ip = cops_or_dash(node$bmc_ip, "")))
+      # The component shown to operators is the sensor; the fingerprint has
+      # already incorporated the complete immutable record identity.
+      ev$component <- cops_or_dash(record$sensor, "SEL event")
+      ev$event_id <- paste0("EVSEL-", ev$fingerprint)
+      events[[length(events) + 1L]] <- ev
+    }
+    state[[name]] <- list(keys = union(known$keys, keys),
+      collected_at = if (!is.na(stamp)) observation$collected_at else known$collected_at)
+  }
+  list(events = events, state = state)
 }
 
 # Worker-safe state normalization; notification collection must not depend on

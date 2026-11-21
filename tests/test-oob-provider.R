@@ -75,11 +75,11 @@ cops_error <- function(status, message, detail = NULL, data = NULL) {
        error = list(status = status, message = message, detail = detail))
 }
 cops_vendor_short <- function(name) name
-cops_parse_sel_raw <- function(raw) {
-  if (!nzchar(raw)) return(list())
-  list(list(severity = "Critical", timestamp = "01/01/2024 00:00:01",
-            sensor = "PSU", description = "Power supply failed"))
-}
+# Use the real legacy parser as well as the real FreeIPMI parser. The former
+# requires six pipe columns and must not consume compact typed-SEL diagnostics.
+api_helpers <- new.env(parent = globalenv())
+sys.source(file.path(repo, "R", "api_client.R"), envir = api_helpers)
+cops_parse_sel_raw <- api_helpers$cops_parse_sel_raw
 cops_ipmi_power_state <- function(out, err = "") {
   if (grepl("power is on", tolower(out), fixed = TRUE)) return("on")
   if (grepl("power is off", tolower(out), fixed = TRUE)) return("off")
@@ -212,16 +212,44 @@ expect(!isTRUE(bad$ok) && identical(bad$error_code, "unsupported_capability"),
 # ---------------------------------------------------------------------------
 # 4. SEL list invokes only SEL commands.
 # ---------------------------------------------------------------------------
+sel_csv <- paste(
+  "1,Sep-11-2026,05:18:47,PSU1,Power Supply,Asserted,Power supply failed",
+  "2,Sep-11-2026,05:19:47,Inlet,Temperature,Asserted,Upper non-critical threshold",
+  "3,Sep-11-2026,05:20:47,PSU1,Power Supply,Deasserted,Power supply failed",
+  sep = "\n")
 res <- cops_oob_sel_list("node340", actor = "op1",
-                         runner = record_runner(0L, "1,SEL,01/01/2024,PSU,Power Supply,Asserted,Power supply failed,Nominal"))
+                         runner = record_runner(0L, sel_csv))
 expect(isTRUE(res$ok), "OOB SEL list succeeds")
 expect(basename(.test_env$last_tool) == "ipmi-sel" &&
        "--comma-separated-output" %in% .test_env$last_argv,
        "SEL list uses ipmi-sel CSV output")
 expect(identical(res$data$source, "freeipmi_oob"),
        "OOB SEL records are labelled freeipmi_oob, not agent")
-expect(length(res$data$events) >= 0L && !is.null(res$data$raw),
-       "normalized events + raw BMC text are returned")
+expect(length(res$data$events) == 3L && !is.null(res$data$raw) &&
+       identical(vapply(res$data$events, `[[`, "", "record_id"), c("1", "2", "3")) &&
+       identical(res$data$events[[2]]$severity, "Warning") &&
+       identical(res$data$events[[3]]$direction, "Deasserted") &&
+       identical(res$data$events[[3]]$state, res$data$events[[3]]$direction) &&
+       identical(res$data$events[[1]]$timestamp, "Sep-11-2026 05:18:47") &&
+       identical(res$data$partial, FALSE),
+       "real FreeIPMI rows preserve identity, severity, timestamp and direction")
+partial_sel <- cops_oob_sel_list("node340", actor = "op1",
+  runner = record_runner(0L, paste(sel_csv, "malformed row", sep = "\n")))
+expect(length(partial_sel$data$events) == 3L && isTRUE(partial_sel$data$partial),
+       "malformed CSV rows remain marked partial alongside usable evidence")
+empty_sel <- cops_oob_sel_list("node340", actor = "op1", runner = record_runner(0L, ""))
+expect(isTRUE(empty_sel$ok) && length(empty_sel$data$events) == 0L &&
+       identical(empty_sel$data$partial, FALSE),
+       "successful empty SEL is complete evidence")
+notification_helpers <- new.env(parent = globalenv())
+sys.source(file.path(repo, "R", "notification_engine.R"), envir = notification_helpers)
+observation <- notification_helpers$cops_notify_sel_observation(list(sel = res$data))
+expect(length(observation$records) == 3L &&
+       identical(vapply(observation$records, `[[`, "", "severity"),
+                 setNames(c("CRITICAL", "WARNING", "INFO"), names(observation$records))),
+       "real OOB records reach notifications with deassertions retained as INFO")
+expect(is.null(notification_helpers$cops_notify_sel_observation(list(sel = partial_sel$data))),
+       "partial OOB records cannot establish a complete notification baseline")
 
 # ---------------------------------------------------------------------------
 # 5. SEL clear requires the permission; denied actors never spawn a process.

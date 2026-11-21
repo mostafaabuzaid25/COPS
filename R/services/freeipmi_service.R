@@ -541,7 +541,9 @@ cops_freeipmi_parse_sel <- function(raw) {
       r <- df[i, ]
       severity <- "Info"
       ev_txt <- tolower(paste(r$event, r$event_state))
-      if (grepl("critical|fail|fatal|non-recoverable|nonrecoverable|nr\\b",
+      if (grepl("non[- ]?critical|\\bnc\\b", ev_txt)) {
+        severity <- "Warning"
+      } else if (grepl("critical|fail|fatal|non-recoverable|nonrecoverable|nr\\b",
                 ev_txt)) {
         severity <- "Critical"
       } else if (grepl("warn|non-critical|noncritical|nc\\b|assert|deassert",
@@ -556,6 +558,7 @@ cops_freeipmi_parse_sel <- function(raw) {
         sensor_type = cops_or_dash(r$sensor_type, ""),
         description = cops_or_dash(r$event, ""),
         direction = cops_or_dash(r$event_state, ""),
+        state = cops_or_dash(r$event_state, ""),
         severity = severity)
     }
   }

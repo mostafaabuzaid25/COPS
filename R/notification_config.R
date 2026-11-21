@@ -25,7 +25,6 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     high_alerts       = list(enabled = TRUE, immediate = TRUE),
     warning_digest    = list(enabled = TRUE, immediate = FALSE),
     recovery_alerts   = list(enabled = TRUE, immediate = TRUE),
-    sel_alerts        = list(enabled = TRUE, immediate = TRUE),
     slurm_alerts      = list(enabled = TRUE, immediate = TRUE),
     slurm_activity    = list(enabled = TRUE, immediate = FALSE, repeat_hours = 2),
     maintenance_actions = list(enabled = TRUE, immediate = TRUE),
@@ -268,6 +267,20 @@ cops_notify_is_test <- function(template, test_mode = FALSE) {
     (length(template) == 1L && !is.na(template) && template %in% c("test_email", "rule_test"))
 }
 
+# SEL is part of the hardware feed. Normalize before merging defaults so a
+# legacy SEL-only override keeps its delivery policy. An explicitly configured
+# hardware policy takes precedence when both names exist; never schedule both.
+cops_notify_normalize_feeds <- function(cfg) {
+  if (!is.list(cfg) || !is.list(cfg$rules)) return(cfg)
+  if ("sel_alerts" %in% names(cfg$rules)) {
+    if (!"hardware_alerts" %in% names(cfg$rules)) {
+      cfg$rules["hardware_alerts"] <- cfg$rules["sel_alerts"]
+    }
+    cfg$rules$sel_alerts <- NULL
+  }
+  cfg
+}
+
 cops_load_notification_config <- function() {
   path <- cops_notification_config_path()
   result <- tryCatch({
@@ -275,7 +288,7 @@ cops_load_notification_config <- function() {
     if (file.exists(path)) {
       loaded <- yaml::read_yaml(path)
       if (!is.list(loaded) || is.null(names(loaded)) || !length(loaded)) stop("configuration must be a nonempty mapping")
-      cfg <- cops_merge_config(cfg, loaded)
+      cfg <- cops_merge_config(cfg, cops_notify_normalize_feeds(loaded))
     } else if (nzchar(trimws(Sys.getenv("COPS_NOTIFICATIONS_CONFIG", "")))) {
       stop("configured notification routing file is missing")
     }
@@ -316,6 +329,7 @@ cops_notify_config_refresh <- function() {
 }
 
 cops_save_notification_config <- function(cfg) {
+  cfg <- cops_notify_normalize_feeds(cfg)
   problems <- cops_validate_notification_config(cfg)
   if (length(problems)) {
     warning("[COPS][notification] ", paste(problems, collapse = "; "))

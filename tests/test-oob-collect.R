@@ -188,6 +188,22 @@ expect(identical(good$bmc_check, "freeipmi_oob") &&
          identical(good$collection_driver, "LAN_2_0"),
        "good record carries freeipmi_oob provenance + typed sections")
 
+# Both dropped CSV rows and salvaged incomplete output must remain visible
+# on SEL itself; notification baselines consume this published section.
+sel_result <- list(asset = "n_sel", binding = list(bmc_ip = "192.0.2.40"),
+  ok = TRUE, sections = list(sel = list(events = list(list(record_id = "1",
+    sensor = "PSU1", description = "Power supply failed", direction = "Asserted")),
+    partial = 0L)))
+expect(identical(cops_oob_asset_record(sel_result)$sel$partial, FALSE),
+       "complete fan-out SEL record is not partial")
+sel_result$sections$sel$partial <- 1L
+expect(isTRUE(cops_oob_asset_record(sel_result)$sel$partial),
+       "fan-out SEL preserves the parser's dropped-row flag")
+sel_result$sections$sel$partial <- 0L
+sel_result$sections$sel$partial_output <- TRUE
+expect(isTRUE(cops_oob_asset_record(sel_result)$sel$partial),
+       "fan-out SEL preserves the salvaged-output flag")
+
 # --- cancellation ---------------------------------------------------------------
 cancel_flag <- file.path(tmp, "CANCEL")
 file.create(cancel_flag)

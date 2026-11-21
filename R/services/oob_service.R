@@ -351,15 +351,16 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
   #   power.status -> "Chassis Power is on|off"
   #   sel.list/elist -> "record_id | timestamp | sensor | event" lines
   stdout <- res$stdout
+  sel <- NULL
   if (identical(freeipmi_op, "power_status")) {
     p <- cops_freeipmi_parse_power_status(stdout, binding$bmc_ip)
     stdout <- sprintf("Chassis Power is %s", p$power)
   } else if (identical(freeipmi_op, "sel")) {
-    parsed <- cops_freeipmi_parse_sel(stdout)
-    if (length(parsed$events)) stdout <- parsed$raw
+    sel <- cops_freeipmi_parse_sel(stdout)
+    if (length(sel$events)) stdout <- sel$raw
   }
   list(ok = TRUE, stdout = stdout, stderr = res$stderr,
-       error_code = "", duration_ms = res$duration_ms %||% 0)
+       error_code = "", duration_ms = res$duration_ms %||% 0, sel = sel)
 }
 
 # --- capability model --------------------------------------------------------
@@ -915,13 +916,19 @@ cops_oob_sel_list <- function(node, actor = "", elist = TRUE, runner = NULL) {
   cops_oob_audit(actor, node, "sel.list",
                  if (isTRUE(res$ok)) "ok" else "error", ep, res$message)
   if (!isTRUE(res$ok)) return(cops_error(res$error_code, res$message))
-  events <- tryCatch(cops_parse_sel_raw(res$stdout), error = function(e) list())
+  # The FreeIPMI parser already supplies typed records including direction.
+  # Its compact diagnostic text is not the six-column legacy elist format;
+  # reparsing that text would discard every record from a successful read.
+  events <- if (is.list(res$sel)) res$sel$events %||% list() else
+    tryCatch(cops_parse_sel_raw(res$stdout), error = function(e) list())
+  partial <- is.list(res$sel) && isTRUE(res$sel$partial > 0L)
   crit <- sum(vapply(events, function(e) identical(e$severity, "Critical"),
                      logical(1)))
   warn <- sum(vapply(events, function(e) identical(e$severity, "Warning"),
                      logical(1)))
   list(ok = TRUE, data = list(status = "ok", events = events,
                               entries = length(events), raw = res$stdout,
+                              partial = partial,
                               source = "freeipmi_oob", provider = "freeipmi",
                               bmc = ep$bmc_ip, critical = crit,
                               warning = warn,

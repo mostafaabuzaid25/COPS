@@ -136,12 +136,13 @@ COPS_DISPLAY_LABELS <- c(
   from_name = "From name",
   from_address = "From address",
 
-  # --- notification feeds (16 rules keys in notification_config.R) -------
+  # --- notification feeds and legacy delivery labels --------------------
   critical_alerts = "Critical alerts",
   high_alerts = "High alerts",
   warning_digest = "Warning digest",
   recovery_alerts = "Recovery alerts",
-  sel_alerts = "SEL alerts",
+  sel_alert = "Hardware alert · SEL",
+  sel_alerts = "Hardware alerts · SEL (legacy)",
   slurm_alerts = "Slurm alerts",
   slurm_activity = "Slurm activity",
   maintenance_actions = "Maintenance actions",

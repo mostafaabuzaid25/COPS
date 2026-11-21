@@ -207,7 +207,8 @@ main <- function() {
   rng <- cops_notify_fmt_range("2026-10-21T17:04:00Z", "2026-10-21T19:04:00Z")
   stopifnot(grepl("October 21, 2026", rng, fixed = TRUE), grepl("EDT$", rng))
   COPS_NOTIFICATION_CFG$display_timezone <<- "UTC"
-  # Mixed stored offset forms at the same instant both land in the window.
+  # Legacy SEL rows and other hardware share one window even when their
+  # stored timestamps use different offsets for the same instant.
   DBI::dbExecute(con, "DELETE FROM events")
   ev_a <- cops_notify_event("SEL_EVT", "SEL", "HIGH", "OPEN", "a", hostname = "nA")
   ev_a$first_seen <- "2026-09-07T08:00:00-0400"
@@ -215,10 +216,23 @@ main <- function() {
   ev_b <- cops_notify_event("SEL_EVT2", "SEL", "HIGH", "OPEN", "b", hostname = "nB")
   ev_b$first_seen <- "2026-09-07T12:00:00Z"
   cops_notify_store_event(ev_b, con)
-  got <- cops_notify_feed_events(con, "sel_alerts",
-    window_start = as.POSIXct("2026-09-07 11:00:00", tz = "UTC"),
-    now = as.POSIXct("2026-09-07 13:00:00", tz = "UTC"))
-  stopifnot(sort(got$hostname) == c("nA", "nB"))
+  ev_c <- cops_notify_event("BMC_EVT", "BMC", "HIGH", "OPEN", "c", hostname = "nC")
+  ev_c$first_seen <- "2026-09-07T14:00:00+0200"
+  cops_notify_store_event(ev_c, con)
+  ev_old <- cops_notify_event("SEL_OLD", "SEL", "HIGH", "LOGGED", "old", hostname = "nOld")
+  ev_old$first_seen <- "2026-09-07T06:59:59-0400"
+  cops_notify_store_event(ev_old, con)
+  ev_resolved <- cops_notify_event("SEL_RESOLVED", "SEL", "HIGH", "RECOVERED", "resolved", hostname = "nResolved")
+  ev_resolved$first_seen <- "2026-09-07T10:00:00Z"
+  ev_resolved$resolved_at <- "2026-09-07T08:00:00-0400"
+  cops_notify_store_event(ev_resolved, con)
+  window_start <- as.POSIXct("2026-09-07 11:00:00", tz = "UTC")
+  window_end <- as.POSIXct("2026-09-07 13:00:00", tz = "UTC")
+  got <- cops_notify_feed_events(con, "hardware_alerts", window_start, window_end)
+  recovered <- cops_notify_feed_events(con, "recovery_alerts", window_start, window_end)
+  stopifnot(identical(sort(got$hostname), c("nA", "nB", "nC")),
+    identical(recovered$hostname, "nResolved"),
+    nrow(cops_notify_feed_events(con, "sel_alerts", window_start, window_end)) == 0L)
   cat("OK\n")
 
   cat("queue priority policy: ")

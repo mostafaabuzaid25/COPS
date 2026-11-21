@@ -80,13 +80,16 @@ cops_notify_digest_node_counts <- function() {
   list(total = total, healthy = healthy, down = total - healthy)
 }
 
-# One row per currently-open incident with a populated summary, most
-# severe first — the "Notable events" section of digest templates.
+# Open incidents and newly observed SEL evidence with populated summaries,
+# most severe first — the "Notable events" section of digest templates.
+# SEL records are immutable log entries, not evidence of an ongoing fault;
+# include them in the reporting window without inflating open-incident counts.
 # Returns a data.frame (severity/node/event) for the color-coded table;
 # cops_notify_digest_notable_text() renders the same rows for text mail.
 cops_notify_digest_notable <- function(activity, limit = 5L) {
   events <- activity$events
-  ok <- activity$open & !is.na(events$summary) & nzchar(events$summary)
+  recent_sel <- activity$opened & events$category == "SEL" & events$status == "LOGGED"
+  ok <- (activity$open | recent_sel) & !is.na(events$summary) & nzchar(events$summary)
   idx <- which(ok)
   if (!length(idx))
     return(data.frame(severity = character(0), node = character(0),
@@ -298,13 +301,39 @@ cops_notify_feed_events <- function(con, feed, window_start, now = Sys.time()) {
 
 cops_notify_feed_digest <- function(feed, con, now = Sys.time(),
                                     window_start, dispatch = TRUE) {
-  events <- cops_notify_feed_events(con, feed, window_start, now)
+  query_start <- window_start
+  sel_cutoff <- NA_real_
+  if (identical(feed, "hardware_alerts")) {
+    # Legacy hardware and SEL feeds can have different reporting windows.
+    # Keep each source's coverage until the first combined report, then use
+    # the combined report's durable claim. Old reports/outbox stay untouched.
+    legacy <- DBI::dbGetQuery(con,
+      "SELECT generated_at FROM report_runs WHERE report_type = 'sel_alerts'
+       OR (report_type = 'hardware_alerts' AND run_id LIKE 'hardware_alerts:sel-merged:%')")
+    stamps <- vapply(legacy$generated_at, function(value)
+      as.numeric(cops_notify_parse_time(value)), numeric(1))
+    stamps <- stamps[is.finite(stamps) & stamps <= as.numeric(now)]
+    if (length(stamps)) {
+      sel_cutoff <- max(stamps)
+      query_start <- min(window_start, as.POSIXct(sel_cutoff, origin = "1970-01-01", tz = "UTC"))
+    }
+  }
+  events <- cops_notify_feed_events(con, feed, query_start, now)
+  if (nrow(events) && is.finite(sel_cutoff)) {
+    observed <- vapply(events$first_seen, function(value)
+      as.numeric(cops_notify_parse_time(value)), numeric(1))
+    keep <- ifelse(events$category == "SEL", observed > sel_cutoff,
+                   observed >= as.numeric(window_start))
+    events <- events[keep, , drop = FALSE]
+  }
   if (!nrow(events)) return(invisible(character()))
   rendered <- cops_email_render(
-    cops_email_build_digest(events, feed, window_start, now))
+    cops_email_build_digest(events, feed, query_start, now))
   tag <- cops_notify_dev_tag()
   subject <- paste0(tag, if (nzchar(tag)) " " else "", rendered$subject)
-  cops_notify_report_queue(feed, format(now, "%Y%m%d%H%M"), subject,
+  label <- paste0(if (identical(feed, "hardware_alerts")) "sel-merged:" else "",
+                  format(now, "%Y%m%d%H%M"))
+  cops_notify_report_queue(feed, label, subject,
                            rendered$text, con, now, dispatch,
                            body_html = rendered$html)
 }
@@ -323,10 +352,14 @@ cops_notify_schedule_reports <- function(con = NULL, now = Sys.time()) {
   local <- as.POSIXlt(now, tz = display_tz)
   results <- list()
   last_run <- function(type) {
-    row <- DBI::dbGetQuery(con,
-      "SELECT max(generated_at) AS g FROM report_runs WHERE report_type = ?",
+    rows <- DBI::dbGetQuery(con,
+      "SELECT generated_at FROM report_runs WHERE report_type = ?",
       params = list(type))
-    cops_notify_parse_time(row$g[1])
+    stamps <- vapply(rows$generated_at, function(value)
+      as.numeric(cops_notify_parse_time(value)), numeric(1))
+    stamps <- stamps[is.finite(stamps)]
+    as.POSIXct(if (length(stamps)) max(stamps) else NA_real_,
+               origin = "1970-01-01", tz = "UTC")
   }
   for (name in names(COPS_NOTIFICATION_CFG$rules)) {
     config <- COPS_NOTIFICATION_CFG$rules[[name]]

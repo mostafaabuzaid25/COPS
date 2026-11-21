@@ -20,7 +20,8 @@ COPS_EMAIL_TONES <- list(
 COPS_NOTIFY_FEED_LABELS <- c(
   critical_alerts = "Critical Alerts", high_alerts = "High Alerts",
   warning_digest = "Warnings", recovery_alerts = "Recoveries",
-  sel_alerts = "SEL Alerts", slurm_alerts = "Slurm Alerts",
+  sel_alert = "Hardware Alert · SEL", sel_alerts = "Hardware Alerts · SEL (legacy)",
+  slurm_alerts = "Slurm Alerts",
   slurm_activity = "Slurm Activity", maintenance_actions = "Maintenance Actions",
   power_actions = "Power Actions", hardware_alerts = "Hardware Alerts",
   security_alerts = "Security Alerts", collection_alerts = "Collection Alerts",
@@ -670,24 +671,33 @@ cops_email_build_agent_recovered <- function(data) {
 }
 
 cops_email_build_sel_alert <- function(data) {
+  # Producers store SEL evidence in metadata; older callers and template
+  # previews supply top-level fields. Preserve both event contracts.
+  md <- cops_email_metadata_of(data)
+  raw <- cops_or_dash(data$sel_raw, cops_or_dash(md$sel_raw, data$details))
+  explanation <- cops_or_dash(data$sel_explanation,
+    cops_or_dash(md$sel_explanation, data$summary))
+  bmc_ip <- cops_or_dash(data$bmc_ip, md$bmc_ip)
+  event_timestamp <- cops_or_dash(data$event_timestamp,
+    cops_or_dash(md$event_timestamp, data$first_seen))
   msg <- cops_email_message(
     kind = "sel_alert",
     title = paste0(cops_or_dash(data$hostname, "host"), " — ", cops_or_dash(data$component, "SEL event")),
     tone = data$severity,
-    summary = cops_or_dash(data$sel_explanation, data$summary),
-    eyebrow = "SYSTEM EVENT LOG",
+    summary = explanation,
+    eyebrow = "HARDWARE · SYSTEM EVENT LOG",
     meta = list(
-      Host = data$hostname, `BMC IP` = data$bmc_ip, Severity = data$severity,
-      `Event timestamp` = cops_email_time(data$event_timestamp),
+      Host = data$hostname, `BMC IP` = bmc_ip, Severity = data$severity,
+      `Event timestamp` = cops_email_time(event_timestamp),
       Component = data$component),
     sections = list(
-      cops_email_section("Raw SEL entry", body = data$sel_raw, mono = TRUE),
-      cops_email_section("Explanation", body = data$sel_explanation)),
+      cops_email_section("Raw SEL entry", body = raw, mono = TRUE),
+      cops_email_section("Explanation", body = explanation)),
     action = data$recommendation,
     link = cops_email_link(data$cops_url),
     identifier = data$event_id,
     footnote = NULL)
-  msg$subject <- cops_email_subject(data$severity, "SEL",
+  msg$subject <- cops_email_subject(data$severity, "HARDWARE",
     paste0(cops_or_dash(data$hostname, "host"), " — ", cops_or_dash(data$component, "event")))
   msg
 }

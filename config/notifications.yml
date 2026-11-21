@@ -21,9 +21,6 @@ rules:
   recovery_alerts:
     enabled: yes
     immediate: yes
-  sel_alerts:
-    enabled: yes
-    immediate: yes
   slurm_alerts:
     enabled: yes
     immediate: yes

@@ -72,6 +72,47 @@ main <- function() {
   invisible(suppressMessages(cops_load_notification_config()))
   stopifnot(!cops_notify_enabled(), !COPS_NOTIFICATION_CONFIG_STATUS$ok)
   stopifnot(cops_save_notification_config(cfg))
+
+  cat("OK\nlegacy SEL policy migration on load and save: ")
+  stopifnot(!"sel_alerts" %in% names(COPS_NOTIFICATION_DEFAULTS$rules))
+  legacy_policy <- list(enabled = FALSE, immediate = FALSE,
+    repeat_days = 1L, repeat_hours = 2L, repeat_minutes = 3L)
+  migration_cases <- list(
+    list(legacy = legacy_policy, hardware = NULL),
+    list(legacy = legacy_policy,
+      hardware = list(enabled = TRUE, immediate = TRUE, repeat_minutes = 5L)),
+    list(legacy = list(enabled = TRUE, immediate = TRUE, repeat_minutes = 10L),
+      hardware = list(enabled = FALSE, immediate = FALSE, repeat_minutes = 0L)))
+  for (case in migration_cases) {
+    legacy_cfg <- cfg
+    legacy_cfg$rules$hardware_alerts <- case$hardware
+    legacy_cfg$rules$sel_alerts <- case$legacy
+    expected <- case$hardware %||% case$legacy
+    # Read an old file directly: defaults must not mask a SEL-only override.
+    yaml::write_yaml(legacy_cfg, Sys.getenv("COPS_NOTIFICATIONS_CONFIG"))
+    invisible(cops_load_notification_config())
+    stopifnot(COPS_NOTIFICATION_CONFIG_STATUS$ok,
+      !"sel_alerts" %in% names(COPS_NOTIFICATION_CFG$rules),
+      identical(COPS_NOTIFICATION_CFG$rules$hardware_alerts, expected),
+      !cops_notify_rule("sel_alerts")$enabled)
+    # Saving legacy input also persists only the canonical hardware policy.
+    stopifnot(cops_save_notification_config(legacy_cfg))
+    saved <- yaml::read_yaml(Sys.getenv("COPS_NOTIFICATIONS_CONFIG"))
+    stopifnot(!"sel_alerts" %in% names(saved$rules),
+      identical(saved$rules$hardware_alerts, expected),
+      identical(COPS_NOTIFICATION_CFG$rules$hardware_alerts, expected))
+    invisible(cops_load_notification_config())
+    stopifnot(identical(COPS_NOTIFICATION_CFG$rules$hardware_alerts, expected))
+  }
+  # A migrated policy still receives interval validation, without replacing
+  # the last good configuration when the legacy value is invalid.
+  original <- readLines(Sys.getenv("COPS_NOTIFICATIONS_CONFIG"))
+  invalid_legacy <- cfg
+  invalid_legacy$rules$hardware_alerts <- NULL
+  invalid_legacy$rules$sel_alerts <- list(enabled = TRUE, immediate = TRUE, repeat_hours = 24L)
+  stopifnot(!suppressWarnings(cops_save_notification_config(invalid_legacy)),
+    identical(original, readLines(Sys.getenv("COPS_NOTIFICATIONS_CONFIG"))))
+  stopifnot(cops_save_notification_config(cfg))
   cops_rules_list <<- saved_rules
   cat("OK\n")
 
@@ -111,14 +152,47 @@ main <- function() {
 
   cat("routing controls, suppressed recipients, and repeated action identities: ")
   ev <- cops_notify_event("CPU_HIGH", "CPU", "HIGH", "OPEN", "CPU high", hostname = "node02")
+  sel <- cops_notify_event("SEL_HIGH", "SEL", "HIGH", "LOGGED", "SEL fault", hostname = "node03")
+  COPS_NOTIFICATION_CFG$groups$administrators <<- list(enabled = TRUE, recipients = list("admin@example.edu"))
+  hardware_recipients <- c("admin@example.edu", "hardware@example.edu")
+  for (event in list(ev, sel)) {
+    matched <- cops_notify_rule_match(event, con)
+    stopifnot(identical(cops_notify_feed_for_event(event), "hardware_alerts"),
+      identical(matched$rule, "hardware_alerts"), isTRUE(matched$immediate),
+      identical(sort(matched$groups), hardware_recipients))
+  }
   COPS_NOTIFICATION_CFG$rules$high_alerts$enabled <<- FALSE
-  stopifnot(is.null(cops_notify_rule_match(ev, con)))
+  stopifnot(is.null(cops_notify_rule_match(ev, con)),
+    is.null(cops_notify_rule_match(sel, con)))
+  COPS_NOTIFICATION_CFG$rules$high_alerts$enabled <<- TRUE
+  sel_critical <- sel; sel_critical$severity <- "CRITICAL"
+  COPS_NOTIFICATION_CFG$rules$critical_alerts$enabled <<- FALSE
+  stopifnot(is.null(cops_notify_rule_match(sel_critical, con)),
+    !is.null(cops_notify_rule_match(sel, con)))
+  COPS_NOTIFICATION_CFG$rules$critical_alerts$enabled <<- TRUE
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$enabled <<- FALSE
+  stopifnot(is.null(cops_notify_rule_match(ev, con)),
+    is.null(cops_notify_rule_match(sel, con)))
+  # Recovery remains independently controlled even with hardware and the
+  # original alert's severity disabled, and uses the recovery recipients.
+  recovered_sel <- sel; recovered_sel$status <- "RECOVERED"; recovered_sel$event_type <- "RECOVERY"
+  COPS_NOTIFICATION_CFG$rules$high_alerts$enabled <<- FALSE
+  recovered_match <- cops_notify_rule_match(recovered_sel, con)
+  stopifnot(identical(cops_notify_feed_for_event(recovered_sel), "recovery_alerts"),
+    identical(recovered_match$rule, "recovery_alerts"), isTRUE(recovered_match$immediate),
+    identical(sort(recovered_match$groups), c("admin@example.edu", "ops@example.edu")))
+  COPS_NOTIFICATION_CFG$rules$recovery_alerts$enabled <<- FALSE
+  stopifnot(is.null(cops_notify_rule_match(recovered_sel, con)))
+  COPS_NOTIFICATION_CFG$rules$recovery_alerts$enabled <<- TRUE
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$enabled <<- TRUE
   COPS_NOTIFICATION_CFG$rules$high_alerts$enabled <<- TRUE
   COPS_NOTIFICATION_CFG$rules$hardware_alerts$immediate <<- FALSE
-  stopifnot(is.null(cops_notify_queue_event(ev, con)))
+  stopifnot(is.null(cops_notify_queue_event(ev, con)),
+    is.null(cops_notify_queue_event(sel, con)))
   COPS_NOTIFICATION_CFG$rules$hardware_alerts$immediate <<- TRUE
   for (name in names(COPS_NOTIFICATION_CFG$groups)) COPS_NOTIFICATION_CFG$groups[[name]]$enabled <<- FALSE
-  stopifnot(length(cops_notify_recipient_groups(ev, "hardware_alerts")) == 0L)
+  stopifnot(length(cops_notify_recipient_groups(ev, "hardware_alerts")) == 0L,
+    length(cops_notify_rule_match(sel, con)$groups) == 0L)
   COPS_NOTIFICATION_CFG <<- cfg
   action <- cops_notify_event("POWER_ON", "POWER", "INFO", "OPEN", "power on", hostname = "node01")
   first <- cops_notify_queue_event(action, con); second <- cops_notify_queue_event(action, con)
@@ -164,40 +238,202 @@ main <- function() {
   stopifnot(nrow(report_rows) == 2L, all(nzchar(report_rows$body_html)))
   cat("OK\n")
 
-  cat("per-feed repetition interval digests: ")
+  cat("one hardware repetition digest for SEL and hardware events: ")
   stopifnot(cops_notify_rule_interval_s(list()) == 0,
     cops_notify_rule_interval_s(list(repeat_days = 1L, repeat_hours = 2L, repeat_minutes = 30L)) == 95400,
     cops_notify_rule_interval_s(list(repeat_minutes = "5")) == 300)
-  bad <- cfg; bad$rules$sel_alerts$repeat_hours <- 24
+  bad <- cfg; bad$rules$hardware_alerts$repeat_hours <- 24
   stopifnot(!suppressWarnings(cops_save_notification_config(bad)))
   DBI::dbExecute(con, "DELETE FROM events")
+  DBI::dbExecute(con, "DELETE FROM outbox")
   DBI::dbExecute(con, "DELETE FROM report_runs")
   now2 <- as.POSIXct("2026-09-07 12:00:00", tz = "UTC")
+  COPS_NOTIFICATION_CFG$rules$daily_digest$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$rules$weekly_report$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$groups$administrators <<- list(enabled = TRUE, recipients = list("admin@example.edu"))
+  # An existing SEL row keeps its category and identity after the feed merge.
+  legacy_sel <- cops_notify_event("SEL_LEGACY", "SEL", "HIGH", "LOGGED",
+    "Existing SEL memory fault", hostname = "legacy-node")
+  legacy_sel$first_seen <- format(now2 - 180, "%Y-%m-%dT%H:%M:%S%z")
+  cops_notify_store_event(legacy_sel, con)
+  legacy_row <- DBI::dbGetQuery(con, "SELECT * FROM events WHERE fingerprint=?",
+    params = list(legacy_sel$fingerprint))
   # Interval mode demotes an immediate feed to digest — live dispatch path
-  # returns non-immediate so cops_notify_queue_event only stores the event.
-  COPS_NOTIFICATION_CFG$rules$sel_alerts$repeat_minutes <<- 5L
-  ev2 <- cops_notify_event("SEL_CRIT2", "SEL", "CRITICAL", "OPEN", "PSU fault", hostname = "node10")
-  match2 <- cops_notify_rule_match(ev2, con)
-  stopifnot(!is.null(match2), !isTRUE(match2$immediate),
-    is.null(cops_notify_queue_event(ev2, con)))
-  # Backdate the stored copy into the first digest window.
-  stored_id <- DBI::dbGetQuery(con, "SELECT event_id FROM events WHERE fingerprint=?",
-    params = list(ev2$fingerprint))$event_id
-  stopifnot(length(stored_id) == 1L)
-  DBI::dbExecute(con, "UPDATE events SET first_seen=?, last_seen=? WHERE event_id=?",
-    params = list(format(now2 - 60, "%Y-%m-%dT%H:%M:%S%z"),
-                  format(now2 - 60, "%Y-%m-%dT%H:%M:%S%z"), stored_id))
+  # stores both categories without sending a separate SEL notification.
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$repeat_minutes <<- 5L
+  ev2 <- cops_notify_event("SEL_CRIT2", "SEL", "CRITICAL", "LOGGED", "PSU fault", hostname = "node10")
+  ev3 <- cops_notify_event("CPU_DIGEST", "CPU", "HIGH", "OPEN", "CPU thermal fault", hostname = "node11")
+  for (event in list(ev2, ev3)) {
+    matched <- cops_notify_rule_match(event, con)
+    stopifnot(identical(matched$rule, "hardware_alerts"), !isTRUE(matched$immediate),
+      is.null(cops_notify_queue_event(event, con)))
+    # Backdate the stored copy into the first digest window.
+    stored_id <- DBI::dbGetQuery(con, "SELECT event_id FROM events WHERE fingerprint=?",
+      params = list(event$fingerprint))$event_id
+    stopifnot(length(stored_id) == 1L)
+    DBI::dbExecute(con, "UPDATE events SET first_seen=?, last_seen=? WHERE event_id=?",
+      params = list(format(now2 - 60, "%Y-%m-%dT%H:%M:%S%z"),
+                    format(now2 - 60, "%Y-%m-%dT%H:%M:%S%z"), stored_id))
+  }
+  stopifnot(DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 0L)
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$enabled <<- FALSE
+  stopifnot(length(cops_notify_schedule_reports(con, now2)) == 0L)
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$enabled <<- TRUE
+  COPS_NOTIFICATION_CFG$groups$administrators$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$groups$hardware$enabled <<- FALSE
+  stopifnot(length(cops_notify_schedule_reports(con, now2)) == 0L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM report_runs")$n == 0L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 0L)
+  COPS_NOTIFICATION_CFG$groups$administrators$enabled <<- TRUE
+  COPS_NOTIFICATION_CFG$groups$hardware$enabled <<- TRUE
   reports2 <- cops_notify_schedule_reports(con, now2)
-  stopifnot("sel_alerts" %in% names(reports2),
-    DBI::dbGetQuery(con, "SELECT count(*) n FROM report_runs WHERE report_type='sel_alerts'")$n == 1L,
-    DBI::dbGetQuery(con,
-      "SELECT count(*) n FROM outbox WHERE template='sel_alerts' AND body_text LIKE '%PSU fault%'")$n >= 1L)
+  runs2 <- DBI::dbGetQuery(con, "SELECT report_type FROM report_runs")
+  rows2 <- DBI::dbGetQuery(con, "SELECT recipient, template, body_text, body_html FROM outbox")
+  stopifnot(identical(names(reports2), "hardware_alerts"),
+    length(reports2$hardware_alerts) == 2L, nrow(runs2) == 1L,
+    identical(runs2$report_type, "hardware_alerts"),
+    nrow(rows2) == 2L,
+    identical(sort(rows2$recipient), hardware_recipients),
+    all(rows2$template == "hardware_alerts"), all(nzchar(rows2$body_html)),
+    all(grepl("PSU fault", rows2$body_text, fixed = TRUE)),
+    all(grepl("CPU thermal fault", rows2$body_text, fixed = TRUE)),
+    all(grepl("Existing SEL memory fault", rows2$body_text, fixed = TRUE)),
+    identical(legacy_row, DBI::dbGetQuery(con, "SELECT * FROM events WHERE fingerprint=?",
+      params = list(legacy_sel$fingerprint))), length(mails) == 1L)
   # Same tick: no re-run. One minute early: still not due. Next interval: due
   # again but there is nothing new to report.
   stopifnot(length(cops_notify_schedule_reports(con, now2)) == 0L,
-    !"sel_alerts" %in% names(cops_notify_schedule_reports(con, now2 + 299)),
-    !length(unlist(cops_notify_schedule_reports(con, now2 + 300))))
-  COPS_NOTIFICATION_CFG$rules$sel_alerts$repeat_minutes <<- NULL
+    !"hardware_alerts" %in% names(cops_notify_schedule_reports(con, now2 + 299)),
+    !length(unlist(cops_notify_schedule_reports(con, now2 + 300))),
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM report_runs")$n == 1L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 2L)
+  COPS_NOTIFICATION_CFG <<- cfg
+  cat("OK\n")
+
+  cat("legacy SEL digest watermark preserves unreported hardware: ")
+  DBI::dbExecute(con, "DELETE FROM events")
+  DBI::dbExecute(con, "DELETE FROM outbox")
+  DBI::dbExecute(con, "DELETE FROM report_runs")
+  COPS_NOTIFICATION_CFG$display_timezone <<- "UTC"
+  COPS_NOTIFICATION_CFG$rules$daily_digest$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$rules$weekly_report$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$repeat_minutes <<- 5L
+  COPS_NOTIFICATION_CFG$groups$administrators <<- list(enabled = TRUE, recipients = list("admin@example.edu"))
+  tick <- as.POSIXct("2026-09-07 12:05:00", tz = "UTC")
+  # Hardware last ran at 12:00; legacy SEL last ran at 12:02. The older
+  # SEL timestamp sorts later as text, so the watermark must compare instants.
+  DBI::dbAppendTable(con, "report_runs", data.frame(
+    run_id = c("hardware_alerts:legacy-hardware", "sel_alerts:legacy-earlier", "sel_alerts:legacy-latest"),
+    report_type = c("hardware_alerts", "sel_alerts", "sel_alerts"),
+    generated_at = c("2026-09-07T12:00:00Z", "2026-09-07T13:58:00+0200", "2026-09-07T08:02:00-0400"),
+    sent_to = "hardware@example.edu", status = "QUEUED"))
+  legacy_message <- cops_notify_queue("hardware@example.edu", "sel_alerts", "Legacy SEL report",
+    "Previously queued SEL entries", dedupe_key = "sel_alerts:legacy-latest|hardware@example.edu", con = con)
+  old_runs_query <- "SELECT * FROM report_runs WHERE run_id LIKE '%:legacy-%' ORDER BY run_id"
+  old_runs <- DBI::dbGetQuery(con, old_runs_query)
+  old_message <- DBI::dbGetQuery(con, "SELECT * FROM outbox WHERE message_id=?",
+    params = list(legacy_message))
+  entries <- data.frame(
+    type = c("SEL_BEFORE", "SEL_BOUNDARY", "SEL_FRESH", "CPU_BETWEEN"),
+    category = c("SEL", "SEL", "SEL", "CPU"),
+    summary = c("Already reported SEL", "Boundary reported SEL", "Fresh SEL fault", "Unreported CPU fault"),
+    stamp = c("2026-09-07T14:01:00+0200", "2026-09-07T12:02:00Z",
+      "2026-09-07T08:03:00-0400", "2026-09-07T12:01:00Z"))
+  for (i in seq_len(nrow(entries))) {
+    entry <- cops_notify_event(entries$type[i], entries$category[i], "HIGH",
+      if (entries$category[i] == "SEL") "LOGGED" else "OPEN",
+      entries$summary[i], hostname = paste0("migration-node", i))
+    entry$first_seen <- entries$stamp[i]
+    cops_notify_store_event(entry, con)
+  }
+  old_events <- DBI::dbGetQuery(con, "SELECT * FROM events ORDER BY event_id")
+  # Historical event queries still expose all four records; only outbound
+  # digests suppress SEL entries already covered by the legacy feed.
+  history <- cops_notify_feed_events(con, "hardware_alerts", tick - 300, tick)
+  stopifnot(identical(sort(history$event_type), sort(entries$type)))
+  migrated <- cops_notify_schedule_reports(con, tick)
+  merged_rows <- DBI::dbGetQuery(con, "SELECT recipient, body_text FROM outbox WHERE template='hardware_alerts'")
+  stopifnot(identical(names(migrated), "hardware_alerts"),
+    nrow(merged_rows) == 2L, identical(sort(merged_rows$recipient), hardware_recipients),
+    all(grepl("Fresh SEL fault", merged_rows$body_text, fixed = TRUE)),
+    all(grepl("Unreported CPU fault", merged_rows$body_text, fixed = TRUE)),
+    !any(grepl("Already reported SEL", merged_rows$body_text, fixed = TRUE)),
+    !any(grepl("Boundary reported SEL", merged_rows$body_text, fixed = TRUE)),
+    length(cops_notify_schedule_reports(con, tick)) == 0L,
+    length(cops_notify_schedule_reports(con, tick + 299)) == 0L,
+    length(cops_notify_schedule_reports(con, tick + 300)) == 0L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM report_runs")$n == 4L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 3L,
+    identical(old_runs, DBI::dbGetQuery(con, old_runs_query)),
+    identical(old_message, DBI::dbGetQuery(con, "SELECT * FROM outbox WHERE message_id=?",
+      params = list(legacy_message))),
+    identical(old_events, DBI::dbGetQuery(con, "SELECT * FROM events ORDER BY event_id")),
+    length(mails) == 1L)
+  COPS_NOTIFICATION_CFG <<- cfg
+  cat("OK\n")
+
+  cat("older SEL watermark catches up once without replaying hardware: ")
+  DBI::dbExecute(con, "DELETE FROM events")
+  DBI::dbExecute(con, "DELETE FROM outbox")
+  DBI::dbExecute(con, "DELETE FROM report_runs")
+  COPS_NOTIFICATION_CFG$display_timezone <<- "UTC"
+  COPS_NOTIFICATION_CFG$rules$daily_digest$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$rules$weekly_report$enabled <<- FALSE
+  COPS_NOTIFICATION_CFG$rules$hardware_alerts$repeat_minutes <<- 5L
+  COPS_NOTIFICATION_CFG$groups$administrators <<- list(enabled = TRUE, recipients = list("admin@example.edu"))
+  tick <- as.POSIXct("2026-09-07 12:07:00", tz = "UTC")
+  # SEL last ran at 12:00, before hardware at 12:02. The hardware offset
+  # sorts after the next UTC report even though it represents an older run.
+  DBI::dbAppendTable(con, "report_runs", data.frame(
+    run_id = c("sel_alerts:legacy-inverse-sel", "hardware_alerts:legacy-inverse-hardware"),
+    report_type = c("sel_alerts", "hardware_alerts"),
+    generated_at = c("2026-09-07T08:00:00-0400", "2026-09-07T14:02:00+0200"),
+    sent_to = "hardware@example.edu", status = "QUEUED"))
+  legacy_message <- cops_notify_queue("hardware@example.edu", "hardware_alerts", "Legacy hardware report",
+    "Previously queued hardware entries", dedupe_key = "hardware_alerts:legacy-inverse-hardware|hardware@example.edu", con = con)
+  old_runs <- DBI::dbGetQuery(con, old_runs_query)
+  old_message <- DBI::dbGetQuery(con, "SELECT * FROM outbox WHERE message_id=?",
+    params = list(legacy_message))
+  entries <- data.frame(
+    type = c("SEL_BACKLOG", "CPU_REPORTED", "CPU_FRESH"),
+    category = c("SEL", "CPU", "CPU"),
+    summary = c("Unreported older SEL", "Already reported CPU", "Fresh hardware fault"),
+    stamp = c("2026-09-07T14:01:00+0200", "2026-09-07T08:01:00-0400", "2026-09-07T12:04:00Z"))
+  for (i in seq_len(nrow(entries))) {
+    entry <- cops_notify_event(entries$type[i], entries$category[i], "HIGH",
+      if (entries$category[i] == "SEL") "LOGGED" else "OPEN",
+      entries$summary[i], hostname = paste0("inverse-node", i))
+    entry$first_seen <- entries$stamp[i]
+    cops_notify_store_event(entry, con)
+  }
+  caught_up <- cops_notify_schedule_reports(con, tick)
+  rows <- DBI::dbGetQuery(con, "SELECT message_id, body_text FROM outbox")
+  first_rows <- rows[rows$message_id %in% unlist(caught_up$hardware_alerts), , drop = FALSE]
+  stopifnot(identical(names(caught_up), "hardware_alerts"), nrow(first_rows) == 2L,
+    all(grepl("Unreported older SEL", first_rows$body_text, fixed = TRUE)),
+    all(grepl("Fresh hardware fault", first_rows$body_text, fixed = TRUE)),
+    !any(grepl("Already reported CPU", first_rows$body_text, fixed = TRUE)),
+    length(cops_notify_schedule_reports(con, tick)) == 0L,
+    length(cops_notify_schedule_reports(con, tick + 299)) == 0L)
+  next_cpu <- cops_notify_event("CPU_NEXT", "CPU", "HIGH", "OPEN", "Next hardware fault", hostname = "inverse-next")
+  next_cpu$first_seen <- "2026-09-07T08:08:00-0400"
+  cops_notify_store_event(next_cpu, con)
+  second <- cops_notify_schedule_reports(con, tick + 300)
+  rows <- DBI::dbGetQuery(con, "SELECT message_id, body_text FROM outbox")
+  next_rows <- rows[rows$message_id %in% unlist(second$hardware_alerts), , drop = FALSE]
+  stopifnot(identical(names(second), "hardware_alerts"), nrow(next_rows) == 2L,
+    all(grepl("Next hardware fault", next_rows$body_text, fixed = TRUE)),
+    !any(grepl("Unreported older SEL", next_rows$body_text, fixed = TRUE)),
+    !any(grepl("Already reported CPU", next_rows$body_text, fixed = TRUE)),
+    !any(grepl("Fresh hardware fault", next_rows$body_text, fixed = TRUE)),
+    length(cops_notify_schedule_reports(con, tick + 300)) == 0L,
+    length(cops_notify_schedule_reports(con, tick + 600)) == 0L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM report_runs")$n == 4L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 5L,
+    identical(old_runs, DBI::dbGetQuery(con, old_runs_query)),
+    identical(old_message, DBI::dbGetQuery(con, "SELECT * FROM outbox WHERE message_id=?",
+      params = list(legacy_message))), length(mails) == 1L)
+  COPS_NOTIFICATION_CFG <<- cfg
   cat("OK\n")
 
   cat("agent heartbeat liveness state machine: ")

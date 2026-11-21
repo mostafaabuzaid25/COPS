@@ -211,6 +211,38 @@ expect(grepl("- [CRITICAL] comp118", r$text, fixed = TRUE),
 
 # --- Mono sections render their body exactly once ---------------------------
 sel <- cops_notification_render("sel_alert", samples$sel_alert, html = TRUE)
+expect(startsWith(sel$subject, "[COPS][HIGH][HARDWARE]"),
+       "SEL immediate email must use the hardware alert subject scope")
+expect(identical(cops_notify_feed_label("sel_alert"), "Hardware Alert · SEL") &&
+       identical(cops_notify_feed_label("sel_alerts"), "Hardware Alerts · SEL (legacy)"),
+       "SEL template and legacy delivery labels must identify hardware alerts")
+# Real normalized events keep their evidence in metadata. Both live lists and
+# JSON from persisted rows must render the same evidence as legacy top-level
+# template callers, including the source event timestamp.
+sel_event <- samples$sel_alert
+sel_evidence <- list(
+  sel_raw = "DIMM_B2 | Correctable ECC <asserted> & test",
+  sel_explanation = "Correctable memory error on DIMM_B2.",
+  bmc_ip = "192.0.2.22", event_timestamp = "2026-10-21T13:04:00Z")
+sel_event[c("sel_raw", "sel_explanation", "bmc_ip", "event_timestamp")] <- NULL
+sel_event$summary <- "New system event log entry"
+for (metadata in list(sel_evidence, jsonlite::toJSON(sel_evidence, auto_unbox = TRUE))) {
+  sel_event$metadata <- metadata
+  evidence_mail <- cops_notification_render("sel_alert", sel_event, html = TRUE)
+  expect(grepl(sel_evidence$sel_raw, evidence_mail$text, fixed = TRUE) &&
+         grepl(cops_escape_html(sel_evidence$sel_raw), evidence_mail$html, fixed = TRUE) &&
+         grepl(sel_evidence$sel_explanation, evidence_mail$text, fixed = TRUE) &&
+         grepl(sel_evidence$bmc_ip, evidence_mail$text, fixed = TRUE),
+         "SEL metadata evidence was lost or escaped incorrectly in hardware email")
+  evidence_message <- cops_email_build_sel_alert(sel_event)
+  expect(identical(evidence_message$meta[["Event timestamp"]],
+                   cops_email_time(sel_evidence$event_timestamp)),
+         "SEL email must preserve the BMC event timestamp from metadata")
+}
+sel_event$sel_raw <- "Legacy top-level SEL evidence"
+expect(identical(cops_email_build_sel_alert(sel_event)$sections[[1]]$body,
+                 sel_event$sel_raw),
+       "Legacy top-level SEL fields must remain supported")
 raw_line <- "SEL raw"  # section title from the builder
 expect(length(gregexpr("sel_entry", sel$html, fixed = TRUE)[[1]]) <= 1L ||
        !grepl("<p class=\"email-p\"[^>]*>.*sel", sel$html),

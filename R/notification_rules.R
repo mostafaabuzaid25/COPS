@@ -16,7 +16,7 @@ cops_notify_feed_for_event <- function(ev) {
     "SSH"       = "hardware_alerts",
     "BMC"       = "hardware_alerts",
     "AGENT"     = "hardware_alerts",
-    "SEL"       = "sel_alerts",
+    "SEL"       = "hardware_alerts",
     "THERMAL"   = "hardware_alerts",
     "CPU"       = "hardware_alerts",
     "MEMORY"    = "hardware_alerts",
@@ -98,7 +98,7 @@ cops_notify_recipient_groups <- function(ev, rule_name) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$hardware$enabled))       enabled <- c(enabled, groups$hardware$recipients)
     if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
-  } else if (rule_name %in% c("sel_alerts", "hardware_alerts")) {
+  } else if (rule_name %in% c("hardware_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$hardware$enabled))       enabled <- c(enabled, groups$hardware$recipients)
   } else if (rule_name %in% c("collection_alerts")) {

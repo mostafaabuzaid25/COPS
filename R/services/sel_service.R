@@ -155,6 +155,7 @@ cops_sel_store_publish <- function(node, data) {
       identical(e$severity, "Warning"), logical(1))),
     events = events,
     raw = cops_or_dash(data$raw, ""),
+    partial = isTRUE(data$partial),
     source = cops_or_dash(data$source, "sel_service"),
     source_type = cops_or_dash(data$source_type, "oob"),
     transport = cops_or_dash(data$transport, "freeipmi_oob"),
@@ -245,6 +246,10 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
 
   # One post-clear refresh through the same OOB read path.
   refreshed <- read(node)
+  if (isTRUE(refreshed$ok) && isTRUE(refreshed$data$partial)) {
+    refreshed <- cops_error("partial_response",
+      "SEL verification response was incomplete", data = refreshed$data)
+  }
   if (isTRUE(refreshed$ok)) {
     ev <- refreshed$data$events %||% list()
     actionable <- Filter(function(event) {

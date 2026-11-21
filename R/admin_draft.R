@@ -178,7 +178,7 @@ cops_draft_summary <- function(drafts, label_fn = cops_display_label) {
     if (!nzchar(label_key)) label_key <- field
     label <- tryCatch(label_fn(label_key), error = function(e) field)
     # Notification feed/group fields carry the feed key in the middle —
-    # "rule_sel_alerts_preset" reads better as "SEL alerts · Preset".
+    # "rule_hardware_alerts_preset" reads better as "Hardware alerts · Preset".
     m <- regmatches(label_key,
                     regexec("^(rule|group)_([a-z_]+?)_(preset|enabled|recipients|repeat_days|repeat_hours|repeat_minutes)$",
                             label_key))[[1L]]

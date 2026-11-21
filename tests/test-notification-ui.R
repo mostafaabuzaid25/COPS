@@ -201,10 +201,18 @@ if (!grepl("Configured retry delays: 2, 8, 20 minutes.", settings, fixed = TRUE)
 }
 # Phase E: one preset select per feed (8 options) instead of raw interval
 # text fields; dd/hh/mm survive only behind the Custom… conditionalPanel.
-preset_id <- 'id="cfg_notify_rule_sel_alerts_preset"'
+preset_id <- 'id="cfg_notify_rule_hardware_alerts_preset"'
 if (!grepl(preset_id, settings, fixed = TRUE)) fail("feed preset select missing")
-preset_block <- sub(".*(id=\"cfg_notify_rule_sel_alerts_preset\".*)", "\\1",
+preset_block <- sub(".*(id=\"cfg_notify_rule_hardware_alerts_preset\".*)", "\\1",
                     settings)
+if (grepl('id="cfg_notify_rule_sel_alerts', settings, fixed = TRUE) ||
+    !grepl("all system event log (SEL) events", settings, fixed = TRUE)) {
+  fail("SEL must share the hardware feed control and description")
+}
+if (!identical(cops_display_label("sel_alert"), "Hardware alert · SEL") ||
+    !identical(cops_display_label("sel_alerts"), "Hardware alerts · SEL (legacy)")) {
+  fail("SEL delivery history labels must identify the hardware feed")
+}
 for (opt in c("Immediate (0)", "Every 5 minutes", "Every 15 minutes",
               "Hourly", "Every 2 hours", "Daily", "Weekly", "Custom…")) {
   if (!grepl(opt, settings, fixed = TRUE)) fail(paste("missing interval preset:", opt))

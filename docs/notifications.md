@@ -87,19 +87,41 @@ Routing > Built-in Event Feeds**:
 | `high_alerts` | `HIGH` | High-severity infrastructure events | Administrators, operators |
 | `warning_digest` | `WARNING` | Warning events batched for digest | Administrators, operators |
 | `recovery_alerts` | `RECOVERY` | Node/component recovery | Administrators, operators |
-| `sel_alerts` | `SEL` | BMC SEL events | Administrators, hardware |
 | `slurm_alerts` | `SLURM` | Slurm node state transitions that open incidents | Administrators, slurm |
 | `slurm_activity` | `SLURM` activity | LOGGED Slurm activity (PLANNED, RESERVED, power transitions) — digest only | Administrators, slurm |
 | `maintenance_actions` | `MAINT` | Explicit drain/resume action in node drawer | Administrators, operators, slurm |
 | `power_actions` | `POWER` | Explicit IPMI power ON/OFF/Reset action | Administrators, hardware, operators |
 | `audit_alerts` | `AUDIT` | State-changing audit events | Administrators, security, operators |
-| `hardware_alerts` | `HARDWARE` | Hardware sensor alerts | Administrators, hardware |
+| `hardware_alerts` | `SSH`, `BMC`, `THERMAL`, `CPU`, `MEMORY`, `GPU`, `STORAGE` | Hardware, storage, and connectivity alerts | Administrators, hardware |
+| `hardware_alerts` | `SEL` | All BMC system event log entries, including informational and deasserted entries | Administrators, hardware |
 | `hardware_alerts` | `AGENT` | Agent heartbeat offline (registry `assets.last_seen` beyond `agent_offline_sec`) | Administrators, hardware |
 | `security_alerts` | `SECURITY` | Security events | Administrators, security |
 | `collection_alerts` | `COLLECTION` | Collection health issues | Administrators, operators |
 | `workload_alerts` | `WORKLOAD` | Login-node workload-policy findings | Administrators, operators |
-| `daily_digest` | report | Daily operations summary on a clock schedule | Weekly-reports group |
+| `daily_digest` | report | Daily operations summary on a clock schedule | Operators; administrators if operators have no enabled recipients |
 | `weekly_report` | report | Weekly operations summary on a clock schedule | Weekly-reports group |
+
+System event log (SEL) events share **Hardware alerts** routing and its
+immediate or digest schedule. Their severity, source timestamps, raw SEL
+evidence, and explanation remain available. There is no separate SEL feed
+setting. Existing `sel_alerts` configuration is folded into `hardware_alerts`:
+an explicit hardware policy takes precedence; a legacy SEL-only policy is
+carried over when no hardware policy exists. Previously queued SEL messages
+retain their rendered content and remain visible in delivery history. Hardware
+digests skip SEL entries already covered by a legacy SEL digest while retaining
+unreported hardware events in the same time window. Pending SEL entries keep
+their previous reporting window until the first combined digest, even if the
+hardware feed ran more recently.
+
+New SEL entries are recorded as activity (`LOGGED`), including informational
+entries and deassertions (recorded as informational evidence). They appear in
+hardware digests and daily/weekly notable events without increasing open-incident
+counts. The first usable SEL
+observation establishes a silent baseline; only newly observed entries after
+that point notify. Existing checkpoint records seed this baseline during an
+upgrade, so the change does not replay the historical SEL backlog.
+Notification evaluation consumes published SEL evidence from operator reads;
+it does not schedule BMC sweeps or clear SEL records.
 
 Action events (maintenance, power) always run through the normal event store,
 rule matching, and outbox flow. They appear in **Deliveries** like any other
@@ -655,7 +677,7 @@ template key and always produces both bodies.
 | `https_ca_onboarding` | `auth_email.R` — CA trust onboarding | security |
 | `critical_alert` | snapshot-diff engine — generic infrastructure events | severity-driven |
 | `recovery` | event lifecycle — original condition, duration, occurrences | recovered |
-| `sel_alert` | SEL pipeline — mono raw SEL plus explanation | severity-driven |
+| `sel_alert` | Hardware alerts — SEL evidence, raw entry and explanation; retained template key for compatibility | severity-driven |
 | `slurm_alert` | Slurm classifier incidents — tone from `metadata$tone` else severity; state evidence + reason meta | severity-driven |
 | `maintenance_alert` | operator drain/resume actions | maintenance |
 | `power_alert` | operator power actions | warning/info by result |

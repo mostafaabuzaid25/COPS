@@ -45,6 +45,7 @@ COPS_COLLECTION_DIR <- NULL
 COPS_MERGED_DIR <- NULL
 
 source(file.path(base, "R", "services", "sel_service.R"))
+real_sel_store_publish <- cops_sel_store_publish
 
 # Store/audit recorders — defined after the source so they override the
 # real implementations.  The store must never receive a fabricated empty
@@ -166,6 +167,19 @@ res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
                          oob_read = oob_read, publish = TRUE)
 expect(isTRUE(res$ok) && identical(store_state$published$source_type, "oob"),
        "successful read publishes OOB-stamped record")
+saved_patch <- cops_sel_store_patch
+cops_sel_store_patch <- function(node, update_fn) {
+  store_state$record <- update_fn(list())
+  invisible(TRUE)
+}
+real_sel_store_publish("node01", modifyList(res$data, list(partial = TRUE)))
+expect(isTRUE(store_state$record$partial) &&
+       identical(store_state$record$events, res$data$events),
+       "published SEL preserves partial status so it cannot seed a trusted baseline")
+real_sel_store_publish("node01", res$data)
+expect(identical(store_state$record$partial, FALSE),
+       "complete SEL publication clears any previous partial status")
+cops_sel_store_patch <- saved_patch
 
 # --- clear: one OOB clear + one verification read ------------------------------
 reset()
@@ -183,6 +197,26 @@ expect(isTRUE(res$data$clear_verified) &&
 expect(any(grepl("sel.clear.executed", audit_state$actions, fixed = TRUE)) &&
        any(grepl("sel.clear.verified", audit_state$actions, fixed = TRUE)),
        "verified clear audits executed + verified")
+
+# An ok response with malformed/dropped rows does not prove an empty log.
+reset()
+read_calls <- 0L
+res <- cops_svc_sel_clear("node01", actor = "operator",
+  oob_clear = oob_clear_ok, read = function(n) {
+    read_calls <<- read_calls + 1L
+    partial <- oob_read_empty(n)
+    partial$data$partial <- TRUE
+    partial
+  })
+expect(!isTRUE(res$ok) && identical(res$error$status, "sel_clear_unverified") &&
+       isTRUE(res$data$clear_executed) && !isTRUE(res$data$clear_verified),
+       "partial verification cannot prove that the SEL was cleared")
+expect(oob_state$clears == 1L && read_calls == 1L,
+       "partial verification never triggers a second clear or verification read")
+expect(length(store_state$marks) == 1L &&
+       identical(store_state$marks[[1]]$sel_state, "unknown_after_clear") &&
+       !isTRUE(store_state$marks[[1]]$clear_verified),
+       "partial verification persists an unverified SEL state")
 
 # --- clear dispatch failure: nothing executed, sel_clear_failed ---------------
 reset()

@@ -456,6 +456,7 @@ cops_oob_asset_record <- function(res, previous = NULL) {
                devices = fru$devices %||% list()),
     sel = list(status = if (!is.null(sel$events)) 0L else 255L,
                raw = cops_or_dash(sel$raw, ""),
+               partial = isTRUE(sel$partial > 0L) || isTRUE(sel$partial_output),
                bounded = TRUE,
                count = length(sel$events %||% list()),
                events = sel$events %||% list()),

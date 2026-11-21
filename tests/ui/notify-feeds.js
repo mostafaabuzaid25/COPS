@@ -28,9 +28,9 @@ function step(msg) { console.log('[step ' + new Date().toISOString().substr(11, 
 
 const FEEDS = [
   'critical_alerts', 'high_alerts', 'warning_digest', 'recovery_alerts',
-  'sel_alerts', 'slurm_alerts', 'slurm_activity', 'maintenance_actions', 'power_actions',
+  'slurm_alerts', 'slurm_activity', 'maintenance_actions', 'power_actions',
   'hardware_alerts', 'security_alerts', 'collection_alerts', 'audit_alerts',
-  'daily_digest', 'weekly_report'
+  'workload_alerts', 'daily_digest', 'weekly_report'
 ];
 
 async function openSettings(page) {
@@ -75,8 +75,11 @@ async function openSettings(page) {
     check(feed + ' preset select', count === 8, 'options=' + count);
   }
 
-  step('set sel_alerts repeat preset to "Every 5 minutes" and save');
-  await page.selectOption('#cfg_notify_rule_sel_alerts_preset', '5m');
+  check('SEL shares Hardware alerts controls',
+    await page.locator('[id^="cfg_notify_rule_sel_alerts"]').count() === 0);
+
+  step('set hardware_alerts repeat preset to "Every 5 minutes" and save');
+  await page.selectOption('#cfg_notify_rule_hardware_alerts_preset', '5m');
   await page.click('#cfg_notify_save');
   await page.waitForSelector('.shiny-notification', { timeout: 15000 }).catch(() => null);
   await page.waitForTimeout(1000);
@@ -88,17 +91,18 @@ async function openSettings(page) {
   await page.waitForSelector('#cfg_notify_save', { timeout: 30000 });
   await page.waitForTimeout(500);
   const persisted = await page.evaluate(() => {
-    const el = document.getElementById('cfg_notify_rule_sel_alerts_preset');
+    const el = document.getElementById('cfg_notify_rule_hardware_alerts_preset');
     return el ? el.value : 'missing';
   });
-  check('sel_alerts preset persisted', persisted === '5m', 'value=' + persisted);
+  check('hardware_alerts preset persisted', persisted === '5m', 'value=' + persisted);
 
   if (WORK) {
     const cfgPath = path.join(WORK, 'config', 'notifications.yml');
     let yamlHas = false;
     try {
       const body = fs.readFileSync(cfgPath, 'utf8');
-      yamlHas = /sel_alerts:[\s\S]*?repeat_minutes:\s*5/.test(body);
+      yamlHas = /hardware_alerts:[\s\S]*?repeat_minutes:\s*5/.test(body) &&
+        !/^\s*sel_alerts:/m.test(body);
     } catch (e) { /* file may legitimately not exist yet */ }
     check('notifications.yml persisted repeat_minutes: 5', yamlHas, cfgPath);
   }
