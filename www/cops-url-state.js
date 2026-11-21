@@ -111,6 +111,7 @@
       window.__copsUrlTabHandled = true;   // localStorage restore must defer
     }
     consumeDeepLinks();
+    syncNavMenu();
     applyLegacySection(0);
   }
 
@@ -134,13 +135,22 @@
 
   // The menu mirrors main_nav — mark the current item after each switch.
   function syncNavMenu() {
-    var active = document.querySelector('#main_nav .nav-tabs li.active a');
+    var active = document.querySelector('#main_nav li.active > a[data-value]');
     var val = active ? active.getAttribute('data-value') : null;
+    var label = '';
     document.querySelectorAll('.cops-nav-menu-list a[data-nav-value]')
       .forEach(function (a) {
-        a.classList.toggle('is-active',
-          a.getAttribute('data-nav-value') === val);
+        var selected = a.getAttribute('data-nav-value') === val;
+        a.classList.toggle('is-active', selected);
+        if (selected) {
+          a.setAttribute('aria-current', 'page');
+          label = a.textContent.trim();
+        } else a.removeAttribute('aria-current');
       });
+    var trigger = document.querySelector('.cops-nav-toggle');
+    var current = trigger && trigger.querySelector('[data-cops-nav-current]');
+    if (current && label) current.textContent = label;
+    if (trigger && label) trigger.setAttribute('aria-label', 'Open navigation menu: ' + label);
   }
   if (window.jQuery) {
     jQuery(document).on('shown.bs.tab', '#main_nav a[data-toggle="tab"]',
@@ -414,8 +424,15 @@
         }
         window.CopsPending.clear();
       }
-      var d = a.closest('details');
-      if (d) d.removeAttribute('open');
+      // Close the mobile drawer, not its nested navigation group. The
+      // selected group remains expanded for the next visit.
+      var d = a.closest('.cops-admin-nav-drawer') ||
+        a.closest('details:not(.cops-admin-nav-group-details)');
+      if (d) {
+        d.removeAttribute('open');
+        var trigger = d.querySelector(':scope > summary');
+        if (trigger) trigger.focus({preventScroll: true});
+      }
       setAdminSection(target);
       return;
     }

@@ -125,6 +125,15 @@ body.cops-public-docs {
   outline: none;
 }
 
+.cops-public-workspace .cops-docs-sidebar {
+  top: 74px;
+  max-height: calc(100vh - 90px);
+}
+
+#public-doc-content {
+  scroll-margin-top: 74px;
+}
+
 .cops-public-workspace {
   max-width: 1760px;
   min-height: calc(100vh - 112px);
@@ -285,6 +294,10 @@ body.cops-public-docs {
     padding-top: 52px;
   }
 
+  #public-doc-content {
+    scroll-margin-top: 64px;
+  }
+
   .cops-public-header {
     height: 52px;
     padding: 0 12px;
@@ -306,7 +319,20 @@ body.cops-public-docs {
   }
 }
 
+@media (max-width: 900px) {
+  .cops-public-workspace .cops-docs-sidebar {
+    max-height: 400px;
+  }
+}
+
 @media print {
+  /* The public article has no .cops-doc-reader wrapper. Restore it explicitly
+     after the shared authenticated-reader print visibility rule. */
+  .cops-public-article,
+  .cops-public-article * {
+    visibility: visible !important;
+  }
+
   .cops-public-header,
   .cops-public-footer,
   .cops-public-workspace > .cops-docs-hero,

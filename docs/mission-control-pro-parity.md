@@ -125,3 +125,12 @@ The ordinary mixed fixture also exposed an inherited backend failure-tally error
 | Node operations drawer | Node341 fields, source freshness, profile/placement, visible tab set and source values; responsive open/dismiss | Shared chrome; invalid SVG height presentation repaired | Every profile/role-dependent tab, live console/maintenance action and absent fixture telemetry state; supplementary representative-node timeouts are retained |
 
 The software-wide test results and known existing failures are in [`mission-control-pro-regression.md`](mission-control-pro-regression.md). The implementation remains **PARTIALLY VERIFIED** until the explicit remaining UI/workflow cases have evidence; source inventory and passing isolated checks alone do not prove every COPS action.
+
+
+## 2026-11-21 frontend polish follow-up
+
+A subsequent [frontend scan and polish](review/frontend-polish-2026-11-21.md)
+records fixes for compact navigation state/focus, administration drawer dismissal,
+rack summary sizing, confirmation keyboard/scroll access, and documentation
+print/anchors/focus. Its dated evidence is separate from the historical counts
+above. Repository changes are not a production publication.

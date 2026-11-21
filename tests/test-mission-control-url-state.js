@@ -34,6 +34,7 @@ async function accordionRegression(browser,theme){
     }};
   });
   await page.addScriptTag({path:path.join(SOURCE,'www/cops-url-state.js')});
+  await page.addScriptTag({path:path.join(SOURCE,'www/cops-shell.js')});
   await page.waitForTimeout(550);
   const state=key=>page.evaluate(active=>{
     const scopes=[document.querySelector('.cops-admin-nav'),document.querySelector('.cops-admin-nav-drawer-list')];
@@ -53,6 +54,13 @@ async function accordionRegression(browser,theme){
   await page.locator('.cops-admin-nav-drawer-list [data-group="assets"] > summary').click();
   await page.locator('.cops-admin-nav-drawer-list a[data-admin-section="assets"]').click();
   check(theme+' visible mobile section switch preserves both current groups and aria markers',await state('assets'));
+  check(theme+' mobile section selection closes drawer and restores focus',await page.evaluate(()=>{
+    const drawer=document.querySelector('.cops-admin-nav-drawer');
+    return !drawer.open&&document.activeElement===drawer.querySelector('summary');
+  }));
+  await page.locator('.cops-admin-nav-drawer > summary').click();
+  await page.keyboard.press('Escape');
+  check(theme+' mobile administration Escape closes drawer',await page.locator('.cops-admin-nav-drawer').getAttribute('open')===null);
   await page.goBack();
   await page.waitForFunction(()=>document.querySelector('.cops-admin-section')?.dataset.adminSection==='appearance-status');
   check(theme+' browser Back restores both current groups without closing the desktop group',await state('appearance-status'));

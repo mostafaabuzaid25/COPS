@@ -4,6 +4,7 @@
 
 .cops-racks-workspace {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
   padding: 12px 14px 20px;
@@ -16,6 +17,7 @@
 
 #racks_kpis {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
 }
@@ -174,6 +176,7 @@
 
 .cops-racks-layout-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
 }
@@ -677,13 +680,11 @@
 }
 
 @media (max-width: 1450px) {
-  #racks_kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .cops-rack-keybar { grid-template-columns: minmax(260px, .75fr) minmax(0, 1.25fr); }
   .cops-rack-key-mode { grid-row: span 2; }
 }
 
 @media (max-width: 1050px) {
-  #racks_kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cops-rack-view-tab-groups { grid-template-columns: 1fr; }
   .cops-rack-keybar { grid-template-columns: 1fr; position: relative; }
   .cops-rack-key-mode { grid-row: auto; }
@@ -691,7 +692,6 @@
 
 @media (max-width: 680px) {
   .cops-racks-workspace { padding: 8px; }
-  #racks_kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-racks-search-control { width: 100%; }
   .cops-racks-panel-head { align-items: flex-start; flex-direction: column; }
 }

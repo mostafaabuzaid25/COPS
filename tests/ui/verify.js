@@ -50,13 +50,22 @@ async function navConfigSection(page, key, legacy, ready) {
       };
       if (pending > 0) page.on('dialog', onDialog);
       try {
-        const desktop = page.locator('.cops-admin-nav [data-admin-section="' + key + '"]');
-        if (await desktop.isVisible()) await desktop.click({ timeout: 10000 });
-        else {
-          const drawer = page.locator('.cops-admin-nav-drawer');
-          if ((await drawer.getAttribute('open')) === null) await page.locator('.cops-admin-nav-toggle').click();
-          await drawer.locator('[data-admin-section="' + key + '"]').click({ timeout: 10000 });
+        // The desktop nav remains visible while its native groups collapse.
+        // Choose the responsive container first; a hidden group link does not
+        // mean the mobile drawer is active.
+        const desktop = page.locator('.cops-admin-nav');
+        const scope = await desktop.isVisible() ? desktop : page.locator('.cops-admin-nav-drawer');
+        const link = scope.locator('[data-admin-section="' + key + '"]');
+        const disclosures = link.locator('xpath=ancestor::details');
+        // Open ancestors from the outer mobile drawer to the inner group,
+        // using the real summary controls just as a keyboard/pointer user does.
+        for (let i = 0; i < await disclosures.count(); i++) {
+          const disclosure = disclosures.nth(i);
+          if ((await disclosure.getAttribute('open')) === null) {
+            await disclosure.locator(':scope > summary').click({ timeout: 10000 });
+          }
         }
+        await link.click({ timeout: 10000 });
       } finally { if (pending > 0) page.off('dialog', onDialog); }
       if (pending > 0) check('staged fixture edits leave through the pending-changes confirmation', confirmed, 'staged=' + pending);
     }
@@ -1622,10 +1631,21 @@ async function waitBadge(page, re, timeout) {
   // Alias case (spec CASE B): racks.csv says node345 while the snapshot key
   // and registry canonical form are node345t — resolution must ride the
   // registry alias, land the draw in KH05, and show 310 W of 4 servers.
+  // The default rack page holds four racks; KH05 lives on the next page.
+  // Exercise actual paging rather than assuming every fixture rack is mounted.
+  const pagedForAlias = !(await rackPowerText('KH05'));
+  if (pagedForAlias) {
+    await page.click('#rack_next');
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.cops-rack-name')).some(e=>e.textContent.trim()==='KH05'));
+  }
   const kh05Power = await rackPowerText('KH05');
   check('alias-resolved rack KH05 carries numeric draw (0.31 kW, 1/4)',
         /0\.31 kW/.test(kh05Power) && /1\/4/.test(kh05Power),
         kh05Power || 'no header');
+  if (pagedForAlias) {
+    await page.click('#rack_prev');
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.cops-rack-name')).some(e=>e.textContent.trim()==='KH03'));
+  }
   // Global KPI must equal the sum of rack reporting counts: 4 KH03
   // reporters + 1 KH05 alias reporter over 34 racked server rows.
   const kpiCoverage = await evalSafe(page, () => {

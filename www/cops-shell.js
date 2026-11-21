@@ -31,6 +31,14 @@
     }
   }
 
+  function fitCompactNavigation() {
+    var list = document.querySelector('.cops-nav-menu[open] .cops-nav-menu-list');
+    if (!list) return;
+    list.style.maxHeight = Math.max(0, window.innerHeight - list.getBoundingClientRect().top) + 'px';
+  }
+  window.addEventListener('resize', fitCompactNavigation);
+  window.addEventListener('scroll', fitCompactNavigation, {passive: true});
+
   function closeAll(except) {
     menus().forEach(function (m) {
       if (m !== except) closeMenu(m, false);
@@ -59,8 +67,16 @@
     if (!(m instanceof HTMLElement) || !m.matches(MENU_SEL)) return;
     var trigger = m.querySelector('summary');
     if (trigger) trigger.setAttribute('aria-expanded', m.open ? 'true' : 'false');
-    if (!m.open) return;
+    if (!m.open) {
+      // Selection can close the native disclosure before this listener runs.
+      // Do not leave keyboard focus on an item in the now-hidden menu.
+      if (trigger && m.contains(document.activeElement) && document.activeElement !== trigger) {
+        trigger.focus({preventScroll: true});
+      }
+      return;
+    }
     closeAll(m);
+    if (m.classList.contains('cops-nav-menu')) fitCompactNavigation();
     m.querySelectorAll('.cops-menu-list > button, .cops-menu-list > a[href], ' +
                        '.cops-nav-menu-list > a[href]')
       .forEach(function (el) { el.setAttribute('role', 'menuitem'); });
@@ -83,6 +99,13 @@
 
   /* Keyboard: Escape closes + refocuses trigger; arrow keys rove items. */
   document.addEventListener('keydown', function (ev) {
+    var drawer = ev.target.closest && ev.target.closest('.cops-admin-nav-drawer[open]');
+    if (drawer && ev.key === 'Escape') {
+      ev.preventDefault();
+      drawer.removeAttribute('open');
+      drawer.querySelector(':scope > summary').focus({preventScroll: true});
+      return;
+    }
     var menu = ev.target.closest && ev.target.closest(MENU_SEL);
     if (!menu) return;
     if (ev.key === 'Escape' && menu.open) {

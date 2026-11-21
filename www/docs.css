@@ -1,5 +1,5 @@
 /* ========================================================================== 
-   Config > Documentation Center
+   Documentation Center
    ========================================================================== */
 
 .cops-docs-tab {
@@ -373,7 +373,9 @@
   font-size: 11px;
   font-weight: 700;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .cops-doc-nav-audience {
@@ -386,6 +388,12 @@
 
 .cops-docs-main {
   overflow: hidden;
+  scroll-margin-top: 72px;
+}
+
+.cops-doc-reader:focus-visible {
+  outline: 2px solid var(--cops-focus);
+  outline-offset: -3px;
 }
 
 .cops-docs-reader-toolbar {
@@ -895,5 +903,33 @@ html[data-theme="light"] .cops-doc-nav-button.is-active .cops-doc-nav-icon {
     max-width: none;
     color: #111 !important;
     font-size: 11pt;
+  }
+
+  /* Theme-specific heading/code colors otherwise print white on white. */
+  .cops-doc-markdown,
+  .cops-doc-markdown * {
+    color: #111 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  .cops-doc-markdown pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: visible;
+  }
+
+  .cops-doc-markdown table {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+
+  .cops-doc-markdown th,
+  .cops-doc-markdown td {
+    min-width: 0;
+    border-color: #ccc;
   }
 }

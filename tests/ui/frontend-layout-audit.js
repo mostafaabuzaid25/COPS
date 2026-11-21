@@ -9,7 +9,7 @@ const checks=[],errors=[],surfaces=[];
 function check(name,ok,detail) { checks.push({name,ok:!!ok,detail}); console.log((ok?'PASS ':'FAIL ')+name+(detail?' '+JSON.stringify(detail):'')); }
 async function reveal(link) {
  const groups=link.locator('xpath=ancestor::details');
- for(let i=await groups.count()-1;i>=0;i--) {
+ for(let i=0;i<await groups.count();i++) {
   const group=groups.nth(i);
   if(await group.getAttribute('open')===null)await group.locator(':scope > summary').click();
  }
@@ -68,10 +68,12 @@ async function nav(page,value) {
    check(theme+': collapsed selects stay mounted',await page.locator('#agent_mgmt-fleet_state').count()===1);
    await page.keyboard.press('Enter');
    const request=page.waitForRequest(r=>r.url().includes('/api/v1/')&&new URL(r.url()).searchParams.get('state')==='Healthy').catch(error=>({error:error.message}));
-   await page.locator('#agent_mgmt-fleet_state').selectOption({label:'Healthy'});
+   await page.locator('#agent_mgmt-fleet_state + .selectize-control .selectize-input').click();
+   await page.locator('.selectize-dropdown:visible [data-value="Healthy"]').click();
    const filtered=await request;
    check(theme+': status filter reaches API',!filtered.error,filtered.error);
-   await page.locator('#agent_mgmt-fleet_state').selectOption({label:'All'});
+   await page.locator('#agent_mgmt-fleet_state + .selectize-control .selectize-input').click();
+   await page.locator('.selectize-dropdown:visible .option').filter({hasText:/^All$/}).click();
    const sections=await page.locator('.cops-admin-nav [data-admin-section]').evaluateAll(es=>[...new Set(es.map(e=>e.dataset.adminSection))]);
    for(const section of sections) {
     await page.evaluate(()=>window.CopsPending?.clear());

@@ -314,10 +314,19 @@
     });
   }
 
-  function setUrl(doc, replace) {
+  function currentFragment() {
+    try { return decodeURIComponent(window.location.hash.slice(1)); }
+    catch (error) { return ""; }
+  }
+
+  function scrollBehavior() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  }
+
+  function setUrl(doc, replace, fragment) {
     var url = new URL(window.location.href);
     url.searchParams.set("doc", doc.id);
-    url.hash = "";
+    url.hash = fragment || "";
     window.history[replace ? "replaceState" : "pushState"]({ doc: doc.id }, "", url);
   }
 
@@ -340,6 +349,7 @@
     activeLabel.textContent = doc.title;
     renderNavigation();
     article.classList.add("cops-public-docs-loading");
+    article.setAttribute("aria-busy", "true");
     var thisRequest = ++requestNumber;
 
     fetch(doc.article, { credentials: "omit", cache: "no-cache" })
@@ -353,22 +363,25 @@
         article.textContent = "";
         article.appendChild(fragmentNode);
         article.classList.remove("cops-public-docs-loading");
+        article.setAttribute("aria-busy", "false");
         buildToc();
         bindArticleLinks();
         updateArticleImages();
-        setUrl(doc, !push);
+        setUrl(doc, !push, fragment);
+        if (push && content) content.focus({ preventScroll: true });
         if (fragment) {
           window.setTimeout(function () {
             var target = document.getElementById(fragment);
-            if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+            if (target) target.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
           }, 20);
         } else if (push && content) {
-          content.scrollIntoView({ behavior: "smooth", block: "start" });
+          content.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
         }
       })
       .catch(function () {
         if (thisRequest !== requestNumber) return;
         article.classList.remove("cops-public-docs-loading");
+        article.setAttribute("aria-busy", "false");
         showError("The published article could not be loaded. Please try again later.");
       });
   }
@@ -408,7 +421,7 @@
   print.addEventListener("click", function () { window.print(); });
   window.addEventListener("popstate", function () {
     var id = new URL(window.location.href).searchParams.get("doc");
-    activate(byId(id) || byId("documentation-center") || catalog[0], false);
+    activate(byId(id) || byId("documentation-center") || catalog[0], false, currentFragment());
   });
 
   var copsThemeObserver = new MutationObserver(function (mutations) {
@@ -421,5 +434,5 @@
   renderFeatures();
   renderNavigation();
   var initialId = new URL(window.location.href).searchParams.get("doc");
-  activate(byId(initialId) || byId("documentation-center") || catalog[0], false);
+  activate(byId(initialId) || byId("documentation-center") || catalog[0], false, currentFragment());
 })();

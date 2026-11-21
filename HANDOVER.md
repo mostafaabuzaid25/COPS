@@ -2486,3 +2486,30 @@ Historical changelog/review documents can describe older SSH-era designs and sho
 - PUBLISHED / ACTIVATED; PARTIALLY VERIFIED. Native production browser trust
   and authenticated-session limits remain; no TLS bypass or credential/system
   changes. No commit/push. Documentation/test ownership released after handoff.
+
+
+## 2026-11-21 — Frontend scan and polish (repository only)
+
+- Corrected compact navigation current marker/label, sticky offset, short-screen
+  menu scrolling and keyboard focus. Mobile administration closes its outer
+  drawer on selection/Escape while retaining active nested groups.
+- Removed obsolete rack KPI grid columns; summary and collapsed telemetry use
+  full width. Shrinkable workspace grid/wrapping controls prevent phone clipping.
+  Four headline and eight detailed metrics retained.
+- Shared confirmation now traps keyboard focus, restores the opener (including
+  busy staging buttons), and keeps header/footer reachable while details scroll.
+  Overflowing details participate in the Tab order; replacement dialogs retain
+  focus. Nonce/capture/busy/retry/dismiss behavior remains covered.
+- Docs print is visible in public reader, uses dark ink in both themes; fixed
+  header offsets, section hash/history, long titles and reader focus after Shiny
+  replacement. Reduced motion and loading accessibility states are honored.
+- Browser evidence: final shell/racks/paging 41/41; docs 18/18; confirm 41/41;
+  URL-state 39/39; theme 275/275; layout scan 125/125 across 9 workspaces / 27 admin
+  sections in both themes. Targeted R and API/authorization/report checks pass.
+- Broad interaction run recorded 277 PASS / 1 stale KH05 pagination assertion before
+  command-session termination 143 near final history checks; final result bundle
+  unavailable. Pagination repaired and reverified in both themes, but no claim
+  of a complete green full-app suite. See docs/review/frontend-polish-2026-11-21.md.
+- All work used main and isolated fixtures. No production deployment/restart or
+  commit/push. Source and evidence paths are listed in the review; ownership
+  released. Existing live certificate/login limits were not changed.

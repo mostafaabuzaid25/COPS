@@ -333,7 +333,7 @@ cops_nav_menu <- function(groups) {
   }
   tags$details(class = "cops-nav-menu",
     tags$summary(class = "cops-nav-toggle", `aria-label` = "Open navigation menu",
-      icon("bars"), span("Menu")),
+      icon("bars"), span(`data-cops-nav-current` = "", "Menu")),
     tags$div(class = "cops-nav-menu-list", role = "menu",
       `aria-label` = "Primary navigation",
       lapply(groups, function(g) {

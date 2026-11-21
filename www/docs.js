@@ -85,13 +85,45 @@
     }, { priority: "event" });
   });
 
+  function scrollBehavior() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  }
+
+  var selectionObserver = null;
+  var selectionTimer = null;
+  var selectionCleanup = null;
+
+  function focusSelectedReader() {
+    var main = document.querySelector(".cops-docs-main");
+    if (main) main.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+    var reader = document.querySelector(".cops-doc-reader");
+    if (reader) {
+      reader.setAttribute("tabindex", "-1");
+      reader.focus({ preventScroll: true });
+    }
+  }
+
   function handleSelected(message) {
-    window.setTimeout(function () {
-      var main = document.querySelector(".cops-docs-main");
-      if (main) main.scrollIntoView({ behavior: "smooth", block: "start" });
-      var reader = document.querySelector(".cops-doc-reader");
-      if (reader) reader.focus({ preventScroll: true });
-    }, 40);
+    if (selectionObserver) selectionObserver.disconnect();
+    window.clearTimeout(selectionTimer);
+    window.clearTimeout(selectionCleanup);
+    var output = document.getElementById("docs_reader");
+    // The selection message can arrive before Shiny replaces the old reader.
+    // Focus the new output after its DOM update as well as an unchanged guide.
+    if (output) {
+      selectionObserver = new MutationObserver(function () {
+        window.clearTimeout(selectionTimer);
+        selectionTimer = window.setTimeout(function () {
+          focusSelectedReader();
+          selectionObserver.disconnect();
+        }, 0);
+      });
+      selectionObserver.observe(output, { childList: true, subtree: true });
+      selectionCleanup = window.setTimeout(function () {
+        if (selectionObserver) selectionObserver.disconnect();
+      }, 1500);
+    }
+    selectionTimer = window.setTimeout(focusSelectedReader, 40);
   }
 
   function registerShinyHandler() {
@@ -148,8 +180,10 @@
     });
   }
 
+  var watchingDocImages = false;
   function copsWatchDocImages() {
-    if (!document.body) return;
+    if (!document.body || watchingDocImages) return;
+    watchingDocImages = true;
     var observer = new MutationObserver(function (mutations) {
       // Ignore mutations caused by copsIsDarkTheme's own probe node — without
       // this the probe's append/remove re-triggers the observer forever and

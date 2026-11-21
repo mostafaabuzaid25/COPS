@@ -21,6 +21,7 @@
 (function () {
   var overlay = null;
   var suspendedModal = null;
+  var returnFocus = null;
 
   var ICONS = {
     info: 'fa-circle-info',
@@ -87,6 +88,11 @@
 
   function dismiss() {
     var spec = overlay ? overlay._copsSpec : null;
+    var opener = returnFocus;
+    var active = document.activeElement;
+    var restoreFocus = overlay && (!active || active === document.body ||
+      overlay.contains(active));
+    returnFocus = null;
     if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
     overlay = null;
     document.removeEventListener('keydown', onKey, true);
@@ -101,12 +107,58 @@
         (CopsActionBusy.newestPending ? CopsActionBusy.newestPending(5000) : null);
       if (sc && CopsActionBusy.restore) CopsActionBusy.restore(sc);
     }
+    // A remounted drawer may have removed the opener; another dialog may
+    // already own focus. Restore only the still-visible original control.
+    var otherDialog = Array.prototype.some.call(document.querySelectorAll(
+      '.modal, [role="dialog"][aria-modal="true"]'), function (dialog) {
+      return dialog.getClientRects().length && !dialog.contains(opener);
+    });
+    if (restoreFocus && opener && opener.isConnected && !opener.disabled &&
+        opener.getClientRects().length && !otherDialog) opener.focus();
+  }
+
+  function syncScrollableBodyFocus() {
+    if (!overlay) return;
+    var body = overlay.querySelector('.cops-confirm-body');
+    var overflow = getComputedStyle(body).overflowY;
+    // Native scrolling containers can enter the browser's Tab order. Give
+    // this one an explicit entry so our boundary trap uses the same order,
+    // including when there are no editable controls in the details body.
+    if (body.scrollHeight > body.clientHeight && /^(auto|scroll)$/.test(overflow)) {
+      body.setAttribute('tabindex', '0');
+    } else body.removeAttribute('tabindex');
   }
 
   function onKey(ev) {
-    if (ev.key === 'Escape' && overlay) {
+    if (!overlay) return;
+    var active = document.activeElement;
+    var activeDialog = active && active.closest &&
+      active.closest('.modal, [role="dialog"][aria-modal="true"]');
+    // A newly opened dialog can supersede this one before the server's
+    // dismiss arrives. Let that dialog retain its own keyboard handling.
+    if (activeDialog && !overlay.contains(activeDialog) &&
+        !(returnFocus && activeDialog.contains(returnFocus))) return;
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
       ev.stopPropagation();
       sendCancel();
+      return;
+    }
+    if (ev.key !== 'Tab') return;
+    syncScrollableBodyFocus();
+    var controls = Array.prototype.filter.call(overlay.querySelectorAll(
+      'a[href], button, input, select, textarea, [tabindex]'), function (control) {
+      return !control.matches(':disabled') && control.tabIndex >= 0 &&
+        control.getClientRects().length &&
+        getComputedStyle(control).visibility !== 'hidden';
+    });
+    var index = controls.indexOf(active);
+    if (!controls.length || index < 0 ||
+        (ev.shiftKey ? index === 0 : index === controls.length - 1)) {
+      ev.preventDefault();
+      var next = controls.length ? controls[ev.shiftKey ? controls.length - 1 : 0] :
+        overlay.querySelector('.cops-confirm-modal');
+      next.focus();
     }
   }
 
@@ -153,6 +205,7 @@
     var dlg = el('div', 'cops-confirm-modal cops-sev-' + spec.severity);
     dlg.setAttribute('role', 'dialog');
     dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('tabindex', '-1');
     dlg.setAttribute('aria-label', spec.title || 'Confirm');
 
     var head = el('div', 'cops-confirm-head');
@@ -238,12 +291,19 @@
 
   Shiny.addCustomMessageHandler('cops_confirm', function (spec) {
     dismiss();
+    returnFocus = document.activeElement;
     // Correlate the staged confirm with the control that was clicked to
     // stage it — the confirm payload echoes it back as `source`.
     spec.source_control = (window.CopsActionBusy && CopsActionBusy.claimPending) ?
       CopsActionBusy.claimPending() : null;
+    // Disabling the staging button can move browser focus to <body> before
+    // the server responds. Recover its existing busy identity when available.
+    if ((!returnFocus || returnFocus === document.body) && spec.source_control) {
+      returnFocus = document.getElementById(spec.source_control) || returnFocus;
+    }
     overlay = build(spec);
     document.body.appendChild(overlay);
+    syncScrollableBodyFocus();
     suspendModalFocusGuard();
     document.addEventListener('keydown', onKey, true);
     var yes = overlay.querySelector('.cops-confirm-yes');
