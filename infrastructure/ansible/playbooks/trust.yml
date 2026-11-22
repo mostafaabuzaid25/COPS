@@ -10,7 +10,7 @@
 # workloads; trust install is additive and safe but roll anyway.
 
 - name: ca_trust — root anchor on stack + managed hosts (non-PVE)
-  hosts: pki:managed_hosts:!proxmox
+  hosts: dns:pki:managed_hosts:!proxmox
   become: true
   roles:
     - role: ca_trust

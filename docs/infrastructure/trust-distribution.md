@@ -72,3 +72,23 @@ check applies. Runtime mounts are preferred for images we don't rebuild
 Every run logs: host, fingerprint verified, scope, result. Fleet-wide
 "untrusted host" discovery is `verify-tls.sh --all` (SSH-loop variant
 used by an operator, not an automated fleet probe).
+
+## Deployed state (mgmt fabric)
+
+As of 2026-11-22 the fingerprint-pinned COPS Root CA is installed via
+`ca_trust` + `playbooks/trust.yml` on: dns01, pki-db01, ca01, and all
+three Proxmox nodes (cops-mgm1/2/3, in the inventory `proxmox` group —
+enrolled serially, PVE nodes are host-critical).
+
+Each mgm node's resolver is `192.168.196.200` (dns01) primary with
+`192.168.207.215` (mgmt gateway) fallback, set via
+`pvesh set /nodes/<n>/dns`. With dns01 primary they see the split-horizon
+`cops.case.edu` zone → `192.168.216.44` and verify the internal chain
+against the installed anchor; cluster node names resolve from
+`/etc/hosts` so dns01 loss cannot break cluster naming.
+
+Verified: `cops.case.edu` → `192.168.216.44`,
+`curl https://cops.case.edu` → HTTP 200 `ssl_verify_result=0`,
+issuer `COPS Infrastructure Issuing CA` on cops-mgm1/mgm3; mgm2 verifies
+identically via `ca.infra.cops.case.edu` (its `.216.44` ARP is a
+separate fabric fault, not a DNS/trust issue).

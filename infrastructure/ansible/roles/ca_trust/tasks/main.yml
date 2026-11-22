@@ -62,7 +62,7 @@
 
 - name: Stage each candidate root PEM for verification
   ansible.builtin.copy:
-    content: "{{ item.content | default(lookup('file', item.src, errors='ignore')) }}"
+    content: "{{ item.content if item.content is defined else lookup('file', item.src | default(''), errors='ignore') }}"
     dest: "{{ ca_trust_staging_dir }}/{{ item.name }}.pem"
     owner: root
     group: root
@@ -144,6 +144,7 @@
 # ---- system scope: OS trust store --------------------------------------
 - name: Install verified anchors into the OS trust store
   ansible.builtin.copy:
+    remote_src: true
     src: "{{ ca_trust_staging_dir }}/{{ item.item.name }}.pem"
     dest: "{{ ca_trust_anchor_dir }}/{{ item.item.name }}{{ ca_trust_anchor_suffix }}"
     owner: root
@@ -175,7 +176,7 @@
     marker: '# {mark} ANSIBLE ca_trust {{ item.item.name }}'
     # same source expression as staging — the staged PEM lives on the
     # remote host, so resolve content/src here rather than re-reading it
-    block: "{{ item.item.content | default(lookup('file', item.item.src, errors='ignore')) }}"
+    block: "{{ item.item.content if item.item.content is defined else lookup('file', item.item.src | default(''), errors='ignore') }}"
     create: true
     owner: root
     group: root

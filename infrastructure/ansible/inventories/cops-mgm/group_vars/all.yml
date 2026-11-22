@@ -36,6 +36,10 @@ ansible_become: false
 cops_root_ca_pem: "{{ lookup('file', '/root/cops-pki-escrow/ca/root_ca.crt') }}"
 cops_intermediate_ca_pem: "{{ lookup('file', '/root/cops-pki-escrow/ca/intermediate_ca.crt') }}"
 
+# ca_trust fingerprint pin — read controller-side from the ceremony
+# record; anchors installed only after this exact SHA-256 matches.
+ca_trust_expected_fingerprint: "{{ lookup('file', '/root/cops-pki-escrow/ca/root_fp.txt') }}"
+
 # Per-host leaf material — vault keys are suffixed with the host's
 # normalized name (vault_etcd_node_crt__pki_db01 etc. in escrow vault).
 vault_etcd_node_crt: >-
