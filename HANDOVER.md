@@ -73,6 +73,35 @@ coordination.
 
 **v1.0 workstream status (2026-10-30):**
 
+- **Inventory data-owner service — DEPLOYED (lab CT 110) / PARTIAL
+  (Core wiring).**  The first real service of the six-CT cops-os plan
+  is running: CT 110 (`10.77.20.110`) hosts `cops-database-domain.service`
+  (R `httpuv` on `127.0.0.1:8091`) behind `cops-database-tls.service`
+  (`cops-os/database/tls_proxy.py` terminating TLS on the fabric
+  address, bounded handshake, owner-only cert/key, loopback-only
+  upstream).  Typed ops `inventory.row.read/save/remove` — service-token
+  auth (`X-COPS-Service`) + fresh per-request session authorization
+  (`X-COPS-Session`), strict arg allowlists, canonical
+  `cops_inventory_mutate_asset()` transactions preserved (placement,
+  expected-value conflicts, CSV outbox); conflict reasons pass through
+  so the UI `CONFLICT:` UX works remotely.  Core seam:
+  `cops_inventory_mutate_routed()`/`cops_inventory_row_routed()` in
+  `R/data_service_client.R` dispatch on `data_service_url`; all five
+  session-scoped callsites in `R/app_server.R` route through it
+  (commission, edit-RU, bulk save, row delete, edit-modal read) with
+  `session_token()` forwarded; remote failure = honest `ok=FALSE`,
+  never a local write.  **Boundary:** live-sync daemon, Python
+  `bin/cops-api` edge, retirement workflow and CLIs still open the
+  registry store directly — `data_service_url` must stay empty in
+  production until every writer of a store is migrated.  Live-lab
+  evidence: read/save/remove round-trips over TLS against seeded store
+  copies, wrong-CA + no-token + plaintext denial; fixture evidence:
+  `cops-os/tests/test_tls_proxy.py`, `test_domain_process.py`
+  (loopback + TLS classes, routed-helper dispatch),
+  `test-data-domain.R`.  Image parity: `build-rootfs.sh` adds python3,
+  `build_inventory_poc.py` ships the proxy + TLS unit.  Remaining
+  services (120 telemetry, 130 workers, 150 gateway, 160 AI) are still
+  empty provisioning — not built.
 - **Inventory mutation fast path — IMPLEMENTED + TESTED.**
   `cops_inventory_mutate_asset()` in `R/inventory_live_sync.R` is the
   targeted single-asset entry of the canonical write service: same

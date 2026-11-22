@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
-# Loopback domain-service runner. A private TLS reverse proxy is required
-# before separate-container use. No default production database paths.
+# Loopback domain-service runner. Separate-container use goes through
+# tls_proxy.py (cops-database-tls.service), which terminates TLS on the
+# container's private-fabric address. No default production database paths.
 args <- commandArgs(trailingOnly = TRUE)
 option <- function(name, default = NULL) {
   at <- which(args == name)
@@ -71,6 +72,6 @@ authorize <- function(req, capability) {
 server <- httpuv::startServer("127.0.0.1", port,
                              cops_data_domain_app(service_token, site$racks_file, authorize))
 cat(as.character(jsonlite::toJSON(list(port = port, bind = "127.0.0.1",
-    transport = "loopback; configure TLS proxy for separate containers"), auto_unbox = TRUE)), "\n")
+    transport = "loopback behind tls_proxy.py for separate containers"), auto_unbox = TRUE)), "\n")
 flush(stdout())
 tryCatch(repeat { httpuv::service(100L) }, finally = httpuv::stopServer(server))

@@ -32,6 +32,7 @@ chroot "$root" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
   DEBIAN_FRONTEND=noninteractive LC_ALL=C /bin/bash -euo pipefail <<'CHROOT'
 apt-get -o APT::Get::AllowUnauthenticated=false -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
 apt-get -o APT::Get::AllowUnauthenticated=false -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends install \
+  python3 \
   r-base-core r-cran-dbi r-cran-rsqlite r-cran-httpuv r-cran-jsonlite \
   r-cran-openssl r-cran-yaml r-cran-curl r-cran-processx r-cran-digest r-cran-sodium
 Rscript --vanilla -e 'for (p in c("DBI","RSQLite","httpuv","jsonlite","openssl","yaml","curl","processx","digest","sodium")) stopifnot(requireNamespace(p, quietly=TRUE)); stopifnot(R.version$arch == "x86_64")'

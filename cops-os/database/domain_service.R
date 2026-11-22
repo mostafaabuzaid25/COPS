@@ -134,11 +134,13 @@ cops_data_domain_app <- function(service_token, inventory_path, authorize) {
       result <- do.call(cops_inventory_mutate_asset, args)
       if (!isTRUE(result$ok)) {
         reason <- result$error
-        unavailable <- is.character(reason) && length(reason) == 1L &&
-          grepl("busy|unavailable", reason, ignore.case = TRUE)
+        presentable <- is.character(reason) && length(reason) == 1L &&
+          !is.na(reason) && nzchar(reason)
+        unavailable <- presentable && grepl("busy|unavailable", reason, ignore.case = TRUE)
         return(response(if (unavailable) 503L else 409L,
           code = if (unavailable) "inventory_unavailable" else "inventory_conflict",
-          message = if (unavailable) "Inventory service unavailable" else "Inventory row conflicts with current state",
+          message = if (unavailable) "Inventory service unavailable"
+            else if (presentable) reason else "Inventory row conflicts with current state",
           request_id = id))
       }
       response(200L, result, request_id = id)

@@ -103,11 +103,9 @@ COPS_DATA_SERVER_FIELDS <- c("actor", "op", "live_keys", "live_hosts")
 cops_inventory_mutate_routed <- function(path, args, session_token) {
   if (!cops_data_enabled())
     return(do.call(cops_inventory_mutate_asset, c(list(path = path), args)))
-  remote <- args[setdiff(names(args), COPS_DATA_SERVER_FIELDS)]
-  if (isTRUE(remote$remove)) {
-    remote$remove <- NULL
+  remote <- args[setdiff(names(args), c(COPS_DATA_SERVER_FIELDS, "remove"))]
+  if (isTRUE(args$remove))
     return(cops_data_inventory_remove(remote, session_token))
-  }
   cops_data_inventory_save(remote, session_token)
 }
 

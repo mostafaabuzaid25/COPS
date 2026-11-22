@@ -24,11 +24,12 @@ require separate operator authorization.
 | Preferred CT | Role | Intended ownership | Current boundary |
 | --- | --- | --- | --- |
 | 100 | Core | UI, APIs, application configuration | Recorded application runtime; local database consumers remain |
-| 110 | Database | Durable stores behind typed APIs | Inventory-domain proof; full conversion unfinished |
+| 110 | Database | Durable stores behind typed APIs | **Inventory-domain service deployed + TLS-verified in the lab cluster** (`cops-database-domain` + `cops-database-tls` units; save/read/remove verified against seeded store copies). Not yet consumed by the app — enabling `data_service_url` requires migrating every registry writer (see below). |
 | 120 | Telemetry | Ingestion, metrics, retention | Allocation/provisioning role; running CT does not prove ingestion wiring |
 | 130 | Workers | Jobs, notifications, schedules | Current worker CLIs retain configured stores |
-| 140 | Mr. Kelvin AI | Private inference, models/cache/index | Optional allocation; provider/chat exist independently of this CT |
+| 140 | Tunnel | Reverse SSH tunnel to the frontend (live role) | Deployed + verified; independent of stack affinity, runs on mgm3 |
 | 150 | Gateway | TLS, proxy and certificates | Lab gateway path documented; public routing is site-specific |
+| 160 | Mr. Kelvin AI | Private inference, models/cache/index | Optional allocation; provider/chat exist independently of this CT |
 
 IDs are preferences and may move to avoid occupied VM/CT IDs. Core remains
 usable with AI disabled.
@@ -43,6 +44,8 @@ usable with AI disabled.
 | `cops-os/installer/build-firstboot-hook.sh` | Installer first-boot integration | Not proof of signed offline release media |
 | `cops-os/integration/proxmox/adapter.py` | Typed authorized read library, bounded verified HTTPS, audit | Not a wired privileged Proxmox UI |
 | `cops-os/database/run.R` and `core-cli.R` | Inventory owner service and separate client with schema/session checks | Not migration of Core, edge, auth, workers and CLIs |
+| `cops-os/database/tls_proxy.py` | TLS termination in front of the loopback domain service | Transport only — service token + session checks stay in `domain_service.R` |
+| `R/data_service_client.R` | Typed remote client; `cops_inventory_*_routed` dispatch seam used by app callsites | Only Shiny session-scoped callsites routed; daemon/Python-edge/CLI writers still local — `data_service_url` must stay empty until the writer set is complete |
 
 The converger reports `AWAITING_TEMPLATE` without a cached Debian template,
 and `READY` when mandatory containers run. That is not the setup wizard's

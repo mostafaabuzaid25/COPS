@@ -1,6 +1,14 @@
 # COPS OS database isolation assessment
 
-Status: source audit, 2026-11-05. Dedicated Database LXC and complete Core-to-database integration are **NOT IMPLEMENTED OR VERIFIED** by this assessment. No production database was opened, copied, migrated, or changed.
+Status: source audit, 2026-11-05; updated 2026-11-22. Dedicated Database LXC
+for the inventory domain is **deployed and verified in the lab cluster**
+(CT 110: `cops-database-domain` + `cops-database-tls`; typed ops
+`inventory.row.read/save/remove` exercised over TLS against seeded store
+copies). Complete Core-to-database integration is **NOT DONE**: only
+session-scoped UI callsites route through `data_service_url`; the live-sync
+daemon, Python `bin/cops-api` edge, retirement workflow and CLIs still open
+the registry store directly. Remote mode must not be enabled in production
+until every writer of a store is behind the boundary.
 
 ## Current engine and consumers
 

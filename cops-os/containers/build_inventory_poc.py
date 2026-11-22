@@ -172,7 +172,7 @@ def image_manifest(role, image, sources):
             "file": image.name, "bytes": image.stat().st_size, "sha256": digest(image),
             "source_sha256": sources, "lxc_execution_verified": False,
             "limitations": ["inventory domain proof only; not full COPS Core",
-                            "database listener is loopback; separate containers require a private TLS proxy",
+                            "TLS listener binds all interfaces; operator cert provisioning is deployment-side",
                             "no credentials, production configuration or persistent database included",
                             "live signed apt resolution; dependency versions are not reproducibly pinned"]}
 
@@ -241,6 +241,8 @@ def build(args):
             shutil.rmtree(root / "opt/COPS")
             (root / "etc/systemd/system/cops-database-domain.service").unlink()
             (root / "etc/systemd/system/multi-user.target.wants/cops-database-domain.service").unlink()
+            (root / "etc/systemd/system/cops-database-tls.service").unlink()
+            (root / "etc/systemd/system/multi-user.target.wants/cops-database-tls.service").unlink()
         sources = source_payload(root, role)
         write(root, "etc/cops-image.json", json.dumps({"image_kind": IMAGE_KIND, "role": role, "version": VERSION}, indent=2) + "\n")
         if role == "database":
@@ -265,6 +267,29 @@ WantedBy=multi-user.target
             unit = root / "etc/systemd/system/multi-user.target.wants/cops-database-domain.service"
             unit.parent.mkdir(parents=True, exist_ok=True)
             unit.symlink_to("../cops-database-domain.service")
+            # TLS terminator — the R service stays loopback; the proxy owns the
+            # container's private-fabric address. certs live under /etc/cops-data.
+            write(root, "etc/systemd/system/cops-database-tls.service", """[Unit]
+Description=COPS data-domain TLS listener
+After=cops-database-domain.service
+Requires=cops-database-domain.service
+ConditionPathExists=/etc/cops-data/server.crt
+
+[Service]
+User=copsdata
+Group=copsdata
+ExecStart=/usr/bin/python3 /opt/COPS/cops-os/database/tls_proxy.py --bind 0.0.0.0 --port 8443 --cert /etc/cops-data/server.crt --key /etc/cops-data/server.key --target-port 8091
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+[Install]
+WantedBy=multi-user.target
+""")
+            tls_unit = root / "etc/systemd/system/multi-user.target.wants/cops-database-tls.service"
+            tls_unit.symlink_to("../cops-database-tls.service")
         image = output / f"{stem}-{VERSION}-amd64.tar.zst"
         command(["tar", "--sort=name", "--format=posix", "--pax-option=delete=atime,delete=ctime",
                  "--mtime=@" + str(args.source_date_epoch), "--numeric-owner", "--use-compress-program=zstd -q -T1 -3",

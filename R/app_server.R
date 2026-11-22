@@ -2408,18 +2408,18 @@ server <- function(input, output, session) {
       # (the closure's prev-row carryover); strict_bmc keeps the
       # "not a valid BMC IP" input check; cross-asset BMC claims are
       # refused inside the write transaction.
-      res <- cops_inventory_mutate_asset(rack_file,
-        hostname = base,
-        row = list(hostname = base, rack = rack,
-          ru = as.character(ru), height = as.character(height),
-          profile = node_profile, bmc_ip = bmc_in,
-          bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
-          bmc_check = trimws(cops_or_dash(input$commission_bmc_check, ""))),
-        inherit_blank = c("bmc_ip", "bmc_user", "bmc_check"),
-        strict_bmc = TRUE,
-        actor = cops_or_dash(session_user(), "operator"),
-        op = "inventory_commission",
-        create_infra = TRUE)
+      res <- cops_inventory_mutate_routed(rack_file,
+        list(hostname = base,
+          row = list(hostname = base, rack = rack,
+            ru = as.character(ru), height = as.character(height),
+            profile = node_profile, bmc_ip = bmc_in,
+            bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
+            bmc_check = trimws(cops_or_dash(input$commission_bmc_check, ""))),
+          inherit_blank = c("bmc_ip", "bmc_user", "bmc_check"),
+          strict_bmc = TRUE,
+          actor = cops_or_dash(session_user(), "operator"),
+          op = "inventory_commission",
+          create_infra = TRUE), session_token())
       if (!isTRUE(res$ok)) {
         cops_job_update(cjob, status = "failed", progress = 1,
                         message = "could not write inventory")
@@ -2620,15 +2620,15 @@ server <- function(input, output, session) {
     # no whole-frame rebuild.  BMC/credential facts carry over via
     # inherit_blank; a rename into a claimed hostname conflicts inside
     # the lock; agent-owned renames are refused by the funnel's guard.
-    res <- cops_inventory_mutate_asset(rack_file,
-      hostname = old_name,
-      row = list(hostname = new_name, rack = new_rack,
-        ru = as.character(new_ru),
-        height = as.character(new_height),
-        profile = tolower(new_profile)),
-      inherit_blank = c("bmc_ip", "bmc_user", "bmc_check"),
-      actor = cops_or_dash(session_user(), "operator"),
-      op = "inventory_edit_ru")
+    res <- cops_inventory_mutate_routed(rack_file,
+      list(hostname = old_name,
+        row = list(hostname = new_name, rack = new_rack,
+          ru = as.character(new_ru),
+          height = as.character(new_height),
+          profile = tolower(new_profile)),
+        inherit_blank = c("bmc_ip", "bmc_user", "bmc_check"),
+        actor = cops_or_dash(session_user(), "operator"),
+        op = "inventory_edit_ru"), session_token())
     if (!isTRUE(res$ok)) {
       output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
         cops_or_dash(res$error, "Could not update inventory.")))
@@ -11285,22 +11285,22 @@ server <- function(input, output, session) {
     # expected-value/revision check; live-bound identity fields re-assert
     # from the asset record; the add-path duplicate-hostname contract is
     # must_create; live rows re-find their asset by the agent BMC key.
-    res <- cops_inventory_mutate_asset(racks_path,
-      hostname = if (!is.null(edit_idx)) snapshot$hostname
-                 else cops_or_dash(new_row$hostname, ""),
-      bmc_ip = if (!is.null(edit_idx) && isTRUE(snapshot$live_bound))
-        snapshot$bmc_key else NULL,
-      row = new_row,
-      expected = if (!is.null(edit_idx)) snapshot$fields else NULL,
-      expected_fields = if (isTRUE(snapshot$live_bound))
-        COPS_INVENTORY_OPERATOR_FIELDS else COPS_INVENTORY_FILE_COLUMNS,
-      live_bound = isTRUE(snapshot$live_bound),
-      live_keys = live_keys, live_hosts = live_hosts,
-      must_create = is.null(edit_idx),
-      missing_conflict = TRUE,
-      actor = cops_or_dash(session_user(), "operator"),
-      op = "inventory_row_save",
-      create_infra = TRUE)
+    res <- cops_inventory_mutate_routed(racks_path,
+      list(hostname = if (!is.null(edit_idx)) snapshot$hostname
+                   else cops_or_dash(new_row$hostname, ""),
+        bmc_ip = if (!is.null(edit_idx) && isTRUE(snapshot$live_bound))
+          snapshot$bmc_key else NULL,
+        row = new_row,
+        expected = if (!is.null(edit_idx)) snapshot$fields else NULL,
+        expected_fields = if (isTRUE(snapshot$live_bound))
+          COPS_INVENTORY_OPERATOR_FIELDS else COPS_INVENTORY_FILE_COLUMNS,
+        live_bound = isTRUE(snapshot$live_bound),
+        live_keys = live_keys, live_hosts = live_hosts,
+        must_create = is.null(edit_idx),
+        missing_conflict = TRUE,
+        actor = cops_or_dash(session_user(), "operator"),
+        op = "inventory_row_save",
+        create_infra = TRUE), session_token())
     if (!isTRUE(res$ok)) {
       msg <- cops_or_dash(res$error, "Inventory write failed")
       if (startsWith(msg, "CONFLICT")) {
@@ -11495,7 +11495,7 @@ server <- function(input, output, session) {
   # modal reopens with FRESH canonical values — the operator sees what
   # changed instead of silently overwriting it.
   inv_open_edit_modal <- function(dev_name, conflict_msg = NULL) {
-    row <- tryCatch(cops_inventory_row_by_hostname(dev_name),
+    row <- tryCatch(cops_inventory_row_routed(dev_name, session_token()),
                     error = function(e) NULL)
     if (is.null(row)) {
       showNotification(sprintf("Inventory row for %s not found.", dev_name),
@@ -11636,10 +11636,10 @@ server <- function(input, output, session) {
                        duration = 4)
       return()
     }
-    res <- cops_inventory_mutate_asset(racks_path,
-      hostname = dev_name, remove = TRUE,
-      actor = cops_or_dash(session_user(), "operator"),
-      op = "inventory_row_delete")
+    res <- cops_inventory_mutate_routed(racks_path,
+      list(hostname = dev_name, remove = TRUE,
+        actor = cops_or_dash(session_user(), "operator"),
+        op = "inventory_row_delete"), session_token())
     if (!isTRUE(res$ok)) {
       showNotification(cops_or_dash(res$error, "Inventory write failed"),
                        type = "error")

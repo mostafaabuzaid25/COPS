@@ -92,8 +92,12 @@ class DataDomainProxyTests(unittest.TestCase):
         context.verify_mode = ssl.CERT_REQUIRED if cafile else ssl.CERT_NONE
         context.check_hostname = cafile is not None
         secured = context.wrap_socket(socket.socket(), server_hostname=hostname)
-        secured.settimeout(5)
-        secured.connect(('127.0.0.1', port))
+        try:
+            secured.settimeout(5)
+            secured.connect(('127.0.0.1', port))
+        except Exception:
+            secured.close()
+            raise
         return secured
 
     def test_tls_round_trip_to_loopback_upstream(self):

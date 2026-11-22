@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -15,6 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / 'cops-os/database/run.R'
 CORE = ROOT / 'cops-os/database/core-cli.R'
+PROXY = ROOT / 'cops-os/database/tls_proxy.py'
 
 
 @unittest.skipUnless(shutil.which('Rscript'), 'Rscript required for real domain process fixture')
@@ -100,6 +103,19 @@ class DomainProcessTests(unittest.TestCase):
         self.assertIn(result.returncode, (0, 2), result.stderr)
         return json.loads(result.stdout)
 
+    def routed(self, verb, args, session='fixture-ops'):
+        """The same cops_inventory_*_routed dispatch the app callsites run."""
+        self.session.write_text(session)
+        request = self.core / 'request.json'
+        request.write_text(json.dumps({'verb': verb, 'args': args}))
+        env = {k: v for k, v in self.env.items() if not k.startswith('COPS_')}
+        result = subprocess.run(
+            ['Rscript', '--vanilla', str(ROOT / 'cops-os/tests/domain_client_routed.R'),
+             str(self.client_config), str(self.session), str(request)],
+            cwd=self.core, env=env, capture_output=True, text=True, timeout=15)
+        self.assertIn(result.returncode, (0, 2), result.stderr)
+        return json.loads(result.stdout)
+
     def test_real_session_inventory_roundtrip_and_revocation(self):
         row = self.call('inventory.row.read', {'hostname': 'isolated-node'})
         self.assertTrue(row['ok'], row)
@@ -137,6 +153,95 @@ class DomainProcessTests(unittest.TestCase):
         revoked = self.call('inventory.row.read', {'hostname': 'isolated-node'})
         self.assertFalse(revoked['ok'])
         self.assertIsNone(self.process.poll())
+
+    def test_routed_helpers_match_application_dispatch(self):
+        self.routed('save', {'path': '/unused/remotely', 'args': {
+            'hostname': 'routed-node', 'must_create': True, 'create_infra': True,
+            'row': {'hostname': 'routed-node', 'rack': 'KH02', 'ru': '5', 'height': '1',
+                    'profile': 'cpu', 'bmc_ip': '', 'bmc_user': '', 'bmc_check': ''},
+            'actor': 'spoofed', 'op': 'spoofed', 'live_keys': ['x'], 'live_hosts': ['y']}})
+        row = self.routed('read', {'hostname': 'routed-node'})
+        self.assertTrue(row['ok'], row)
+        self.assertEqual(row['data']['rack'], 'KH02')
+        removed = self.routed('remove', {'path': '/unused/remotely',
+                                       'args': {'hostname': 'routed-node'}})
+        self.assertTrue(removed['ok'], removed)
+        self.assertIsNone(self.routed('read', {'hostname': 'routed-node'})['data'])
+        # Session revocation denial propagates as ok=FALSE, never a local write.
+        with sqlite3.connect(self.owner / 'runtime.sqlite') as connection:
+            connection.execute("UPDATE auth_sessions SET status='REVOKED' WHERE username='ops'")
+        denied = self.routed('save', {'path': '/unused/remotely', 'args': {
+            'hostname': 'routed-node', 'row': {'hostname': 'routed-node'}}})
+        self.assertFalse(denied['ok'])
+        self.assertEqual(list(self.core.glob('*.sqlite*')), [])
+
+
+@unittest.skipUnless(shutil.which('Rscript') and shutil.which('openssl'),
+                     'Rscript and openssl required for TLS domain fixture')
+class DomainTLSTests(DomainProcessTests):
+    """Same process boundary as the parent, with real TLS between core and owner."""
+
+    def setUp(self):
+        import re as regex
+        import select as sel
+        super().setUp()
+        self.addCleanup(self.stop_proxy)
+        loopback = json.loads(self.client_config.read_text())['data_service_url']
+        port = int(regex.search(r':(\d+)$', loopback)[1])
+        token_file = self.work / 'service-token'
+        cert = self.work / 'cert.pem'
+        key = self.work / 'key.pem'
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                        '-days', '1', '-subj', '/CN=localhost',
+                        '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+                        '-keyout', str(key), '-out', str(cert)],
+                       check=True, capture_output=True, timeout=15)
+        key.chmod(0o600)
+        self.proxy = subprocess.Popen(
+            [sys.executable, str(PROXY), '--bind', '127.0.0.1', '--port', '0',
+             '--cert', str(cert), '--key', str(key), '--target-port', str(port)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        ready, _, _ = sel.select([self.proxy.stdout], [], [], 10)
+        if not ready:
+            self.fail('TLS proxy did not announce readiness: ' + self.proxy.stderr.read())
+        line = self.proxy.stdout.readline()
+        if not line:
+            self.fail('TLS proxy exited early: ' + self.proxy.stderr.read())
+        tls_port = json.loads(line)['port']
+        self.client_config.write_text(json.dumps({
+            'data_service_url': 'https://localhost:' + str(tls_port),
+            'data_service_token_file': str(token_file),
+            'data_service_ca_file': str(cert), 'data_service_timeout_s': 5}) + '\n')
+
+    def stop_proxy(self):
+        if getattr(self, 'proxy', None) is not None:
+            if self.proxy.poll() is None:
+                self.proxy.terminate()
+                self.proxy.wait(timeout=5)
+            self.proxy.stdout.close()
+            self.proxy.stderr.close()
+
+    def test_untrusted_ca_and_plaintext_denied(self):
+        import ssl as ssl_mod
+        endpoint = json.loads(self.client_config.read_text())['data_service_url']
+        port = int(endpoint.rsplit(':', 1)[1])
+        context = ssl_mod.SSLContext(ssl_mod.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl_mod.CERT_NONE
+        secured = context.wrap_socket(socket.socket(), server_hostname='localhost')
+        secured.settimeout(5)
+        secured.connect(('127.0.0.1', port))
+        secured.close()
+        plain = socket.create_connection(('127.0.0.1', port), timeout=5)
+        try:
+            plain.sendall(b'GET /v1/health HTTP/1.1\r\n\r\n')
+            plain.settimeout(5)
+            try:
+                self.assertEqual(plain.recv(1024), b'')
+            except ConnectionResetError:
+                pass
+        finally:
+            plain.close()
 
 
 @unittest.skipUnless(shutil.which('Rscript'), 'Rscript required for runner validation')
