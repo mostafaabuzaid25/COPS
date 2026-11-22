@@ -6,11 +6,25 @@ Per-service `step`-based renewal (smallstep client), systemd timer —
 independent of the COPS frontend and of any interactive session.
 
 ```text
-acme/step client  ──►  ca.cops.case.edu/acme/internal-acme/directory
+acme/step client  ──►  ca.infra.cops.case.edu/acme/internal-acme/directory
         │  (HTTP-01 | DNS-01 | TLS-ALPN-01)
         ▼
    leaf+intermediate ──► install 0600/0644 ──► reload hook ──► verify ──► alert on failure
 ```
+
+Deployed endpoints (single-CA topology, 2026-11-22):
+
+- `https://ca.infra.cops.case.edu/acme/internal-acme/directory` —
+  HTTP-01 / DNS-01 / TLS-ALPN-01.
+- `https://ca.infra.cops.case.edu/acme/internal-wildcard-acme/directory` —
+  DNS-01 only, for `*.` names.
+- Issuance policy allows `cops.case.edu`, `*.cops.case.edu`
+  (single-level), `*.infra.cops.case.edu`; the intermediate's
+  nameConstraints ceiling is `cops.case.edu` + `mgmt.cwru.edu`, no IP
+  SANs.
+- Client prerequisites: trust the COPS Root CA (`ca_trust` role), and
+  resolve `ca.infra.cops.case.edu` via internal DNS `192.168.196.200`
+  (dns01) — on the mgmt LAN this is automatic for stack CTs.
 
 Artifacts: `infrastructure/pki/acme/` (unit templates + deploy hooks),
 `infrastructure/ansible/roles/acme_client`.
