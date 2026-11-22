@@ -19,7 +19,7 @@
 - name: Reload nftables
   ansible.builtin.service:
     name: nftables
-    state: reloaded
+    state: restarted
   listen: Reload nftables
 
 - name: Reload systemd

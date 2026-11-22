@@ -39,7 +39,7 @@
           "uri": {{ step_ca_policy_allow_uri | default([]) | to_json }}
         },
         "deny": {
-          "dns": {{ step_ca_policy_deny_dns | default(["**"]) | to_json }},
+          "dns": {{ step_ca_policy_deny_dns | default([]) | to_json }},
           "ip": {{ step_ca_policy_deny_ip | default([]) | to_json }},
           "uri": {{ step_ca_policy_deny_uri | default([]) | to_json }}
         },
@@ -78,7 +78,7 @@
         "policy": {
           "x509": {
             "allow": {"dns": {{ step_ca_wildcard_allow_dns | default(["*.cops.case.edu"]) | to_json }}},
-            "deny": {"dns": ["**"]},
+            "deny": {"dns": []},
             "allowWildcardNames": true,
             "allowLiteralNames": false
           }

@@ -10,7 +10,7 @@
 
 - name: step_ca — issuing CAs behind the shared identity + pg sidecar
   hosts: pki_ca
-  become: true
+  # root on the CTs — no sudo in the minimal templates
   roles:
     - role: step_ca
       tags: step_ca

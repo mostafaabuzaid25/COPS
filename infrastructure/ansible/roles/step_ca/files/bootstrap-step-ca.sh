@@ -18,7 +18,7 @@ note() { echo "bootstrap: $*"; }
 command -v step-ca >/dev/null || fail "step-ca binary not installed"
 command -v step    >/dev/null || fail "step CLI not installed"
 command -v openssl >/dev/null || fail "openssl not installed"
-STEP_VER="$(step-ca --version 2>/dev/null | awk '{print $NF}')"
+STEP_VER="$(step-ca --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 note "step-ca version: ${STEP_VER:-unknown}"
 case "${STEP_VER:-}" in
   0.27.*|0.28.*|0.29.*) : ;;   # tested config-schema range — extend after lab validation

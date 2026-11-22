@@ -35,37 +35,37 @@
 # Repo approach per pki.md §version check: pinned smallstep repo + pin
 # inside bootstrap.sh's tested schema range (0.27–0.29). Exact point
 # versions can be pinned further via step_ca_version overrides.
-- name: Install step packages — Debian/Ubuntu (apt.smallstep.com)
+- name: Install step packages — Debian/Ubuntu (pinned GitHub .debs)
+  # packages.smallstep.com restructured (keys/apt 404s after the 307
+  # redirect). Pinned, sha256-verified release .debs from GitHub —
+  # checksum is enforced by get_url before apt touches the file.
   when:
     - step_ca_enabled | bool
     - ansible_os_family == 'Debian'
   block:
-    - name: Add smallstep apt signing key
+    - name: Download pinned step .debs (sha256-verified)
       ansible.builtin.get_url:
-        url: "{{ step_ca_apt_repo_url }}/keys/apt/step-cli-keyring.gpg"
-        dest: /usr/share/keyrings/smallstep-keyring.gpg
+        url: "{{ item.url }}"
+        dest: "/tmp/{{ item.deb }}"
+        checksum: "sha256:{{ item.sha256 }}"
         mode: '0644'
-      register: _smallstep_key
-      until: _smallstep_key is succeeded
-      retries: 3
-      delay: 5
+      loop: "{{ _step_deb_pins }}"
+      vars:
+        _step_deb_pins:
+          - deb: "step-cli_{{ step_cli_pkg_ver }}_amd64.deb"
+            url: "https://github.com/smallstep/cli/releases/download/v{{ step_cli_pkg_ver.split('-')[0] }}/step-cli_{{ step_cli_pkg_ver }}_amd64.deb"
+            sha256: "{{ step_cli_pkg_sha256 }}"
+          - deb: "step-ca_{{ step_ca_pkg_ver }}_amd64.deb"
+            url: "https://github.com/smallstep/certificates/releases/download/v{{ step_ca_pkg_ver.split('-')[0] }}/step-ca_{{ step_ca_pkg_ver }}_amd64.deb"
+            sha256: "{{ step_ca_pkg_sha256 }}"
       tags: [step_ca]
 
-    - name: Add smallstep apt repository
-      ansible.builtin.apt_repository:
-        repo: "deb [signed-by=/usr/share/keyrings/smallstep-keyring.gpg] {{ step_ca_apt_repo_url }}/apt stable main"
-        filename: smallstep
-        state: present
-        update_cache: true
-      tags: [step_ca]
-
-    - name: Install step-cli and step-ca (pinned series)
+    - name: Install step-cli and step-ca from the verified .debs
       ansible.builtin.apt:
-        name:
-          - "step-cli={{ step_cli_version }}*"
-          - "step-ca={{ step_ca_version }}*"
-        state: present
-        update_cache: true
+        deb: "/tmp/{{ item }}"
+      loop:
+        - "step-cli_{{ step_cli_pkg_ver }}_amd64.deb"
+        - "step-ca_{{ step_ca_pkg_ver }}_amd64.deb"
       tags: [step_ca]
   tags: [step_ca]
 
@@ -230,7 +230,10 @@
   # the CA's serving cert must chain to our root (dnsNames includes
   # localhost, so hostname verification passes).
   ansible.builtin.uri:
-    url: "https://localhost:{{ step_ca_listen_port }}/health"
+    # localhost isn't in the intermediate's SANs — the node's own infra
+    # FQDN is (ca01/ca02.infra.cops.case.edu); resolves via internal DNS
+    # or the /etc/hosts fallback.
+    url: "https://{{ inventory_hostname }}.{{ infra_zone }}:{{ step_ca_listen_port }}/health"
     validate_certs: true
     ca_path: "{{ step_ca_etc }}/certs/root_ca.crt"
     status_code: 200

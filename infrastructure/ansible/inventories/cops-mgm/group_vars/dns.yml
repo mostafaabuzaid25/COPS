@@ -1,0 +1,48 @@
+---
+# cops-mgm dns — INTERNAL self-hosted zone. This deploy IS the approved
+# Option A-equivalent: authoritative for infra.cops.case.edu, consumed
+# only by resolvers pointed at dns01/dns02 — never offered to
+# institutional DNS, so no delegation request is required.
+dns_enabled: true
+dns_zone_name: infra.cops.case.edu
+technitium_service_name: dns
+dns_admin_port: 5380
+dns_zone_primary_host: dns01           # Secondary on dns02 via AXFR
+
+dns_recursion_allow:
+  - 127.0.0.1/32
+  - 192.168.192.0/20                   # vmbr0 mgmt LAN — stack CTs resolve
+                                       # everything through this pair
+dns_forwarders:                        # everything else goes UP to the
+  - 192.168.223.207                    # institution — we never answer
+  - 192.168.216.41                     # case.edu ourselves
+dns_dnssec_enabled: false              # no DS acceptance possible for
+                                       # an internal-only zone
+
+# Live zone records — inventory-driven (source of truth for the API
+# bootstrap; mirrors dns/zones/cops-infra.zone with real addresses).
+dns_zone_a_records:
+  dns01:    "{{ hostvars['dns01']['ansible_host'] }}"
+  dns02:    "{{ hostvars['dns02']['ansible_host'] }}"
+  ca:       "{{ pki_vip_address }}"            # VIP — ca endpoint
+  ca01:     "{{ hostvars['ca01']['ansible_host'] }}"
+  ca02:     "{{ hostvars['ca02']['ansible_host'] }}"
+  pki-db01: "{{ hostvars['pki-db01']['ansible_host'] }}"
+  pki-db02: "{{ hostvars['pki-db02']['ansible_host'] }}"
+  pki-db03: "{{ hostvars['pki-db03']['ansible_host'] }}"
+  pki-lb01: "{{ hostvars['pki-lb01']['ansible_host'] }}"
+  pki-lb02: "{{ hostvars['pki-lb02']['ansible_host'] }}"
+
+# Per-node admin tokens (same per-host vault convention as etcd/pg
+# leaves) — bootstrap writes the API-minted token back into escrow.
+technitium_api_token: >-
+  {{ lookup('vars', 'vault_technitium_api_token__' ~
+            (inventory_hostname | replace('-','_')),
+            default='PENDING-BOOTSTRAP') }}
+technitium_admin_password: "{{ vault_technitium_admin_password }}"
+
+# download.technitium.com is unreachable from the cops-mgm egress path
+# (DigitalOcean block upstream) — stage the vendored portable tarball
+# from the controller instead of the official installer.
+technitium_app_tarball: /root/cops-pki-escrow/artifacts/DnsServerPortable.tar.gz
+technitium_app_tarball_sha256: 51f2d4ebaf156a85035e820afde5e1d428f1920a37d7f0c65203fb1766917e08

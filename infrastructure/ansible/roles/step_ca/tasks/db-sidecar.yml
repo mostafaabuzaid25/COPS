@@ -19,7 +19,7 @@
     dest: /etc/haproxy/haproxy-pgdb.cfg
     owner: root
     group: root
-    mode: '0644'
+    mode: '0640'   # contains the patroni REST credential (Basic header)
     validate: /usr/sbin/haproxy -c -f %s
   notify: Restart haproxy-pgdb
   tags: [step_ca, db_sidecar]

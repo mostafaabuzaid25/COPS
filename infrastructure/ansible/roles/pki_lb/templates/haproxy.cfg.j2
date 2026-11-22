@@ -3,7 +3,7 @@
 # design: the step-ca node's own CA-issued cert must reach the client
 # unchanged (ACME clients verify it against COPS Root CA).
 #
-# {{ }} placeholders are Ansible (pki_lb role) variables.
+# Jinja placeholders are Ansible (pki_lb role) variables.
 global
     log         {{ syslog_target | default('127.0.0.1:514') }} local2 info
     chroot      /var/lib/haproxy
@@ -39,8 +39,8 @@ backend be_ca
     option httpchk GET /health
     http-check expect status 200
     balance roundrobin
-    server ca01 {{ ca01_address }}:{{ ca_listen_port | default(443) }} check check-ssl verify required ca-file /etc/haproxy/ca-trust/cops-root-ca.pem sni str(ca01.cops.case.edu) inter 2s fall 2 rise 2
-    server ca02 {{ ca02_address }}:{{ ca_listen_port | default(443) }} check check-ssl verify required ca-file /etc/haproxy/ca-trust/cops-root-ca.pem sni str(ca02.cops.case.edu) inter 2s fall 2 rise 2
+    server ca01 {{ ca01_address }}:{{ ca_listen_port | default(443) }} check check-ssl verify required ca-file /etc/haproxy/ca-trust/cops-root-ca.pem sni str({{ pki_lb_backend_sni.ca01 | default('ca01.cops.case.edu') }}) inter 2s fall 2 rise 2
+    server ca02 {{ ca02_address }}:{{ ca_listen_port | default(443) }} check check-ssl verify required ca-file /etc/haproxy/ca-trust/cops-root-ca.pem sni str({{ pki_lb_backend_sni.ca02 | default('ca02.cops.case.edu') }}) inter 2s fall 2 rise 2
 
 # ---- operator stats (management network only) ------------------------
 frontend fe_stats

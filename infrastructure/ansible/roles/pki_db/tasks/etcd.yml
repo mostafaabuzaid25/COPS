@@ -23,6 +23,16 @@
          else ['etcd'] }}
   tags: [pki_db, etcd]
 
+- name: Stop the stock etcd instance the package auto-started
+  # Debian's etcd-server service starts with default config on install;
+  # usermod below fails while a process runs as that user. Our hardened
+  # unit replaces it below.
+  ansible.builtin.systemd:
+    name: etcd
+    state: stopped
+  failed_when: false
+  tags: [pki_db, etcd]
+
 - name: Ensure etcd system group exists (pre-package safety net)
   ansible.builtin.group:
     name: etcd
@@ -52,9 +62,10 @@
     - {path: /etc/patroni,   owner: root, group: root, mode: '0755'}
   tags: [pki_db, etcd]
 
-# TLS material lives under /etc/patroni/etcd-* per patroni.yml.tmpl —
-# etcd reads server/peer paths (group etcd), patroni reads client paths
-# (group postgres). One bootstrap leaf may serve all uses.
+# Daemon TLS material lives under /etc/etcd (etcd traverses it freely);
+# patroni's CLIENT certs live under /etc/patroni (postgres.yml locks that
+# dir to root:postgres 0750 — etcd can't traverse it). One bootstrap leaf
+# serves all uses. etcd-ca.pem lands in both spots.
 - name: Install etcd CA + node peer/server certs
   ansible.builtin.copy:
     content: "{{ item.content }}"
@@ -63,13 +74,14 @@
     group: "{{ item.group }}"
     mode: "{{ item.mode }}"
   loop:
-    - {dest: /etc/patroni/etcd-ca.pem,      content: "{{ pki_db_etcd_ca_pem }}",    owner: root, group: root,     mode: '0644'}
-    - {dest: /etc/patroni/etcd-peer.crt,    content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: etcd,     mode: '0644'}
-    - {dest: /etc/patroni/etcd-server.crt,  content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: etcd,     mode: '0644'}
-    - {dest: /etc/patroni/etcd-client.crt,  content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: postgres, mode: '0644'}
+    - {dest: /etc/etcd/etcd-ca.pem,         content: "{{ pki_db_etcd_ca_pem }}",    owner: root, group: etcd,     mode: '0644'}
+    - {dest: /etc/etcd/etcd-peer.crt,       content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: etcd,     mode: '0644'}
+    - {dest: /etc/etcd/etcd-server.crt,     content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: etcd,     mode: '0644'}
   tags: [pki_db, etcd]
+  # etcd-client.crt/key (group postgres) install in postgres.yml — the
+  # postgres account doesn't exist until that stage's package install.
 
-- name: Install etcd node keys (peer/server + patroni client)
+- name: Install etcd node keys (peer/server)
   ansible.builtin.copy:
     content: "{{ item.content }}"
     dest: "{{ item.dest }}"
@@ -77,9 +89,8 @@
     group: "{{ item.group }}"
     mode: "{{ item.mode }}"
   loop:
-    - {dest: /etc/patroni/etcd-peer.key,    content: "{{ pki_db_etcd_node_key }}",  owner: root, group: etcd,     mode: '0640'}
-    - {dest: /etc/patroni/etcd-server.key,  content: "{{ pki_db_etcd_node_key }}",  owner: root, group: etcd,     mode: '0640'}
-    - {dest: /etc/patroni/etcd-client.key,  content: "{{ pki_db_etcd_node_key }}",  owner: root, group: postgres, mode: '0640'}
+    - {dest: /etc/etcd/etcd-peer.key,       content: "{{ pki_db_etcd_node_key }}",  owner: root, group: etcd,     mode: '0640'}
+    - {dest: /etc/etcd/etcd-server.key,     content: "{{ pki_db_etcd_node_key }}",  owner: root, group: etcd,     mode: '0640'}
   no_log: true                       # private key material
   tags: [pki_db, etcd]
 
@@ -105,11 +116,15 @@
     - Restart etcd
   tags: [pki_db, etcd]
 
-- name: Enable and start etcd
+- name: Enable and (re)start etcd under our unit
+  # restarted + daemon_reload: the stock package already runs an
+  # etcd.service holding 127.0.0.1:2379; a plain `started` leaves the
+  # stale unit live. daemon_reload must happen now, not at play end.
   ansible.builtin.systemd:
     name: etcd
     enabled: true
-    state: started
+    state: restarted
+    daemon_reload: true
   tags: [pki_db, etcd]
 
 - name: Wait for etcd member health (metrics listener — no client auth)

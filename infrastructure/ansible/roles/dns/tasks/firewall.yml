@@ -16,6 +16,15 @@
             state: present
           tags: [dns, firewall]
 
+        - name: Create the /etc/nftables.d drop-in dir
+          ansible.builtin.file:
+            path: /etc/nftables.d
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          tags: [dns, firewall]
+
         - name: Ensure /etc/nftables.d include exists in nftables.conf
           ansible.builtin.blockinfile:
             path: /etc/nftables.conf
@@ -36,11 +45,14 @@
           notify: Reload nftables
           tags: [dns, firewall]
 
-        - name: Enable nftables service
+        # Debian auto-starts nftables.service at package install with the
+        # stock ruleset — `started` is then a no-op that never loads our
+        # /etc/nftables.d include. `restarted` forces a real flush+load.
+        - name: Enable nftables service (restart — load our drop-ins)
           ansible.builtin.systemd:
             name: nftables
             enabled: true
-            state: started
+            state: restarted
           tags: [dns, firewall]
       tags: [dns, firewall]
 

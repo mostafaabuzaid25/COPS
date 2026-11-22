@@ -1,5 +1,5 @@
 # keepalived.conf — CA VIP (ca.cops.case.edu) on pki-lb01 / pki-lb02.
-# {{ }} = pki_lb role vars. One VRRP instance; requires the two LBs to
+# Jinja expressions = pki_lb role vars. One VRRP instance; requires the two LBs to
 # share the VIP's L2 segment — otherwise use the documented DNS-failover
 # alternative in high-availability.md.
 
@@ -25,7 +25,7 @@ vrrp_instance VI_CA {
     advert_int 1
 {% if keepalived_nopreempt | default(true) %}
     nopreempt                                 # no flapping back on heal
-{% endif %}
+{% endif %}{{ '' }}
     authentication {
         auth_type PASS
         auth_pass {{ vrrp_auth_pass }}        # 8 chars — VRRP shared secret (vault)

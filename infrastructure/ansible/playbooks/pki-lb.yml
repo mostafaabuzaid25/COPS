@@ -1,5 +1,10 @@
 ---
-# Stage 4 — HAProxy TLS-passthrough + keepalived VIP for
+# Stage 4 — NOT DEPLOYED (operator decision). CA availability uses
+# Proxmox ha-manager CT failover + DNS round-robin on
+# ca.infra.cops.case.edu instead of a keepalived VIP. This playbook is
+# retained as the alternative single-IP design — see architecture.md §9.
+#
+# HAProxy TLS-passthrough + keepalived VIP for
 # ca.cops.case.edu. Design: architecture.md §9. Apply order #4 —
 # requires the CA tier answering on :443 (stage 3 green).
 #

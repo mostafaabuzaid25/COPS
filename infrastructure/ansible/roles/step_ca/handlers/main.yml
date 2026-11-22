@@ -14,10 +14,10 @@
     state: restarted
   listen: Restart haproxy-pgdb
 
-- name: Reload nftables
+- name: Restart nftables
   ansible.builtin.service:
     name: nftables
-    state: reloaded
+    state: restarted
   listen: Reload nftables
 
 - name: Reload systemd

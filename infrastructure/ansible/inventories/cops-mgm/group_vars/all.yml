@@ -1,0 +1,52 @@
+---
+# cops-mgm site vars — real addresses (replacing RFC 5737 placeholders).
+# Secrets come ONLY from /root/cops-pki-escrow/vault/vault.yml via
+#   -e @/root/cops-pki-escrow/vault/vault.yml
+# Nothing secret is defined here.
+
+infra_domain: cops.case.edu
+infra_zone: infra.cops.case.edu          # internal zone (internal-only;
+                                         # no delegation needed — not
+                                         # served to institutional DNS)
+ca_endpoint_name: ca.infra.cops.case.edu
+ca_url: https://ca.infra.cops.case.edu
+ca_listen_port: 443
+
+pki_vip_address: 192.168.196.213         # probed-free 2026-11-21
+pki_vip_prefixlen: 20                    # real /20 on vmbr0 (keepalived
+                                         # owns the VIP on the LAN)
+
+managed_cidrs:                           # who may reach the CA/DNS
+  - 192.168.192.0/20                     # mgmt LAN vmbr0 (.192-.207 —
+                                         # stack CTs + ops hosts)
+  - 10.77.10.0/24                        # COPS lab bridge (vmbr1 CTs)
+  - 10.77.20.0/24                        # COPS lab bridge (vmbr2)
+mgmt_cidrs:                              # ops access: ssh, stats, patroni
+  - 192.168.192.0/20
+monitoring_cidrs:
+  - 192.168.196.43/32                    # cops-mgm1 (prometheus home TBD)
+
+# Ansible connects as root via the CT-injected key — no privilege
+# escalation needed (minimal template has no sudo).
+ansible_become: false
+
+# Public root CA cert — roles reference cops_root_ca_pem for trust
+# anchors. Pulled controller-side from escrow (public material; the key
+# never leaves the ceremony host).
+cops_root_ca_pem: "{{ lookup('file', '/root/cops-pki-escrow/ca/root_ca.crt') }}"
+cops_intermediate_ca_pem: "{{ lookup('file', '/root/cops-pki-escrow/ca/intermediate_ca.crt') }}"
+
+# Per-host leaf material — vault keys are suffixed with the host's
+# normalized name (vault_etcd_node_crt__pki_db01 etc. in escrow vault).
+vault_etcd_node_crt: >-
+  {{ lookup('vars', 'vault_etcd_node_crt__' ~
+            (inventory_hostname | replace('-','_')), default='') }}
+vault_etcd_node_key: >-
+  {{ lookup('vars', 'vault_etcd_node_key__' ~
+            (inventory_hostname | replace('-','_')), default='') }}
+vault_pg_server_crt: >-
+  {{ lookup('vars', 'vault_pg_server_crt__' ~
+            (inventory_hostname | replace('-','_')), default='') }}
+vault_pg_server_key: >-
+  {{ lookup('vars', 'vault_pg_server_key__' ~
+            (inventory_hostname | replace('-','_')), default='') }}

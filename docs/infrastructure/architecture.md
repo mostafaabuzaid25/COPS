@@ -34,11 +34,9 @@ Non-goals:
                                       │ A records
         ┌─────────────────────────────┼──────────────────────────────────┐
         │                             ▼                                  │
-        │   ca.cops.case.edu ──► 〈VIP_CA〉 on pki-lb01 / pki-lb02         │
-        │                        (keepalived VRRP, different hosts)      │
-        │                             │                                  │
-        │                  HAProxy :443  TLS PASSTHROUGH (mode tcp)      │
-        │                  health: check-ssl verify required /health     │
+        │   ca.infra.cops.case.edu ──► DNS round-robin A records         │
+        │                        {ca01, ca02}  (Proxmox HA restarts      │
+        │                         a dead node's CT on a survivor)        │
         │                    ┌────────┴────────┐                         │
         │                    ▼                 ▼                         │
         │               ca01 step-ca      ca02 step-ca   (same logical   │
@@ -62,7 +60,7 @@ Non-goals:
 
 | Name | Record | Target | Notes |
 | --- | --- | --- | --- |
-| `ca.cops.case.edu` | A | `〈VIP_CA〉` | Stable ACME/CA endpoint. TTL 60–120 s. |
+| `ca.infra.cops.case.edu` | A×2 | ca01+ca02 IPs | Deployed: DNS round-robin ACME/CA endpoint, TTL 60 s. `ca.cops.case.edu` can CNAME/A to the same pair. |
 | `ca01.cops.case.edu` | A | `〈CA01_IP〉` | step-ca node A |
 | `ca02.cops.case.edu` | A | `〈CA02_IP〉` | step-ca node B |
 | `pki-db01..03.cops.case.edu` | A | `〈DB01..03_IP〉` | Patroni members |
@@ -139,16 +137,22 @@ client (step/acme.sh/certbot) ──ACME──► https://ca.cops.case.edu/acme/
 
 | Component | Instances | Placement rule | Residual risk |
 | --- | --- | --- | --- |
-| step-ca | ca01, ca02 | one per Proxmox host (mgm1, mgm2) | Host loss removes one CA — VIP health-check removes it |
-| pki-lb | lb01, lb02 | one per host | VRRP fails over |
+| step-ca | ca01, ca02 | one per Proxmox host (mgm1, mgm2); Proxmox HA restarts a lost CT on a survivor | Host loss removes one CA — DNS RR clients retry the surviving A record |
+| pki-lb | *(not deployed)* | — | Superseded: Proxmox HA CT failover + DNS round-robin; keepalived/HAProxy design retained below as an alternative |
 | Patroni+PG | db01, db02, db03 | db01→mgm1, db02→mgm2, **db03→third fault domain (`cops-ai` or a small VM/CT elsewhere; an etcd witness is acceptable only if a full member is not)** | Two hosts cannot give three independent domains — honest limitation |
 | etcd (DCS) | 3 | co-located on db nodes | quorum survives 1 member loss |
 | Technitium (Option A) | dns01, dns02 | one per host | Option B needs none |
 | Prometheus | 1 (+federation optional) | anywhere | Alerting gap ≠ issuance gap |
 
-`keepalived` VRRP requires the two LB nodes share an L2 segment for the
-`〈VIP_CA〉`; if they cannot, use DNS failover (two A records, low TTL,
-health-checked — a documented weaker alternative) instead of VRRP.
+Deployed decision (operator): **no dedicated LB tier** — availability is
+Proxmox HA (`ha-manager`, all seven infra CTs enrolled and `started`)
+for node-loss recovery, plus `ca.infra.cops.case.edu` DNS round-robin
+(two A records, TTL 60 s) for endpoint selection. ACME clients retry the
+surviving address naturally; both CAs share one issuing identity and one
+PostgreSQL state store, so either endpoint is equivalent. The VRRP/HAProxy
+option below remains documented should a single-IP endpoint ever be
+required (e.g. a client that cannot follow DNS RR or cert-pinning rules
+that demand one address).
 
 ## 8. Database design
 
@@ -171,7 +175,12 @@ health-checked — a documented weaker alternative) instead of VRRP.
   encrypted storage outside the DB nodes; quarterly restore test in the
   DR runbook.
 
-## 9. Load balancer
+## 9. Load balancer — superseded by Proxmox HA + DNS RR
+
+*Not deployed.* Operator decision: Proxmox `ha-manager` CT failover plus
+`ca.infra.cops.case.edu` round-robin replace the VRRP VIP. The design
+below is retained as the documented alternative if a single-IP endpoint
+is ever mandated.
 
 - `haproxy` ≥2.8 LTS on lb01/lb02: `mode tcp`, `option ssl-hello-chk` +
   `check-ssl verify required ca-file root.crt sni str(<backend>)` —

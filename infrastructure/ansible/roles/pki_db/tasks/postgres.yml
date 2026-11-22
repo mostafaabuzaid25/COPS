@@ -3,45 +3,53 @@
 # architecture.md §8: step-ca DB lives here (small cert-metadata `step`
 # tables); the DCS leader is the single writer; reconnect is handled
 # CA-side by the haproxy-pgdb sidecar.
-- name: Add PGDG repository + install PostgreSQL 16 — Debian/Ubuntu
+- name: Install PostgreSQL + patroni deps — Debian/Ubuntu stock packages
+  # Debian 13 ships postgresql-17 + patroni 4.x + python3-etcd3 in main —
+  # the external PGDG repo (apt.postgresql.org) is not egress-allowlisted
+  # on this site, and stock versions already meet the pin.
   when: ansible_os_family == 'Debian'
   block:
-    - name: PGDG signing key
-      ansible.builtin.get_url:
-        url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
-        dest: /usr/share/keyrings/pgdg-keyring.asc
-        mode: '0644'
-      register: _pgdg_key
-      until: _pgdg_key is succeeded
-      retries: 3
-      delay: 5
-      tags: [pki_db, postgres]
-
-    - name: Dearmor PGDG key
-      ansible.builtin.command: gpg --dearmor -o /usr/share/keyrings/pgdg-keyring.gpg /usr/share/keyrings/pgdg-keyring.asc
-      args:
-        creates: /usr/share/keyrings/pgdg-keyring.gpg
-      tags: [pki_db, postgres]
-
-    - name: PGDG apt repository
-      ansible.builtin.apt_repository:
-        repo: "deb [signed-by=/usr/share/keyrings/pgdg-keyring.gpg] http://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main"
-        filename: pgdg
-        state: present
-        update_cache: true
-      tags: [pki_db, postgres]
-
-    - name: Install postgresql-16 + patroni deps
+    - name: Install postgresql + patroni from stock repos
       ansible.builtin.apt:
         name:
           - "postgresql-{{ postgresql_version }}"
           - "postgresql-client-{{ postgresql_version }}"
           - patroni
           - python3-psycopg2
-          - python3-etcd3
+          - python3-etcd        # patroni dcs/etcd3.py does `import etcd`
+                                # (python-etcd's Etcd3Client → v3 gateway);
+                                # python3-etcd3 is a different, unused lib
           - python3-pip
         state: present
         update_cache: true
+      tags: [pki_db, postgres]
+
+    # Debian auto-creates a stock 'main' cluster (postgresql@17-main)
+    # bound to 127.0.0.1:5432 on the same data_dir patroni manages —
+    # it must go before patroni can bind :5432 or initdb that path.
+    - name: Enumerate package-managed clusters (pg_lsclusters)
+      ansible.builtin.command: pg_lsclusters --no-header
+      register: _pg_lsclusters
+      changed_when: false
+      tags: [pki_db, postgres]
+
+    - name: Stop + mask the stock postgresql units
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        masked: true
+      loop:
+        - "postgresql@{{ postgresql_version }}-main"
+        - postgresql
+      failed_when: false
+      tags: [pki_db, postgres]
+
+    - name: Drop the package's auto-created 'main' cluster
+      ansible.builtin.command:
+        cmd: "pg_dropcluster --stop {{ postgresql_version }} main"
+        removes: "/var/lib/postgresql/{{ postgresql_version }}/main"
+      when: _pg_lsclusters.stdout is search('main')
       tags: [pki_db, postgres]
   tags: [pki_db, postgres]
 
@@ -110,6 +118,20 @@
     - {path: /var/log/patroni,      owner: postgres, group: postgres, mode: '0750'}
   tags: [pki_db, postgres, patroni]
 
+- name: Install patroni's etcd client cert+key (postgres group exists now)
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {dest: /etc/patroni/etcd-ca.pem,      content: "{{ pki_db_etcd_ca_pem }}",    owner: root, group: postgres, mode: '0640'}
+    - {dest: /etc/patroni/etcd-client.crt,  content: "{{ pki_db_etcd_node_crt }}",  owner: root, group: postgres, mode: '0644'}
+    - {dest: /etc/patroni/etcd-client.key,  content: "{{ pki_db_etcd_node_key }}",  owner: root, group: postgres, mode: '0640'}
+  no_log: true                       # private key material
+  tags: [pki_db, etcd, secrets]
+
 - name: Install PostgreSQL transport TLS (bootstrap certs, then ACME)
   ansible.builtin.copy:
     content: "{{ item.content }}"
@@ -134,7 +156,7 @@
     marker: '# {mark} ANSIBLE pki_db member FQDNs'
     block: |
       {% for m in groups['pki_db'] | default([]) | sort %}
-      {{ hostvars[m]['ansible_host'] }} {{ m }}.{{ infra_domain }} {{ m }}
+      {{ hostvars[m]['ansible_host'] }} {{ m }}.{{ infra_zone }} {{ m }}
       {% endfor %}
   tags: [pki_db]
 
@@ -161,11 +183,12 @@
   notify: Restart patroni
   tags: [pki_db, patroni]
 
-- name: Enable and start patroni
+- name: Enable and (re)start patroni
   ansible.builtin.systemd:
     name: patroni
     enabled: true
-    state: started
+    state: restarted
+    daemon_reload: true
   tags: [pki_db, patroni]
 
 - name: Wait for Patroni REST API
@@ -189,26 +212,47 @@
   failed_when: false
   tags: [pki_db, patroni]
 
+# No sudo on the minimal CTs and no community.postgresql collection —
+# peer-auth postgres work goes through runuser (util-linux, always
+# present) + psql. Idempotent via NOT EXISTS guards.
+- name: Check whether the step role already exists — leader only
+  ansible.builtin.command: >-
+    runuser -u postgres -- psql -tAc
+    "SELECT 1 FROM pg_roles WHERE rolname='{{ step_db_user }}'"
+  register: _step_role
+  changed_when: false
+  failed_when: _step_role.rc != 0
+  when: _patroni_leader.status | default(0) == 200
+  tags: [pki_db, postgres]
+
 - name: Create step application role — on the leader only
-  community.postgresql.postgresql_user:
-    name: "{{ step_db_user }}"
-    password: "{{ step_db_password }}"
-    encrypted: scram-sha-256
-    state: present
-    login_unix_socket: /var/run/postgresql
-  become: true
-  become_user: postgres              # peer auth — high-availability.md
+  ansible.builtin.command: >-
+    runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c
+    "CREATE ROLE {{ step_db_user }} LOGIN
+     PASSWORD '{{ step_db_password }}'"
+  changed_when: true
   no_log: true
+  when:
+    - _patroni_leader.status | default(0) == 200
+    - _step_role.stdout | trim != '1'
+  tags: [pki_db, postgres]
+
+- name: Check whether the step database exists — leader only
+  ansible.builtin.command: >-
+    runuser -u postgres -- psql -tAc
+    "SELECT 1 FROM pg_database WHERE datname='{{ step_db_name }}'"
+  register: _step_db
+  changed_when: false
+  failed_when: _step_db.rc != 0
   when: _patroni_leader.status | default(0) == 200
   tags: [pki_db, postgres]
 
 - name: Create step database owned by the step role — leader only
-  community.postgresql.postgresql_db:
-    name: "{{ step_db_name }}"
-    owner: "{{ step_db_user }}"
-    state: present
-    login_unix_socket: /var/run/postgresql
-  become: true
-  become_user: postgres
-  when: _patroni_leader.status | default(0) == 200
+  ansible.builtin.command: >-
+    runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c
+    "CREATE DATABASE {{ step_db_name }} OWNER {{ step_db_user }}"
+  changed_when: true
+  when:
+    - _patroni_leader.status | default(0) == 200
+    - _step_db.stdout | trim != '1'
   tags: [pki_db, postgres]

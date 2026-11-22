@@ -1,5 +1,5 @@
 # patroni.yml — one Patroni member of the pki-db cluster.
-# Rendered per-node by the pki_db role; {{ }} are role variables.
+# Rendered per-node by the pki_db role (Jinja expressions = role vars).
 scope: pki-ca-db
 namespace: /db/
 name: {{ patroni_member_name }}          # pki-db01 / pki-db02 / pki-db03
@@ -12,7 +12,8 @@ restapi:
     password: {{ patroni_api_password }}
 
 etcd3:
-  hosts: {{ etcd_endpoints | join(',') }}   # https://db01:2379,… (mTLS)
+  protocol: https                          # mTLS — scheme separate from hosts
+  hosts: {{ etcd_endpoints | join(',') }}   # db01:2379,… (bare host:port)
   cacert: /etc/patroni/etcd-ca.pem
   cert:   /etc/patroni/etcd-client.crt
   key:    /etc/patroni/etcd-client.key
@@ -52,17 +53,24 @@ bootstrap:
         - hostssl replication {{ db_replicator_user }} {{ db01_address }}/32 scram-sha-256
         - hostssl replication {{ db_replicator_user }} {{ db02_address }}/32 scram-sha-256
         - hostssl replication {{ db_replicator_user }} {{ db03_address }}/32 scram-sha-256
+        # pg_rewind: connects cross-node to postgres db on failover rejoin
+        - hostssl postgres    {{ db_rewind_user }}      {{ db01_address }}/32 scram-sha-256
+        - hostssl postgres    {{ db_rewind_user }}      {{ db02_address }}/32 scram-sha-256
+        - hostssl postgres    {{ db_rewind_user }}      {{ db03_address }}/32 scram-sha-256
         - hostssl {{ step_db_name }} {{ step_db_user }} {{ ca01_address }}/32 scram-sha-256
         - hostssl {{ step_db_name }} {{ step_db_user }} {{ ca02_address }}/32 scram-sha-256
         - hostssl {{ step_db_name }} {{ step_db_user }} 127.0.0.1/32 scram-sha-256
+        # patroni's own superuser heartbeat/bootstrap — loopback TCP only
+        - host    all         postgres       127.0.0.1/32         scram-sha-256
+        - host    all         postgres       ::1/128              scram-sha-256
         - hostssl all         all            0.0.0.0/0            reject
       pg_ident: []
 
 postgresql:
-  listen: {{ node_ip }}:5432,127.0.0.1:5432
+  listen: 0.0.0.0:5432   # patroni parses ONE host:port; 0.0.0.0 + pg_hba/nft scoping
   connect_address: {{ node_ip }}:5432
-  data_dir: /var/lib/postgresql/16/main
-  bin_dir: /usr/lib/postgresql/16/bin
+  data_dir: /var/lib/postgresql/{{ postgresql_version }}/main
+  bin_dir: /usr/lib/postgresql/{{ postgresql_version }}/bin
   pgpass: /var/lib/postgresql/.pgpass
   authentication:
     superuser:

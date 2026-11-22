@@ -249,7 +249,7 @@
           '--root', item.item.root_file | default(acme_client_root_file),
           '--force', item.item.cert_cn]
          + (item.item.cert_sans | default([])
-            | map('regex_replace', '^(.*)$', '--san=\\1') | list)
+            | map('regex_replace', '^(.*)$', '--san=\1') | list)
          + [item.item.cert_file, item.item.key_file] }}
   register: _acme_issued
   loop: "{{ _acme_cert_stat.results | default([]) }}"

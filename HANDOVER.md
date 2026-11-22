@@ -50,7 +50,29 @@ coordination.
   Slurm state, storage, or services without separate explicit approval.
 - `cops-mgm2` — secondary management server (R730, two P100 GPUs).
   `192.168.196.47` / `drac-cops-mgm2` .180.47 / `cops-mgm2t` .212.47 —
-  the gpu038 chassis repurposed.
+  the gpu038 chassis repurposed.  Provisioned 2026-11-21 (operator
+  approved): ProxMenux copied from mgm1 (`/usr/local/share/proxmenux`,
+  `proxmenux-fwbr-tune`, monitor dashboard :8008, both units enabled);
+  NVIDIA 570.211.01 **proprietary** modules built on mgm1 for
+  `7.0.2-6-pve` and installed — both P100s bound (`nouveau`/`nova*`
+  unbound + blacklisted; proprietary modules also staged under
+  `7.0.14-28`); kernel `7.0.14-28-pve` + headers installed via cached
+  debs (pending reboot — no reboot authorized); labstore NFS mounted
+  via `interfaces.d/cops-labstore` vmbr0 route-pin to `.209.140` (same
+  trick as mgm3) since highband is unreachable; staging dir
+  `/mnt/labdata/cops-os-scratch/mgm2-provision/` (395 M — modules,
+  userspace libs, debs, mgm1 CT configs for reference).  CT fleet
+  replication was started then cancelled by operator — the 200-series
+  `cops-*` CTs were destroyed; `211 dns02`/`221 pki-db02`/`231 ca02`/
+  `241` on mgm2 belong to a separate provisioning stream, do not touch.
+  **Upgrades 2026-11-21 (operator-approved):** mgm2/mgm3 have no outbound
+  of their own — mgm1 now NATs `192.168.196.0/20` out `vmbr212` (live +
+  post-up in mgm1's `cops-highband`), and mgm2/mgm3 carry session-only
+  defaults via `192.168.196.43` (revert on ifreload/reboot).  All three
+  hosts: pve-manager `9.2.32`, `0` upgradable; mgm2/mgm3 still run
+  `7.0.2-6` until an authorized reboot activates `7.0.14-28`.  All ten
+  running CTs (mgm1 100–160 set + mgm2 171/181/191/196 dns/pki/ca/lb)
+  dist-upgraded clean.
 - `cops-mgm3` — third management host.  `192.168.196.141` /
   `drac-cops-mgm3` .180.141 / `cops-mgm3t` .212.141 (verified
   2026-11-21; earlier notes listed .140).

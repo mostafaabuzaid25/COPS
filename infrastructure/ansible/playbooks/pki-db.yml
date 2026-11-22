@@ -9,9 +9,8 @@
 # First bring-up: run --limit pki-db01, verify etcd member list, then
 # add pki-db02/03 so the DCS bootstraps cleanly.
 
-- name: pki_db — etcd DCS + PostgreSQL 16 + Patroni members
+- name: pki_db — etcd DCS + PostgreSQL + Patroni members
   hosts: pki_db
-  become: true
   roles:
     - role: pki_db
       tags: pki_db

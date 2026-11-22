@@ -87,7 +87,7 @@
           '--ca-url', proxmox_tls_ca_url,
           '--root', proxmox_tls_root_file,
           '--force', proxmox_tls_cn]
-         + (proxmox_tls_sans | map('regex_replace', '^(.*)$', '--san=\\1') | list)
+         + (proxmox_tls_sans | map('regex_replace', '^(.*)$', '--san=\1') | list)
          + [proxmox_tls_cert_file, proxmox_tls_key_file] }}
   args:
     creates: "{{ proxmox_tls_cert_file }}"

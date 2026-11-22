@@ -1,0 +1,22 @@
+---
+# cops-mgm pki_db — Debian 13 package set: PG17 + patroni 4.0 + etcd3.
+postgresql_version: 17
+etcd_version: "3.5"
+patroni_scope: pki-ca-db
+patroni_namespace: /db/
+patroni_api_user: patroni
+patroni_api_port: 8008
+
+pg_port: 5432
+pg_data_dir: /var/lib/postgresql/17/main     # Debian layout (not RHEL)
+pg_bin_dir: /usr/lib/postgresql/17/bin
+pg_hba_path: /etc/postgresql/17/main/pg_hba.conf
+db_replicator_user: replicator
+db_rewind_user: rewind
+step_db_user: step
+step_db_name: step
+
+etcd_client_port: 2379
+etcd_peer_port: 2380
+etcd_metrics_port: 2381
+etcd_initial_cluster_token: pki-ca-etcd
