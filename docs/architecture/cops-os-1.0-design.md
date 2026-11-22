@@ -1,6 +1,13 @@
 # COPS OS 1.0 — complete end-to-end system design
 
-Status: product specification, incorporated 2026-11-05. **This is a target
+Status: product specification, incorporated 2026-11-05; **superseded in
+part 2026-11-22** — the five-CT split (Telemetry 120 / Workers 130 /
+Gateway 150) was abandoned under the consolidation decision: production
+stays all-in-one on CT 100, CT 110 is re-aimed as the off-CT DR replica,
+CT 160 carries the live Mr. Kelvin AI (moved from the planned 140), and
+the public path is frontend nginx → reverse tunnel → core rather than a
+gateway CT. Sections below describing the removed CTs are historical.
+**This is a target
 design, not an assertion that all proposed services are isolated or released.**
 The later Core LXC deployment record and current tooling are summarized in
 [the deployment overview](../deployment-architecture.md). Implementation boundary lives in

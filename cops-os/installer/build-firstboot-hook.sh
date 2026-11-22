@@ -43,12 +43,12 @@ iface vmbr0 inet static
         address 10.0.2.15/24
         gateway 10.0.2.2
         post-up iptables -t nat -C POSTROUTING -s 10.77.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.77.0.0/16 -o vmbr0 -j MASQUERADE
-        post-up iptables -t nat -C PREROUTING -i vmbr0 -p tcp --dport 443 -j DNAT --to-destination 10.77.10.150:443 2>/dev/null || iptables -t nat -A PREROUTING -i vmbr0 -p tcp --dport 443 -j DNAT --to-destination 10.77.10.150:443
 EON
 fi
-# NAT/DNAT always applied on the live ruleset (config above may be skipped)
+# NAT always applied on the live ruleset (config above may be skipped).
+# No :443 DNAT — the consolidated deployment has no gateway CT; the
+# public path is frontend nginx -> reverse tunnel -> core.
 iptables -t nat -C POSTROUTING -s 10.77.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.77.0.0/16 -o vmbr0 -j MASQUERADE
-iptables -t nat -C PREROUTING -i vmbr0 -p tcp --dport 443 -j DNAT --to-destination 10.77.10.150:443 2>/dev/null || iptables -t nat -A PREROUTING -i vmbr0 -p tcp --dport 443 -j DNAT --to-destination 10.77.10.150:443
 
 cat > /etc/network/interfaces.d/cops-lab <<'EON'
 auto vmbr1

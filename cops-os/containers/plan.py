@@ -6,8 +6,8 @@ application_bridge. Optional `ai` accepts true/false or an object
 {enabled, ctid, mode, gpu} describing the Mr. Kelvin AI container: an
 unprivileged LXC with approved NVIDIA device nodes, host-kernel driver and
 container userspace, internal-only networking, and persistent model storage.
-`ai: true` keeps the historical defaults (preferred CTID 140, local-fast
-GPU-backed inference). An explicit `ctid` is honored exactly and fails on
+`ai: true` keeps the consolidated defaults (preferred CTID 160 — the live
+cops-ai allocation, local-fast GPU-backed inference). An explicit `ctid` is honored exactly and fails on
 collision rather than silently relocating a GPU-bound container.
 
 Storage names describe already validated Proxmox resources; this planner does
@@ -22,10 +22,7 @@ import sys
 SERVICES = (
     ("core", 100, 4, 8192, 24, ("configuration",)),
     ("database", 110, 2, 4096, 16, ("database",)),
-    ("telemetry", 120, 2, 4096, 16, ("telemetry",)),
-    ("workers", 130, 2, 2048, 12, ("worker-state",)),
-    ("ai", 140, 4, 8192, 32, ("models", "cache", "index")),
-    ("gateway", 150, 2, 1024, 8, ("certificates",)),
+    ("ai", 160, 4, 8192, 32, ("models", "cache", "index")),
 )
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 MAX_CTID = 999999999
@@ -40,7 +37,7 @@ VOLUME_PATHS = {
 }
 # Spec capacity table (docs/architecture/cops-os-1.0-design.md §5) — starting
 # points; persistent_gib overrides adjust after inspecting real data volume.
-DEFAULT_PERSISTENT_GIB = {"database": 100, "telemetry": 200, "ai": 100}
+DEFAULT_PERSISTENT_GIB = {"database": 100, "ai": 100}
 AI_MODES = ("local-fast", "cpu", "remote")
 # NVIDIA control nodes every GPU-capable LXC needs; compute devices
 # (/dev/nvidiaN) are enumerated on the host at dispatch and must match the
@@ -67,7 +64,7 @@ def integer(value, label, low, high):
 def ai_options(raw):
     """Normalize the optional ai block into a plan contract or None.
 
-    `ai: true` selects the defaults: preferred CTID 140, local-fast mode and
+    `ai: true` selects the defaults: preferred CTID 160, local-fast mode and
     required GPU passthrough. `ai: false` or {"enabled": false} disables the
     service entirely — the appliance must remain fully operational without it.
     """
@@ -175,7 +172,7 @@ def build_plan(config, existing_ids=()):
                     raise ValueError("no available container ID")
         used.add(ctid)
         bridges = [backend]
-        if name in ("core", "gateway"):
+        if name == "core":
             bridges.append(application)
         result.append({
             "service": name, "ctid": ctid, "preferred_ctid": preferred,
@@ -207,7 +204,7 @@ def build_plan(config, existing_ids=()):
                 "public_listener": False,
             }
     network_policy = {"default": "deny", "database_public_listener": False,
-                      "database_clients": ["core", "workers"]}
+                      "database_clients": ["core"]}
     if ai:
         network_policy["ai_public_listener"] = False
         network_policy["ai_clients"] = ["core"]

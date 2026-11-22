@@ -25,11 +25,12 @@ require separate operator authorization.
 | --- | --- | --- | --- |
 | 100 | Core | UI, APIs, application configuration | Recorded application runtime; local database consumers remain |
 | 110 | Database → **DR replica** | Off-CT verified-backup copy | **Consolidated (2026-11-22):** production stays all-in-one on CT 100 — CT-level availability comes from the shared NFS rootfs + HA migration. `data_service_url` stays empty. CT 110's inventory-domain service remains deployed and TLS-verified (`cops-database-domain` + `cops-database-tls`) as a ready boundary, and the CT additionally receives mirrored `rollback_ready` backups via `bin/cops-backup-mirror` + `cops-hpc-ops-backup.timer`. |
-| 120 | Telemetry | Ingestion, metrics, retention | Allocation/provisioning role; running CT does not prove ingestion wiring |
-| 130 | Workers | Jobs, notifications, schedules | Current worker CLIs retain configured stores |
-| 140 | Tunnel | Reverse SSH tunnel to the frontend (live role) | Deployed + verified; independent of stack affinity, runs on mgm3 |
-| 150 | Gateway | TLS, proxy and certificates | Lab gateway path documented; public routing is site-specific |
-| 160 | Mr. Kelvin AI | Private inference, models/cache/index | Optional allocation; provider/chat exist independently of this CT |
+| ~~120~~ | ~~Telemetry~~ | — | **Removed 2026-11-22** — empty provisioning destroyed under consolidation |
+| ~~130~~ | ~~Workers~~ | — | **Removed 2026-11-22** — empty provisioning destroyed under consolidation |
+| ~~140~~ | — | — | Never provisioned; stale HA entry + orphan disk cleaned 2026-11-22 |
+| ~~150~~ | ~~Gateway~~ | — | **Removed 2026-11-22** — empty provisioning destroyed under consolidation (stock nginx only) |
+| 160 | Mr. Kelvin AI | Private inference, models/cache/index | **Live** — `cops-ollama.service` active, listening on `192.168.212.160:11434` (labfab) |
+| — | Tunnel | Reverse SSH tunnel to the frontend (live role) | Host-level `ssh -NT` on mgm3 forwarding app/edge/noVNC/`/admin` — outside CT numbering, independent of stack affinity |
 
 IDs are preferences and may move to avoid occupied VM/CT IDs. Core remains
 usable with AI disabled.

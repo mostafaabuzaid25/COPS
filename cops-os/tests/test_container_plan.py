@@ -21,10 +21,10 @@ class ContainerPlanTests(unittest.TestCase):
         value = plan.build_plan(config())
         self.assertFalse(value["deployed"])
         services = {item["service"]: item for item in value["services"]}
-        self.assertEqual(set(services), {"core", "database", "telemetry", "workers", "gateway"})
+        self.assertEqual(set(services), {"core", "database"})
         self.assertEqual(services["database"]["network"]["bridges"], ["vmbr1"])
         self.assertEqual(services["database"]["mounts"][0]["path"], "/var/lib/cops-data")
-        self.assertEqual(services["gateway"]["network"]["bridges"], ["vmbr1", "vmbr0"])
+        self.assertEqual(services["core"]["network"]["bridges"], ["vmbr1", "vmbr0"])
         for service in services.values():
             self.assertTrue(service["unprivileged"])
             self.assertTrue(service["network"]["firewall"])
@@ -37,7 +37,7 @@ class ContainerPlanTests(unittest.TestCase):
         existing = [100, 101, 110, 120, 130, 150]
         value = plan.build_plan(config(), existing)
         ids = [item["ctid"] for item in value["services"]]
-        self.assertEqual(ids, [102, 111, 121, 131, 151])
+        self.assertEqual(ids, [102, 111])
         self.assertEqual(len(ids), len(set(ids)))
         self.assertFalse(set(ids) & set(existing))
         self.assertEqual(value, plan.build_plan(config(), reversed(existing)))
@@ -54,7 +54,7 @@ class ContainerPlanTests(unittest.TestCase):
     def test_ai_container_contract(self):
         value = plan.build_plan(config(True))
         ai = next(item for item in value["services"] if item["service"] == "ai")
-        self.assertEqual(ai["ctid"], 140)
+        self.assertEqual(ai["ctid"], 160)
         self.assertTrue(ai["unprivileged"])
         self.assertEqual([m["path"] for m in ai["mounts"]],
                          ["/var/lib/cops-ai/models", "/var/lib/cops-ai/cache",

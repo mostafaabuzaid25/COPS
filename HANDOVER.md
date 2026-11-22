@@ -124,6 +124,13 @@ coordination.
   symlink, keep=7) behind
   `deploy/systemd/cops-hpc-ops-backup.{service,timer}` (daily ~02:30,
   Nice/idle-IO).  Live enable (dr ssh key + units on CT 100) pending.
+  Empty provisioning cleaned: CTs 120/130/150 destroyed (--purge,
+  unreferenced disks), stale HA `ct:140` entry removed, orphan
+  `labstore:140` disk freed, host `/etc/hosts` names cleaned (CT 100's
+  ro bind shows the clean file at next start).  `cops-os/containers/
+  plan.py` trimmed to core/database/ai(160).  **CT 160 stays** — it is
+  not empty: `cops-ollama.service` (Mr. Kelvin) runs on
+  `192.168.212.160:11434` via labfab.
 - **SDN lab-fabric overlay — DEPLOYED (interim, mgm1-stitched).**
   cops-mgm2's `.208/20` uplink (`enp129s0f0np0`) is patched to the
   wrong physical segment (`192.5.110.0/24` — live HSRP/PVST proof);

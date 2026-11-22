@@ -15,9 +15,9 @@ spec.loader.exec_module(fb)
 
 
 SVC = {
-    "ctid": 150, "service": "gateway", "resources": {"cores": 1, "memory_mib": 384},
+    "ctid": 101, "service": "testsvc", "resources": {"cores": 1, "memory_mib": 384},
     "rootfs": {"size_gib": 8, "storage": "local-lvm"},
-    "mounts": [{"slot": "mp0", "path": "/var/lib/cops/certificates"}],
+    "mounts": [{"slot": "mp0", "path": "/var/lib/cops/test"}],
     "network": {"bridges": ["vmbr2", "vmbr1"]}, "unprivileged": True,
 }
 
@@ -27,11 +27,11 @@ class NetArgs(unittest.TestCase):
         args = fb.net_args(SVC)
         self.assertEqual(args[0], "--net0")
         self.assertIn("bridge=vmbr1", args[1])          # sorted: vmbr1 first
-        self.assertIn("ip=10.77.10.150/24", args[1])
+        self.assertIn("ip=10.77.10.101/24", args[1])
         self.assertIn("gw=10.77.10.1", args[1])         # provisioning path
         self.assertEqual(args[2], "--net1")
         self.assertIn("bridge=vmbr2", args[3])
-        self.assertIn("ip=10.77.20.150/24", args[3])
+        self.assertIn("ip=10.77.20.101/24", args[3])
         self.assertNotIn("gw=", args[3])                # one default route
 
     def test_unknown_bridge_falls_back_to_dhcp(self):
