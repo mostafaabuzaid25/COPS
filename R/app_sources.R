@@ -165,9 +165,6 @@ COPS_R_SOURCES <- c(
 "R/jobs/handlers.R",
 "R/jobs/stream_server.R",
 "R/http_api.R",
-# Read-only PKI/TLS status surface (docs/infrastructure/) — the handler
-# resolves lazily at request time; placement after http_api is safe.
-"R/pki_status.R",
 # P7 lazy node domains + rack-scoped reads (route table entries are added
 # in cops_api_routes(); handlers resolve at request time).
 "R/api/routes_node_domains.R",

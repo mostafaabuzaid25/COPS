@@ -65,30 +65,16 @@ restricted to the separately gated manual/semi-manual flow, or wildcards
 are avoided entirely in favor of explicit SAN lists (preferred — see
 `pki.md` §policy).
 
-## Option C — split-horizon (DEPLOYED 2026-11-22, scoped)
+## Option C — split-horizon (conditional)
 
-Deployed for the single service name: dns01 hosts a Primary zone
-`cops.case.edu` containing ONLY:
+Only if a *public/external* view of `cops.case.edu` must differ from an
+internal view (not the case today — public CNAME resolves internally).
+If later required: internal resolvers answer the infrastructure names
+while public resolution stays on institutional DNS. Guard rails:
 
-- `cops.case.edu  A  192.168.216.44`  (TTL 60) — internal clients of the
-  internal resolver land on the internal frontend, which serves the new
-  internal-CA cert via SNI vhost `ServerName cops.case.edu` (apache
-  `cops-internal-case.conf` on the `cops` host, cert
-  `/etc/cops/ssl/cops.case.edu.internal.{crt,key}`).
-- `ca.cops.case.edu  CNAME  ca.infra.cops.case.edu` — the Option-B
-  public-name path for the CA endpoint.
-
-External/public resolution is untouched: `cops.case.edu` continues to
-CNAME to the institutional `129.22.101.136` service for anyone not
-using the internal resolver.
-
-Guard rails (as originally written, still binding):
-
-- Internal views may contain **only** the names above — never a copied
-  `case.edu` zone (that would shadow all institutional records for
-  clients of the internal view). Any other `*.cops.case.edu` name used
-  publicly will NXDOMAIN for internal-resolver clients — add explicit
-  records here if more public names appear.
+- Internal views may contain **only** the delegated infrastructure
+  names — never a copied `case.edu` zone (that would shadow all
+  institutional records for clients of the internal view).
 - `verify-dns.sh --split-check` asserts no institutional name resolves
   differently inside vs outside unless explicitly excepted.
 
@@ -110,27 +96,3 @@ institution delegates a subzone or cannot host the records.
 
 Change-request text lives in
 `infrastructure/dns/institutional-request.md` ready to submit.
-
-## Frontend DNS relay (129.22.101.136 / 192.168.216.44) — internal trusted zone member
-
-Unbound runs on the COPS frontend VM bound to both frontend addresses
-(`129.22.101.136:53`, `192.168.216.44:53`). Purpose: clients that can
-reach the frontend (campus/VPN/lab fabrics) but **cannot** reach dns01
-(`192.168.196.200`, mgmt fabric only) still get internal-zone answers.
-
-- Internal zones (`cops.case.edu`, `infra.cops.case.edu`) are a **local
-  mirror** — the VM has no route to `.196`, so live forwarding is
-  impossible. Source of truth is dns01 / `group_vars/dns.yml`
-  `dns_records`; update the mirror file when zone records change.
-- All other queries forward to institutional DNS
-  (129.22.104.132/.4.31/.104.25/.4.32).
-- Source ACL allows only 127/8, 129.22/16, 10/8, 172.16/12, 192.168/16 —
-  everything else gets REFUSED (not an open resolver).
-- Config: `/etc/unbound/unbound.conf.d/cops-internal-relay.conf`
-  (hand-managed on the cops VM — it is outside the cops-mgm inventory).
-- Validator disabled (`module-config: iterator`) — institutional DNS is
-  unsigned and the forwarder does no recursive resolution.
-
-Client pattern: set DNS to `129.22.101.136` → `cops.case.edu` resolves
-to `192.168.216.44` (internal answer) + public names still resolve.
-TLS trust still requires the pinned COPS Root CA — DNS never confers it.

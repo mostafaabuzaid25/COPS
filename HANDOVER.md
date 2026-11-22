@@ -50,45 +50,9 @@ coordination.
   Slurm state, storage, or services without separate explicit approval.
 - `cops-mgm2` — secondary management server (R730, two P100 GPUs).
   `192.168.196.47` / `drac-cops-mgm2` .180.47 / `cops-mgm2t` .212.47 —
-  the gpu038 chassis repurposed.  Provisioned 2026-11-21 (operator
-  approved): ProxMenux copied from mgm1 (`/usr/local/share/proxmenux`,
-  `proxmenux-fwbr-tune`, monitor dashboard :8008, both units enabled);
-  NVIDIA 570.211.01 **proprietary** modules built on mgm1 for
-  `7.0.2-6-pve` and installed — both P100s bound (`nouveau`/`nova*`
-  unbound + blacklisted; proprietary modules also staged under
-  `7.0.14-28`); kernel `7.0.14-28-pve` + headers installed via cached
-  debs (pending reboot — no reboot authorized); labstore NFS mounted
-  via `interfaces.d/cops-labstore` vmbr0 route-pin to `.209.140` (same
-  trick as mgm3) since highband is unreachable; staging dir
-  `/mnt/labdata/cops-os-scratch/mgm2-provision/` (395 M — modules,
-  userspace libs, debs, mgm1 CT configs for reference).  CT fleet
-  replication was started then cancelled by operator — the 200-series
-  `cops-*` CTs were destroyed; `211 dns02`/`221 pki-db02`/`231 ca02`/
-  `241` on mgm2 belong to a separate provisioning stream, do not touch.
-  **Upgrades 2026-11-21 (operator-approved):** mgm2/mgm3 have no outbound
-  of their own — mgm1 now NATs `192.168.196.0/20` out `vmbr212` (live +
-  post-up in mgm1's `cops-highband`), and mgm2/mgm3 carry session-only
-  defaults via `192.168.196.43` (revert on ifreload/reboot).  All three
-  hosts: pve-manager `9.2.32`, `0` upgradable; mgm2/mgm3 still run
-  `7.0.2-6` until an authorized reboot activates `7.0.14-28`.  All ten
-  running CTs (mgm1 100–160 set + mgm2 171/181/191/196 dns/pki/ca/lb)
-  dist-upgraded clean.
-- `cops-mgm3` — third management host.  `192.168.196.141` /
-  `drac-cops-mgm3` .180.141 / `cops-mgm3t` .212.141 (verified
-  2026-11-21; earlier notes listed .140).
-- **cops Proxmox cluster (2026-11):** all three mgm hosts run Proxmox
-  VE in cluster `cops` (knet; link0 = highband `.212.x/20`, link1 =
-  mgmt `.196.x/20`).  Highband lives on `vmbr212` bridging the 25G
-  port (`interfaces.d/cops-highband`; mgm1 = `.212.43`, mgm2 =
-  `.212.47`, mgm3 = `.212.141`).  mgm1+mgm3 link0 verified connected
-  2026-11-21; **mgm2's 25G ports are all patched to the public
-  192.5.110.0/24 segment** — `.208/20` unreachable there until a
-  repatch/switch-VLAN fix; see `cops-highband` NOTE on mgm2 for the
-  deferred default-route post-ups.  Card audit: mgm1 carries a QLogic
-  QL45000 25G (`00:0e:1e:*` MACs, `enp131s0f0`); mgm2/mgm3 instead carry
-  2× dual-port Mellanox ConnectX-4 Lx (`24:8a:07:*`, `np`-suffixed
-  ports) — the inventoried QLogic `00:0e:1e:d4:52:cc` for mgm2 is not
-  installed; a CX4-Lx port is proven sufficient (mgm3 runs one).
+  the gpu038 chassis repurposed.
+- `cops-mgm3` — third management host.  `192.168.196.140` /
+  `drac-cops-mgm3` .180.140 / `cops-mgm3t` .212.140.
 - `labstore` — storage host (repurposed comp240).  `192.168.207.141` /
   `drac-labstore` .177.141.  (`comp240t`/`compt240` still occupies
   .209.141; `rdsbes1901` keeps .223.141.)

@@ -34,15 +34,24 @@ Non-goals:
                                       │ A records
         ┌─────────────────────────────┼──────────────────────────────────┐
         │                             ▼                                  │
-        │   ca.infra.cops.case.edu ──► single A record → ca01            │
-        │                        (Proxmox HA restarts the CT on a        │
-        │                         surviving node if mgm1 dies)           │
+        │   ca.cops.case.edu ──► 〈VIP_CA〉 on pki-lb01 / pki-lb02         │
+        │                        (keepalived VRRP, different hosts)      │
         │                             │                                  │
-        │               ca01 step-ca  (Infrastructure Issuing CA)        │
-        │                    │                                           │
+        │                  HAProxy :443  TLS PASSTHROUGH (mode tcp)      │
+        │                  health: check-ssl verify required /health     │
+        │                    ┌────────┴────────┐                         │
+        │                    ▼                 ▼                         │
+        │               ca01 step-ca      ca02 step-ca   (same logical   │
+        │               (failover dom A)  (failover dom B)  issuing CA)  │
+        │                    │                 │                         │
         │        loopback HAProxy sidecar :5432 → Patroni leader         │
-        │                    │                                           │
-        │               pki-db01  Patroni+PG17 + etcd (single member)    │
+        │                    └────────┬────────┘                         │
+        │              ┌──────────────┼──────────────┐                   │
+        │              ▼              ▼              ▼                   │
+        │        pki-db01        pki-db02        pki-db03                │
+        │        Patroni+PG16    Patroni+PG16    Patroni+PG16            │
+        │        etcd ────────── etcd ────────── etcd  (DCS, 3-node)     │
+        │              (3 distinct failure domains — see §7)             │
         └──────────────────────────────────────────────────────────────────┘
 
   Offline: COPS Root CA (existing, /var/lib/cops-pki) — ceremony custody,
@@ -53,7 +62,7 @@ Non-goals:
 
 | Name | Record | Target | Notes |
 | --- | --- | --- | --- |
-| `ca.infra.cops.case.edu` | A | ca01 IP | Deployed: single-CA endpoint, TTL 60 s. `ca.cops.case.edu` can CNAME/A to the same address. |
+| `ca.cops.case.edu` | A | `〈VIP_CA〉` | Stable ACME/CA endpoint. TTL 60–120 s. |
 | `ca01.cops.case.edu` | A | `〈CA01_IP〉` | step-ca node A |
 | `ca02.cops.case.edu` | A | `〈CA02_IP〉` | step-ca node B |
 | `pki-db01..03.cops.case.edu` | A | `〈DB01..03_IP〉` | Patroni members |
@@ -126,30 +135,24 @@ client (step/acme.sh/certbot) ──ACME──► https://ca.cops.case.edu/acme/
 - TLS-ALPN-01: `:443` reachability to the requester — used where HTTP-01
   is undesirable (e.g. on the CA LB itself).
 
-## 7. Failure-domain design — deployed: single instance per tier
+## 7. Failure-domain design (two physical hosts today)
 
-| Component | Instances | Placement | Residual risk |
+| Component | Instances | Placement rule | Residual risk |
 | --- | --- | --- | --- |
-| step-ca | ca01 | cops-mgm1; Proxmox HA restarts the CT on a survivor | mgm1 loss → CA down until CT relaunch (~minutes) |
-| Patroni+PG+etcd | pki-db01 (single member) | cops-mgm1 | **no DB quorum/HA** — mgm1 loss takes the whole stack; DB restore depends on backups |
-| Technitium | dns01 | cops-mgm1 | resolver loss → mgmt-LAN resolution down until CT relaunch |
-| pki-lb | *(removed)* | — | CTs destroyed; keepalived/HAProxy retained as documented alternative (§9) |
+| step-ca | ca01, ca02 | one per Proxmox host (mgm1, mgm2) | Host loss removes one CA — VIP health-check removes it |
+| pki-lb | lb01, lb02 | one per host | VRRP fails over |
+| Patroni+PG | db01, db02, db03 | db01→mgm1, db02→mgm2, **db03→third fault domain (`cops-ai` or a small VM/CT elsewhere; an etcd witness is acceptable only if a full member is not)** | Two hosts cannot give three independent domains — honest limitation |
+| etcd (DCS) | 3 | co-located on db nodes | quorum survives 1 member loss |
+| Technitium (Option A) | dns01, dns02 | one per host | Option B needs none |
 | Prometheus | 1 (+federation optional) | anywhere | Alerting gap ≠ issuance gap |
 
-Deployed decision (operator, 2026-11-22): **one container per tier.**
-Redundant pairs (dns02, ca02, pki-db02/03) and the unused LB CTs were
-destroyed. Proxmox `ha-manager` (all three CTs enrolled, `started`) is
-the sole availability mechanism. Patroni runs `synchronous_mode: false`
-single-member; etcd runs a single-member cluster. The multi-member
-design below remains documented should HA requirements change — the
-roles stay group-driven and re-scale to N members automatically.
+`keepalived` VRRP requires the two LB nodes share an L2 segment for the
+`〈VIP_CA〉`; if they cannot, use DNS failover (two A records, low TTL,
+health-checked — a documented weaker alternative) instead of VRRP.
 
 ## 8. Database design
 
-- PostgreSQL 17 + Patroni 4.x + etcd 3.5 — **deployed as a single member**
-  (operator decision). The 3-member design remains the documented target
-  for HA; the role re-renders correctly for N members from the
-  `pki_db` inventory group.
+- PostgreSQL 16 + Patroni 3.x + etcd 3.5 (3-node DCS on the DB members).
 - step-ca `db.type: postgresql`. The CA needs only its small
   cert-metadata DB (`step` tables); the DCS leader is the single writer.
 - **Reconnect strategy:** each CA node runs a loopback HAProxy sidecar
@@ -168,12 +171,7 @@ roles stay group-driven and re-scale to N members automatically.
   encrypted storage outside the DB nodes; quarterly restore test in the
   DR runbook.
 
-## 9. Load balancer — superseded by Proxmox HA + DNS RR
-
-*Not deployed.* Operator decision: Proxmox `ha-manager` CT failover plus
-`ca.infra.cops.case.edu` round-robin replace the VRRP VIP. The design
-below is retained as the documented alternative if a single-IP endpoint
-is ever mandated.
+## 9. Load balancer
 
 - `haproxy` ≥2.8 LTS on lb01/lb02: `mode tcp`, `option ssl-hello-chk` +
   `check-ssl verify required ca-file root.crt sni str(<backend>)` —

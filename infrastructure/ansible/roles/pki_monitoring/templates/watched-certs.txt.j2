@@ -1,6 +1,0 @@
-# Cert files watched by cops_cert_check.sh (one path per line).
-# Managed by Ansible (pki_monitoring role) — extend via
-# pki_monitoring_watched_certs.
-{% for p in pki_monitoring_watched_certs %}
-{{ p }}
-{% endfor %}
