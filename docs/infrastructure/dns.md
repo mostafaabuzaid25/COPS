@@ -110,3 +110,27 @@ institution delegates a subzone or cannot host the records.
 
 Change-request text lives in
 `infrastructure/dns/institutional-request.md` ready to submit.
+
+## Frontend DNS relay (129.22.101.136 / 192.168.216.44) — internal trusted zone member
+
+Unbound runs on the COPS frontend VM bound to both frontend addresses
+(`129.22.101.136:53`, `192.168.216.44:53`). Purpose: clients that can
+reach the frontend (campus/VPN/lab fabrics) but **cannot** reach dns01
+(`192.168.196.200`, mgmt fabric only) still get internal-zone answers.
+
+- Internal zones (`cops.case.edu`, `infra.cops.case.edu`) are a **local
+  mirror** — the VM has no route to `.196`, so live forwarding is
+  impossible. Source of truth is dns01 / `group_vars/dns.yml`
+  `dns_records`; update the mirror file when zone records change.
+- All other queries forward to institutional DNS
+  (129.22.104.132/.4.31/.104.25/.4.32).
+- Source ACL allows only 127/8, 129.22/16, 10/8, 172.16/12, 192.168/16 —
+  everything else gets REFUSED (not an open resolver).
+- Config: `/etc/unbound/unbound.conf.d/cops-internal-relay.conf`
+  (hand-managed on the cops VM — it is outside the cops-mgm inventory).
+- Validator disabled (`module-config: iterator`) — institutional DNS is
+  unsigned and the forwarder does no recursive resolution.
+
+Client pattern: set DNS to `129.22.101.136` → `cops.case.edu` resolves
+to `192.168.216.44` (internal answer) + public names still resolve.
+TLS trust still requires the pinned COPS Root CA — DNS never confers it.
