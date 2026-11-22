@@ -65,16 +65,30 @@ restricted to the separately gated manual/semi-manual flow, or wildcards
 are avoided entirely in favor of explicit SAN lists (preferred — see
 `pki.md` §policy).
 
-## Option C — split-horizon (conditional)
+## Option C — split-horizon (DEPLOYED 2026-11-22, scoped)
 
-Only if a *public/external* view of `cops.case.edu` must differ from an
-internal view (not the case today — public CNAME resolves internally).
-If later required: internal resolvers answer the infrastructure names
-while public resolution stays on institutional DNS. Guard rails:
+Deployed for the single service name: dns01 hosts a Primary zone
+`cops.case.edu` containing ONLY:
 
-- Internal views may contain **only** the delegated infrastructure
-  names — never a copied `case.edu` zone (that would shadow all
-  institutional records for clients of the internal view).
+- `cops.case.edu  A  192.168.216.44`  (TTL 60) — internal clients of the
+  internal resolver land on the internal frontend, which serves the new
+  internal-CA cert via SNI vhost `ServerName cops.case.edu` (apache
+  `cops-internal-case.conf` on the `cops` host, cert
+  `/etc/cops/ssl/cops.case.edu.internal.{crt,key}`).
+- `ca.cops.case.edu  CNAME  ca.infra.cops.case.edu` — the Option-B
+  public-name path for the CA endpoint.
+
+External/public resolution is untouched: `cops.case.edu` continues to
+CNAME to the institutional `129.22.101.136` service for anyone not
+using the internal resolver.
+
+Guard rails (as originally written, still binding):
+
+- Internal views may contain **only** the names above — never a copied
+  `case.edu` zone (that would shadow all institutional records for
+  clients of the internal view). Any other `*.cops.case.edu` name used
+  publicly will NXDOMAIN for internal-resolver clients — add explicit
+  records here if more public names appear.
 - `verify-dns.sh --split-check` asserts no institutional name resolves
   differently inside vs outside unless explicitly excepted.
 
