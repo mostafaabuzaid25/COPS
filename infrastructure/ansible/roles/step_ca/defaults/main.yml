@@ -26,7 +26,6 @@ step_ca_yum_repo_url: "https://packages.smallstep.com/stable/smallstep.repo"
 step_ca_dns_names:
   - ca.cops.case.edu
   - ca01.cops.case.edu
-  - ca02.cops.case.edu
 # NOTE: 'localhost' is intentionally absent — the issuing intermediate
 # carries critical nameConstraints (permitted DNS:cops.case.edu +
 # mgmt.cwru.edu) and cryptographically cannot sign it.

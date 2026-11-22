@@ -4,7 +4,6 @@
   "dnsNames": {{ step_ca_dns_names | default([
     "ca.cops.case.edu",
     "ca01.cops.case.edu",
-    "ca02.cops.case.edu",
     "localhost"
   ]) | to_json }},
   "logger": {"format": "json"},

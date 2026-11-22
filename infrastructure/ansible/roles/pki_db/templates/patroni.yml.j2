@@ -24,7 +24,7 @@ bootstrap:
     loop_wait: 10
     retry_timeout: 10
     maximum_lag_on_failover: 1048576       # 1MB — low write volume on step-ca
-    synchronous_mode: true                  # one acknowledged replica
+    synchronous_mode: {{ patroni_synchronous_mode | lower }}  # sync only with 2+ members
     synchronous_mode_strict: false
     postgresql:
       use_pg_rewind: true
@@ -50,15 +50,16 @@ bootstrap:
         log_line_prefix: '%m [%p] %q%u@%d '
       pg_hba:
         - local   all         all                                peer
-        - hostssl replication {{ db_replicator_user }} {{ db01_address }}/32 scram-sha-256
-        - hostssl replication {{ db_replicator_user }} {{ db02_address }}/32 scram-sha-256
-        - hostssl replication {{ db_replicator_user }} {{ db03_address }}/32 scram-sha-256
+{% for h in groups['pki_db'] | default([]) | sort %}
+        - hostssl replication {{ db_replicator_user }} {{ hostvars[h]['ansible_host'] }}/32 scram-sha-256
+{% endfor %}
         # pg_rewind: connects cross-node to postgres db on failover rejoin
-        - hostssl postgres    {{ db_rewind_user }}      {{ db01_address }}/32 scram-sha-256
-        - hostssl postgres    {{ db_rewind_user }}      {{ db02_address }}/32 scram-sha-256
-        - hostssl postgres    {{ db_rewind_user }}      {{ db03_address }}/32 scram-sha-256
-        - hostssl {{ step_db_name }} {{ step_db_user }} {{ ca01_address }}/32 scram-sha-256
-        - hostssl {{ step_db_name }} {{ step_db_user }} {{ ca02_address }}/32 scram-sha-256
+{% for h in groups['pki_db'] | default([]) | sort %}
+        - hostssl postgres    {{ db_rewind_user }}      {{ hostvars[h]['ansible_host'] }}/32 scram-sha-256
+{% endfor %}
+{% for h in groups['pki_ca'] | default([]) | sort %}
+        - hostssl {{ step_db_name }} {{ step_db_user }} {{ hostvars[h]['ansible_host'] }}/32 scram-sha-256
+{% endfor %}
         - hostssl {{ step_db_name }} {{ step_db_user }} 127.0.0.1/32 scram-sha-256
         # patroni's own superuser heartbeat/bootstrap — loopback TCP only
         - host    all         postgres       127.0.0.1/32         scram-sha-256

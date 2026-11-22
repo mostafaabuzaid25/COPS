@@ -77,7 +77,7 @@
       loop: "{{ _pg_allowed_sources }}"
       vars:
         _pg_allowed_sources: >-
-          {{ [ca01_address, ca02_address]
+          {{ _fw_ca_addrs
              + (groups['pki_db'] | default([])
                 | map('extract', hostvars, 'ansible_host') | list) }}
       tags: [pki_db, firewall]
@@ -105,7 +105,7 @@
       loop: "{{ _patroni_api_sources }}"
       vars:
         _patroni_api_sources: >-
-          {{ [ca01_address, ca02_address]
+          {{ _fw_ca_addrs
              + (groups['pki_db'] | default([])
                 | map('extract', hostvars, 'ansible_host') | list)
              + (groups['pki_lb'] | default([])

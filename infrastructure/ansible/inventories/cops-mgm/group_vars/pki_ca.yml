@@ -4,7 +4,6 @@ step_ca_listen_port: 443
 step_ca_dns_names:
   - ca.infra.cops.case.edu
   - ca01.infra.cops.case.edu
-  - ca02.infra.cops.case.edu
   - ca.cops.case.edu          # Option-B public-name path
 step_ca_db_name: step
 step_ca_data_source: >-

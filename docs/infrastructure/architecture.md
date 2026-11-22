@@ -34,22 +34,15 @@ Non-goals:
                                       │ A records
         ┌─────────────────────────────┼──────────────────────────────────┐
         │                             ▼                                  │
-        │   ca.infra.cops.case.edu ──► DNS round-robin A records         │
-        │                        {ca01, ca02}  (Proxmox HA restarts      │
-        │                         a dead node's CT on a survivor)        │
-        │                    ┌────────┴────────┐                         │
-        │                    ▼                 ▼                         │
-        │               ca01 step-ca      ca02 step-ca   (same logical   │
-        │               (failover dom A)  (failover dom B)  issuing CA)  │
-        │                    │                 │                         │
+        │   ca.infra.cops.case.edu ──► single A record → ca01            │
+        │                        (Proxmox HA restarts the CT on a        │
+        │                         surviving node if mgm1 dies)           │
+        │                             │                                  │
+        │               ca01 step-ca  (Infrastructure Issuing CA)        │
+        │                    │                                           │
         │        loopback HAProxy sidecar :5432 → Patroni leader         │
-        │                    └────────┬────────┘                         │
-        │              ┌──────────────┼──────────────┐                   │
-        │              ▼              ▼              ▼                   │
-        │        pki-db01        pki-db02        pki-db03                │
-        │        Patroni+PG16    Patroni+PG16    Patroni+PG16            │
-        │        etcd ────────── etcd ────────── etcd  (DCS, 3-node)     │
-        │              (3 distinct failure domains — see §7)             │
+        │                    │                                           │
+        │               pki-db01  Patroni+PG17 + etcd (single member)    │
         └──────────────────────────────────────────────────────────────────┘
 
   Offline: COPS Root CA (existing, /var/lib/cops-pki) — ceremony custody,
@@ -60,7 +53,7 @@ Non-goals:
 
 | Name | Record | Target | Notes |
 | --- | --- | --- | --- |
-| `ca.infra.cops.case.edu` | A×2 | ca01+ca02 IPs | Deployed: DNS round-robin ACME/CA endpoint, TTL 60 s. `ca.cops.case.edu` can CNAME/A to the same pair. |
+| `ca.infra.cops.case.edu` | A | ca01 IP | Deployed: single-CA endpoint, TTL 60 s. `ca.cops.case.edu` can CNAME/A to the same address. |
 | `ca01.cops.case.edu` | A | `〈CA01_IP〉` | step-ca node A |
 | `ca02.cops.case.edu` | A | `〈CA02_IP〉` | step-ca node B |
 | `pki-db01..03.cops.case.edu` | A | `〈DB01..03_IP〉` | Patroni members |

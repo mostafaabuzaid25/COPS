@@ -38,12 +38,10 @@ etcd_endpoints: >-
      | map('regex_replace', '^(.*)$', '\1.' ~ infra_zone ~ ':' ~ etcd_client_port | string)
      | list }}
 
-# Cluster/peer address constants used by pg_hba + the CA-node sidecar.
-db01_address: "{{ hostvars['pki-db01']['ansible_host'] | default('192.0.2.31') }}"
-db02_address: "{{ hostvars['pki-db02']['ansible_host'] | default('192.0.2.32') }}"
-db03_address: "{{ hostvars['pki-db03']['ansible_host'] | default('192.0.2.33') }}"
-ca01_address: "{{ hostvars['ca01']['ansible_host'] | default('192.0.2.21') }}"
-ca02_address: "{{ hostvars['ca02']['ansible_host'] | default('192.0.2.22') }}"
+# Synchronous replication only makes sense with a second member —
+# single-node deployments run plain async leader (operator decision
+# 2026-11-22: one DB container; Proxmox ha-manager is the failover).
+patroni_synchronous_mode: "{{ (groups['pki_db'] | default([]) | length) > 1 }}"
 
 # ---- bootstrap cert material (root-ceremony signed, then ACME) ---------
 # Same cert may serve etcd peer+client+server use — per intermediate-ca/
@@ -59,6 +57,9 @@ pki_db_pg_server_key: "{{ vault_pg_server_key }}"     # SECRET — per-host
 # Derived address lists for templates/firewall (inventory-driven).
 _fw_db_addrs: >-
   {{ groups['pki_db'] | default([])
+     | map('extract', hostvars, 'ansible_host') | list }}
+_fw_ca_addrs: >-
+  {{ groups['pki_ca'] | default([])
      | map('extract', hostvars, 'ansible_host') | list }}
 _fw_lb_addrs: >-
   {{ groups['pki_lb'] | default([])

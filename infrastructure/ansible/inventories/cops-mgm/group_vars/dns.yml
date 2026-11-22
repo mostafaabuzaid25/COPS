@@ -7,12 +7,13 @@ dns_enabled: true
 dns_zone_name: infra.cops.case.edu
 technitium_service_name: dns
 dns_admin_port: 5380
-dns_zone_primary_host: dns01           # Secondary on dns02 via AXFR
+dns_zone_primary_host: dns01           # single authority (no Secondary —
+                                       # dns02 destroyed 2026-11-22)
 
 dns_recursion_allow:
   - 127.0.0.1/32
   - 192.168.192.0/20                   # vmbr0 mgmt LAN — stack CTs resolve
-                                       # everything through this pair
+                                       # everything through dns01
 dns_forwarders:                        # everything else goes UP to the
   - 192.168.223.207                    # institution — we never answer
   - 192.168.216.41                     # case.edu ourselves
@@ -23,15 +24,9 @@ dns_dnssec_enabled: false              # no DS acceptance possible for
 # bootstrap; mirrors dns/zones/cops-infra.zone with real addresses).
 dns_zone_a_records:
   dns01:    "{{ hostvars['dns01']['ansible_host'] }}"
-  dns02:    "{{ hostvars['dns02']['ansible_host'] }}"
-  ca:       "{{ pki_vip_address }}"            # VIP — ca endpoint
+  ca:       "{{ hostvars['ca01']['ansible_host'] }}"   # RR->ca01 only (single CA)
   ca01:     "{{ hostvars['ca01']['ansible_host'] }}"
-  ca02:     "{{ hostvars['ca02']['ansible_host'] }}"
   pki-db01: "{{ hostvars['pki-db01']['ansible_host'] }}"
-  pki-db02: "{{ hostvars['pki-db02']['ansible_host'] }}"
-  pki-db03: "{{ hostvars['pki-db03']['ansible_host'] }}"
-  pki-lb01: "{{ hostvars['pki-lb01']['ansible_host'] }}"
-  pki-lb02: "{{ hostvars['pki-lb02']['ansible_host'] }}"
 
 # Per-node admin tokens (same per-host vault convention as etcd/pg
 # leaves) — bootstrap writes the API-minted token back into escrow.
