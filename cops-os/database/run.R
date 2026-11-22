@@ -54,6 +54,38 @@ if (isTRUE(info$isdir) || is.na(info$size) || info$size > 65L || !identical(info
     nzchar(Sys.readlink(site$data_service_token_file))) stop("unsafe service token file")
 service_token <- trimws(paste(readLines(site$data_service_token_file, warn = FALSE), collapse = ""))
 if (!grepl("^[a-f0-9]{64}$", service_token)) stop("invalid service token")
+# Optional daemon identities: non-session callers (collector, agent edge)
+# present X-COPS-Daemon name:token; the owner fixes the actor and the
+# capability set per name — a daemon can never widen its own authority.
+daemon_file <- site$data_service_daemon_file
+daemons <- list()
+if (is.character(daemon_file) && length(daemon_file) == 1L &&
+    !is.na(daemon_file) && nzchar(daemon_file)) {
+  if (!startsWith(daemon_file, "/")) stop("daemon credential file must be absolute")
+  info <- file.info(daemon_file)
+  if (isTRUE(info$isdir) || is.na(info$size) ||
+      !identical(info$uname, unname(Sys.info()[["effective_user"]])) ||
+      bitwAnd(as.integer(info$mode), 63L) != 0L ||
+      nzchar(Sys.readlink(daemon_file))) stop("unsafe daemon credential file")
+  parsed <- tryCatch(jsonlite::fromJSON(daemon_file, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (!is.list(parsed) || is.null(names(parsed)) || any(!nzchar(names(parsed))))
+    stop("invalid daemon credential file")
+  for (nm in names(parsed)) {
+    entry <- parsed[[nm]]
+    caps <- if (is.list(entry)) unlist(entry$capabilities, use.names = FALSE)
+      else NULL
+    if (!grepl("^[a-z0-9-]{1,64}$", nm) || !is.list(entry) ||
+        !is.character(entry$token) || length(entry$token) != 1L ||
+        !grepl("^[a-f0-9]{64}$", entry$token) ||
+        !is.character(caps) || !length(caps) || anyNA(caps) ||
+        any(!nzchar(caps) | nchar(caps) > 128L))
+      stop("invalid daemon credential entry: ", nm)
+    parsed[[nm]] <- list(token_raw = charToRaw(entry$token),
+                         capabilities = as.character(caps))
+  }
+  daemons <- parsed
+}
 port <- suppressWarnings(as.integer(option("--port", "0")))
 if (is.na(port) || port < 0L || port > 65535L) stop("invalid listener port")
 if (port == 0L) port <- httpuv::randomPort(host = "127.0.0.1")
@@ -63,9 +95,31 @@ cops_data_store_preflight(site)
 .cops_auth_runtime_ready[[cops_auth_runtime_db_path()]] <- TRUE
 source(file.path(repo, "cops-os", "database", "domain_service.R"))
 authorize <- function(req, capability) {
+  caps <- as.character(capability)
+  daemon_header <- req$HTTP_X_COPS_DAEMON
+  if (is.character(daemon_header) && length(daemon_header) == 1L &&
+      nzchar(daemon_header)) {
+    # Daemon and session credentials are mutually exclusive per request.
+    if (is.character(req$HTTP_X_COPS_SESSION) && nzchar(req$HTTP_X_COPS_SESSION))
+      return(list(actor = NULL, status = 403L, code = "forbidden",
+                  message = "ambiguous credentials"))
+    parts <- strsplit(daemon_header, ":", fixed = TRUE)[[1L]]
+    if (length(parts) != 2L || !parts[[1L]] %in% names(daemons) ||
+        !grepl("^[a-f0-9]{64}$", parts[[2L]]))
+      return(list(actor = NULL, status = 403L, code = "forbidden",
+                  message = "daemon denied"))
+    daemon <- daemons[[parts[[1L]]]]
+    diff <- bitwXor(as.integer(daemon$token_raw),
+                    as.integer(charToRaw(parts[[2L]])))
+    if (sum(diff) != 0L || !any(caps %in% daemon$capabilities))
+      return(list(actor = NULL, status = 403L, code = "forbidden",
+                  message = "daemon denied"))
+    return(list(actor = parts[[1L]], status = NULL))
+  }
   auth <- cops_api_authenticate(req)
   if (is.null(auth$actor)) return(auth)
-  if (!isTRUE(cops_actor_can(auth$actor, capability)))
+  if (!any(vapply(caps, function(cap) isTRUE(cops_actor_can(auth$actor, cap)),
+                  logical(1))))
     return(list(actor = NULL, status = 403L, code = "forbidden", message = "permission denied"))
   auth
 }

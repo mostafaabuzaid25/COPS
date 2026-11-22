@@ -28,7 +28,7 @@ authorize <- function(req, capability) {
   auth_calls[[length(auth_calls) + 1L]] <<- capability
   if (!identical(req$HTTP_X_COPS_SESSION, "valid-session"))
     return(list(status = 401L, code = "invalid_session"))
-  if (capability == "*" && identical(req$HTTP_TEST_ROLE, "viewer"))
+  if ("*" %in% capability && identical(req$HTTP_TEST_ROLE, "viewer"))
     return(list(status = 403L))
   list(status = 200L, actor = "authenticated-admin")
 }
@@ -91,6 +91,22 @@ for (key in c("actor", "path", "op", "remove", "live_keys", "live_hosts", "sql")
   forged <- args; forged[[key]] <- "forged"
   stopifnot(request("inventory.row.save", forged)$status == 400L)
 }
+# Live-reconcile ops: strict arg shapes, daemon-capable capability list, and
+# the stamp lands beside the canonical file like the local mark.
+dirty <- request("inventory.live.dirty", list())
+stopifnot(dirty$status == 200L, isTRUE(dirty$body$data$dirty),
+          "inventory:live" %in% tail(auth_calls, 1L)[[1L]],
+          file.exists(paste0(csv, ".live-dirty")),
+          request("inventory.live.dirty", list(path = "/etc/passwd"))$status == 400L)
+sync <- request("inventory.live.sync", list(force = TRUE))
+stopifnot(sync$status == 200L, is.logical(sync$body$data$changed),
+          "inventory:live" %in% tail(auth_calls, 1L)[[1L]],
+          request("inventory.live.sync", list(force = "yes"))$status == 400L,
+          request("inventory.live.sync", list(path = csv))$status == 400L)
+maint <- request("inventory.maintenance", list())
+stopifnot(maint$status == 200L, isTRUE(maint$body$data$done),
+          identical(tail(auth_calls, 1L)[[1L]], "inventory:live"),
+          request("inventory.maintenance", list(path = csv))$status == 400L)
 stopifnot(request("sql.execute", list(sql = "DROP TABLE assets"))$status == 400L,
   request(raw_body = "{invalid")$status == 400L,
   request(raw_body = paste(rep(" ", 262145L), collapse = ""))$status == 400L)

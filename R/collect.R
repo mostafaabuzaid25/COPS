@@ -4578,7 +4578,9 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   # written by runtime code.
   if (!slurm_only &&
       exists("cops_inventory_maintenance", mode = "function")) {
-    tryCatch(cops_inventory_maintenance(), error = function(e)
+    tryCatch(if (exists("cops_inventory_maintenance_routed", mode = "function"))
+      cops_inventory_maintenance_routed() else cops_inventory_maintenance(),
+      error = function(e)
       cops_swallow_log("inventory maintenance", e))
   }
 

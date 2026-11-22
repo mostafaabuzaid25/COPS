@@ -9488,7 +9488,7 @@ server <- function(input, output, session) {
     content = function(file) {
       if (!session_capability_allowed("inventory:view")) return()
       racks_path <- tryCatch(cops_racks_path(), error = function(e) NULL)
-      tryCatch(cops_inventory_live_sync(racks_path),
+      tryCatch(cops_inventory_live_sync_routed(racks_path, session_token()),
                error = function(e)
                  cops_swallow_log("export live sync", e))
       if (!is.null(racks_path) && file.exists(racks_path)) {
@@ -9509,8 +9509,8 @@ server <- function(input, output, session) {
       if (!session_capability_allowed("inventory:view")) return()
       # Force a live-truth pass so the export reflects current agent
       # facts, not a pending coalesced write.
-      tryCatch(cops_inventory_live_sync(
-        tryCatch(cops_racks_path(), error = function(e) NULL)),
+      tryCatch(cops_inventory_live_sync_routed(
+        tryCatch(cops_racks_path(), error = function(e) NULL), session_token()),
         error = function(e) NULL)
       json <- cops_inventory_export_bundle()
       writeLines(json, file, useBytes = TRUE)
@@ -10978,7 +10978,8 @@ server <- function(input, output, session) {
     # frame comes from the registry projection (4-column racks.csv no
     # longer carries the internal bmc_* cells — a file-derived frame
     # would clear assignments on write-back).
-    tryCatch(cops_inventory_live_sync_maybe(racks_path, force = TRUE),
+    tryCatch(cops_inventory_live_sync_routed(racks_path, session_token(),
+                                             force = TRUE),
              error = function(e)
                cops_swallow_log("edit-modal live sync", e))
     frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)

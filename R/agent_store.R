@@ -806,7 +806,9 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   # dirty; the coalesced sync appends/binds the row.  No identity
   # reconciliation pass exists anymore.
   if (exists("cops_inventory_live_dirty", mode = "function")) {
-    tryCatch(cops_inventory_live_dirty(), error = function(e) NULL)
+    tryCatch(if (exists("cops_inventory_live_dirty_routed", mode = "function"))
+      cops_inventory_live_dirty_routed() else cops_inventory_live_dirty(),
+      error = function(e) NULL)
   }
   list(ok = TRUE, data = list(
     agent_id = agent_id, asset_id = asset_id,
@@ -1160,7 +1162,9 @@ cops_agent_heartbeat <- function(payload) {
       (isTRUE(hostname_changed) ||
        !identical(is.na(bmc_now), is.na(bmc_prev)) ||
        (!is.na(bmc_now) && !identical(bmc_now, bmc_prev)))) {
-    tryCatch(cops_inventory_live_dirty(), error = function(e) NULL)
+    tryCatch(if (exists("cops_inventory_live_dirty_routed", mode = "function"))
+      cops_inventory_live_dirty_routed() else cops_inventory_live_dirty(),
+      error = function(e) NULL)
   }
 
   # Desired state: pending update request survives agent downtime.

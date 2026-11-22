@@ -2,7 +2,8 @@
 COPS_DATA_MAX_REQUEST_BYTES <- 256L * 1024L
 COPS_DATA_MAX_RESPONSE_BYTES <- 1024L * 1024L
 COPS_DATA_OPERATIONS <- c("inventory.row.read", "inventory.row.save",
-                          "inventory.row.remove")
+                          "inventory.row.remove", "inventory.live.dirty",
+                          "inventory.live.sync", "inventory.maintenance")
 
 cops_data_enabled <- function() {
   value <- cops_site()$data_service_url
@@ -34,11 +35,33 @@ cops_data_enabled <- function() {
 
 .cops_data_error <- function(code, message) list(ok = FALSE, data = NULL, error = list(code = code, message = message))
 
+.cops_data_daemon_cred <- function(path) {
+  if (!.cops_data_scalar(path) || !startsWith(path, "/") || !file.exists(path) || nzchar(Sys.readlink(path))) stop("invalid daemon credential file")
+  info <- file.info(path)
+  if (isTRUE(info$isdir) || is.na(info$mode) || bitwAnd(as.integer(info$mode), 511L) != 384L ||
+      !identical(info$uname, unname(Sys.info()[["effective_user"]])) || info$size > 130L) stop("daemon credential must be owner-only")
+  cred <- trimws(paste(readLines(path, warn = FALSE), collapse = "\n"))
+  if (!grepl("^[a-z0-9-]{1,64}:[a-f0-9]{64}$", cred)) stop("invalid daemon credential")
+  cred
+}
+
 cops_data_request <- function(operation, args, session_token) {
+  if (!.cops_data_scalar(session_token) || nchar(session_token, type = "bytes") > 4096L || grepl("[[:cntrl:][:space:]]", session_token))
+    return(.cops_data_error("invalid_request", "Invalid data service session"))
+  .cops_data_send(operation, args, paste0("X-COPS-Session: ", session_token))
+}
+
+cops_data_daemon_request <- function(operation, args) {
+  cred <- tryCatch(.cops_data_daemon_cred(cops_site()$data_service_daemon_file),
+                   error = function(e) NULL)
+  if (is.null(cred)) return(.cops_data_error("daemon_unavailable", "Daemon credential unavailable"))
+  .cops_data_send(operation, args, paste0("X-COPS-Daemon: ", cred))
+}
+
+.cops_data_send <- function(operation, args, auth_header) {
   tryCatch({
     if (!.cops_data_scalar(operation) || !operation %in% COPS_DATA_OPERATIONS) stop("unsupported data service operation")
     if (!is.list(args) || (length(args) && (is.null(names(args)) || any(!nzchar(names(args)))))) stop("operation arguments must be named")
-    if (!.cops_data_scalar(session_token) || nchar(session_token, type = "bytes") > 4096L || grepl("[[:cntrl:][:space:]]", session_token)) stop("invalid data service session")
     site <- cops_site()
     endpoint <- .cops_data_endpoint(site$data_service_url)
     token <- .cops_data_token(site$data_service_token_file)
@@ -55,7 +78,7 @@ cops_data_request <- function(operation, args, session_token) {
       followlocation = FALSE, maxredirs = 0L, proxy = "", timeout = timeout,
       connecttimeout = min(timeout, 5), ssl_verifypeer = TRUE, ssl_verifyhost = 2L,
       httpheader = c("Content-Type: application/json", "Accept: application/json",
-                     paste0("X-COPS-Service: ", token), paste0("X-COPS-Session: ", session_token)))
+                     paste0("X-COPS-Service: ", token), auth_header))
     if (!is.null(site$data_service_ca_file) && nzchar(site$data_service_ca_file)) curl::handle_setopt(handle, cainfo = site$data_service_ca_file)
     chunks <- list()
     bytes <- 0L
@@ -113,4 +136,35 @@ cops_inventory_row_routed <- function(hostname, session_token) {
   if (cops_data_enabled())
     return(cops_data_inventory_row(hostname, session_token))
   cops_inventory_row_by_hostname(hostname)
+}
+
+# Live-truth reconcile seam. Session-scoped triggers (exports, editor open)
+# carry the operator session; collector/edge marks and the maintenance pass
+# are daemon calls — the owner fixes the actor and capability per daemon name.
+cops_inventory_live_dirty_routed <- function() {
+  if (cops_data_enabled()) {
+    res <- cops_data_daemon_request("inventory.live.dirty", list())
+    return(invisible(isTRUE(res$ok)))
+  }
+  cops_inventory_live_dirty()
+}
+
+cops_inventory_live_sync_routed <- function(path = NULL, session_token,
+                                            force = TRUE) {
+  if (cops_data_enabled()) {
+    res <- cops_data_request("inventory.live.sync", list(force = isTRUE(force)),
+                             session_token)
+    if (!isTRUE(res$ok)) return(invisible(FALSE))
+    return(invisible(isTRUE(res$data$changed)))
+  }
+  if (force) return(invisible(cops_inventory_live_sync(path)))
+  invisible(cops_inventory_live_sync_maybe(path))
+}
+
+cops_inventory_maintenance_routed <- function(path = NULL) {
+  if (cops_data_enabled()) {
+    res <- cops_data_daemon_request("inventory.maintenance", list())
+    return(invisible(isTRUE(res$ok)))
+  }
+  cops_inventory_maintenance(path)
 }

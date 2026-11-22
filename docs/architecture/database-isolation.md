@@ -3,12 +3,15 @@
 Status: source audit, 2026-11-05; updated 2026-11-22. Dedicated Database LXC
 for the inventory domain is **deployed and verified in the lab cluster**
 (CT 110: `cops-database-domain` + `cops-database-tls`; typed ops
-`inventory.row.read/save/remove` exercised over TLS against seeded store
-copies). Complete Core-to-database integration is **NOT DONE**: only
-session-scoped UI callsites route through `data_service_url`; the live-sync
-daemon, Python `bin/cops-api` edge, retirement workflow and CLIs still open
-the registry store directly. Remote mode must not be enabled in production
-until every writer of a store is behind the boundary.
+`inventory.row.read/save/remove` + `inventory.live.dirty/sync/maintenance`
+exercised over TLS against seeded store copies; session and daemon
+credential tiers both verified). Complete Core-to-database integration is
+**NOT DONE**: session-scoped UI callsites, live-reconcile triggers and the
+collector maintenance pass route through `data_service_url`, but the Python
+`bin/cops-api` heartbeat hot path, retirement workflow, CLIs and all
+remaining registry readers still open the store directly. Remote mode must
+not be enabled in production until every writer of a store is behind the
+boundary.
 
 ## Current engine and consumers
 

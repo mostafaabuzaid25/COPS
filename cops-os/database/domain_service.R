@@ -6,8 +6,8 @@ cops_data_domain_app <- function(service_token, inventory_path, authorize) {
       nchar(x, type = "bytes") <= max && (blank || nzchar(x)) &&
       !grepl("[[:cntrl:]]", x)
   }
-  object <- function(x) is.list(x) && !is.null(names(x)) &&
-    all(nzchar(names(x))) && !anyDuplicated(names(x))
+  object <- function(x) is.list(x) && (length(x) == 0L ||
+    (!is.null(names(x)) && all(nzchar(names(x))) && !anyDuplicated(names(x))))
   if (!scalar(service_token, 64L, FALSE) ||
       !grepl("^[a-f0-9]{64}$", service_token)) stop("invalid service token")
   if (!scalar(inventory_path, 4096L, FALSE) || !startsWith(inventory_path, "/"))
@@ -68,10 +68,16 @@ cops_data_domain_app <- function(service_token, inventory_path, authorize) {
       operation <- payload$operation
       if (!scalar(operation, 64L, FALSE) ||
           !operation %in% c("inventory.row.read", "inventory.row.save",
-                            "inventory.row.remove")) return(bad())
+                            "inventory.row.remove", "inventory.live.dirty",
+                            "inventory.live.sync", "inventory.maintenance")) return(bad())
       args <- payload$args
       if (!object(args)) return(bad())
-      capability <- if (operation == "inventory.row.read") "inventory:view" else "*"
+      capability <- switch(operation,
+        "inventory.row.read" = "inventory:view",
+        "inventory.live.dirty" = c("inventory:view", "inventory:live"),
+        "inventory.live.sync" = c("inventory:view", "inventory:live"),
+        "inventory.maintenance" = "inventory:live",
+        "*")
       auth <- tryCatch(authorize(req, capability), error = function(e) NULL)
       if (is.null(auth))
         return(response(503L, code = "authorization_unavailable", message = "Authorization unavailable", request_id = id))
@@ -79,6 +85,27 @@ cops_data_domain_app <- function(service_token, inventory_path, authorize) {
           (!is.null(auth$status) && !identical(as.integer(auth$status), 200L))) {
         status <- if (!is.null(auth$status) && auth$status %in% c(401L, 403L, 503L)) as.integer(auth$status) else 403L
         return(response(status, code = "access_denied", message = "Session or permission denied", request_id = id))
+      }
+      if (operation == "inventory.live.dirty") {
+        if (length(args)) return(bad())
+        cops_inventory_live_dirty(inventory_path)
+        return(response(200L, list(dirty = TRUE), request_id = id))
+      }
+      if (operation == "inventory.live.sync") {
+        if (any(!names(args) %in% "force") ||
+            (!is.null(args$force) && (!is.logical(args$force) ||
+             length(args$force) != 1L || is.na(args$force)))) return(bad())
+        res <- if (isTRUE(args$force)) cops_inventory_live_sync(inventory_path)
+          else cops_inventory_live_sync_maybe(inventory_path)
+        if (is.null(res)) return(response(503L, code = "inventory_unavailable",
+            message = "Inventory sync unavailable", request_id = id))
+        changed <- if (is.list(res)) isTRUE(res$changed) else isTRUE(res)
+        return(response(200L, list(changed = changed), request_id = id))
+      }
+      if (operation == "inventory.maintenance") {
+        if (length(args)) return(bad())
+        cops_inventory_maintenance(inventory_path)
+        return(response(200L, list(done = TRUE), request_id = id))
       }
       if (operation == "inventory.row.read") {
         if (!identical(names(args), "hostname") || !scalar(args$hostname, 255L, FALSE)) return(bad())

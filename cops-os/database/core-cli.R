@@ -18,7 +18,7 @@ request <- jsonlite::fromJSON(args[3L], simplifyVector = FALSE)
 if (!is.list(request) || !setequal(names(request), c("operation", "args")))
   stop("request requires operation and args only")
 if (!request$operation %in% c("inventory.row.read", "inventory.row.save",
-                              "inventory.row.remove"))
+                              "inventory.row.remove", "inventory.live.sync"))
   stop("unsupported domain operation")
 answer <- cops_data_request(request$operation, request$args, token)
 cat(as.character(jsonlite::toJSON(answer, auto_unbox = TRUE, null = "null")), "\n")

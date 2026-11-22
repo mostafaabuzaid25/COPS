@@ -79,25 +79,34 @@ coordination.
   (R `httpuv` on `127.0.0.1:8091`) behind `cops-database-tls.service`
   (`cops-os/database/tls_proxy.py` terminating TLS on the fabric
   address, bounded handshake, owner-only cert/key, loopback-only
-  upstream).  Typed ops `inventory.row.read/save/remove` — service-token
-  auth (`X-COPS-Service`) + fresh per-request session authorization
-  (`X-COPS-Session`), strict arg allowlists, canonical
-  `cops_inventory_mutate_asset()` transactions preserved (placement,
-  expected-value conflicts, CSV outbox); conflict reasons pass through
-  so the UI `CONFLICT:` UX works remotely.  Core seam:
-  `cops_inventory_mutate_routed()`/`cops_inventory_row_routed()` in
-  `R/data_service_client.R` dispatch on `data_service_url`; all five
-  session-scoped callsites in `R/app_server.R` route through it
-  (commission, edit-RU, bulk save, row delete, edit-modal read) with
-  `session_token()` forwarded; remote failure = honest `ok=FALSE`,
-  never a local write.  **Boundary:** live-sync daemon, Python
-  `bin/cops-api` edge, retirement workflow and CLIs still open the
-  registry store directly — `data_service_url` must stay empty in
-  production until every writer of a store is migrated.  Live-lab
-  evidence: read/save/remove round-trips over TLS against seeded store
-  copies, wrong-CA + no-token + plaintext denial; fixture evidence:
+  upstream).  Typed ops `inventory.row.read/save/remove` +
+  `inventory.live.dirty/sync/maintenance` — service-token auth
+  (`X-COPS-Service`) plus two caller tiers: `X-COPS-Session` re-authorizes
+  the operator's session server-side; `X-COPS-Daemon: <name>:<token>`
+  authenticates non-session callers against `data_service_daemon_file`
+  (name→{token, capabilities} map — the owner fixes actor + capability
+  set per daemon).  Strict arg allowlists; canonical
+  `cops_inventory_mutate_asset()` transactions preserved; conflict
+  reasons pass through so the UI `CONFLICT:` UX works remotely.  Core
+  seam in `R/data_service_client.R`: `cops_inventory_*_routed` +
+  `cops_data_daemon_request` dispatch on `data_service_url`; wired
+  callsites — all five session-scoped inventory callsites in
+  `R/app_server.R`, live-reconcile triggers (both export handlers +
+  bulk-edit open), `agent_store.R` dirty marks, and the collector's
+  `cops_inventory_maintenance()` pass in `R/collect.R`
+  (`bin/cops-collect` now sources the client).  Remote failure = honest
+  `ok=FALSE`, never a local write.  **Boundary:** Python `bin/cops-api`
+  heartbeat hot path (direct sqlite3 registry writes), retirement
+  workflow (`cops_asset_lifecycle_set` + alias resolution), CLIs and
+  all remaining registry readers still open the store directly —
+  `data_service_url` must stay empty in production until every writer
+  is migrated.  Live-lab evidence: session + daemon tiers over TLS —
+  row read/save/remove round-trips, live dirty stamp creation +
+  consumption, maintenance pass, capability-scoped denial (collector
+  refused `inventory.row.remove`), wrong-CA/no-token/plaintext/
+  forged-daemon denial.  Fixture evidence:
   `cops-os/tests/test_tls_proxy.py`, `test_domain_process.py`
-  (loopback + TLS classes, routed-helper dispatch),
+  (loopback + TLS classes, routed dispatch, daemon tier),
   `test-data-domain.R`.  Image parity: `build-rootfs.sh` adds python3,
   `build_inventory_poc.py` ships the proxy + TLS unit.  Remaining
   services (120 telemetry, 130 workers, 150 gateway, 160 AI) are still

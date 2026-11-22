@@ -33,6 +33,12 @@ class DomainProcessTests(unittest.TestCase):
         service_secret = self.work / 'service-token'
         service_secret.write_text('a' * 64)
         service_secret.chmod(0o600)
+        self.daemon_token = 'd' * 64
+        daemon_map = self.work / 'daemons.json'
+        daemon_map.write_text(json.dumps({'collector': {
+            'token': self.daemon_token,
+            'capabilities': ['inventory:live']}}))
+        daemon_map.chmod(0o600)
         config = {key: str(self.owner / name) for key, name in {
             'auth_db': 'auth.sqlite', 'auth_runtime_db': 'runtime.sqlite',
             'agent_registry': 'registry.sqlite', 'auth_mode_file': 'auth-mode.json',
@@ -42,7 +48,9 @@ class DomainProcessTests(unittest.TestCase):
             'log_dir': 'logs', 'bmc_map_file': 'bmc-map.txt',
             'bmc_creds_file': 'bmc-creds.json', 'clusters_config': 'clusters.json',
         }.items()}
-        config.update(data_service_token_file=str(service_secret), superusers='ops', app_dir=str(ROOT))
+        config.update(data_service_token_file=str(service_secret),
+                      data_service_daemon_file=str(daemon_map),
+                      superusers='ops', app_dir=str(ROOT))
         self.config = self.owner / 'site.json'
         self.config.write_text(json.dumps(config) + "\n")  # JSON is valid YAML.
         Path(config['auth_mode_file']).write_text('{"version":1,"mode":"NORMAL"}')
@@ -78,9 +86,14 @@ class DomainProcessTests(unittest.TestCase):
             self.fail('domain service failed to start: ' + self.stderr.read())
         # Core gets endpoint and credentials only, with no owner database paths.
         self.client_config = self.core / 'site.json'
+        self.daemon_cred = self.core / 'daemon-cred'
+        self.daemon_cred.write_text('collector:' + self.daemon_token)
+        self.daemon_cred.chmod(0o600)
         self.client_config.write_text(json.dumps({
             'data_service_url': 'http://127.0.0.1:' + str(port),
-            'data_service_token_file': str(service_secret), 'data_service_timeout_s': 5,
+            'data_service_token_file': str(service_secret),
+            'data_service_daemon_file': str(self.daemon_cred),
+            'data_service_timeout_s': 5,
         }) + '\n')
         self.session = self.core / 'session'
         self.session.write_text('fixture-ops')
@@ -175,6 +188,46 @@ class DomainProcessTests(unittest.TestCase):
         self.assertFalse(denied['ok'])
         self.assertEqual(list(self.core.glob('*.sqlite*')), [])
 
+    def test_daemon_identity_tier(self):
+        # The collector daemon marks + reconciles on the owner's stores only.
+        res = self.routed('daemon', {'operation': 'inventory.live.dirty', 'args': {}})
+        self.assertTrue(res['ok'], res)
+        self.assertTrue((self.owner / 'racks.csv.live-dirty').exists())
+        res = self.routed('daemon', {'operation': 'inventory.live.sync',
+                                     'args': {'force': True}})
+        self.assertTrue(res['ok'], res)
+        self.assertIn('changed', res['data'])
+        res = self.routed('daemon', {'operation': 'inventory.maintenance',
+                                     'args': {}})
+        self.assertTrue(res['ok'], res)
+        # The collector's capability set never reaches row mutation.
+        for op in ('inventory.row.remove', 'inventory.row.save'):
+            denied = self.routed('daemon', {
+                'operation': op,
+                'args': {'hostname': 'isolated-node',
+                         'row': {'hostname': 'isolated-node'}}})
+            self.assertFalse(denied['ok'], denied)
+        # Session callers may still trigger the reconcile.
+        res = self.routed('sync', {'force': True})
+        self.assertTrue(res['ok'], res)
+        # A forged daemon credential is refused.
+        bad = self.core / 'daemon-bad'
+        bad.write_text('collector:' + 'e' * 64)
+        bad.chmod(0o600)
+        config = json.loads(self.client_config.read_text())
+        config['data_service_daemon_file'] = str(bad)
+        self.client_config.write_text(json.dumps(config))
+        denied = self.routed('daemon', {'operation': 'inventory.live.dirty',
+                                        'args': {}})
+        self.assertFalse(denied['ok'])
+        # An unconfigured daemon name is refused just the same.
+        bad.write_text('forge:' + self.daemon_token)
+        denied = self.routed('daemon', {'operation': 'inventory.live.dirty',
+                                        'args': {}})
+        self.assertFalse(denied['ok'])
+        config['data_service_daemon_file'] = str(self.daemon_cred)
+        self.client_config.write_text(json.dumps(config))
+
 
 @unittest.skipUnless(shutil.which('Rscript') and shutil.which('openssl'),
                      'Rscript and openssl required for TLS domain fixture')
@@ -211,6 +264,7 @@ class DomainTLSTests(DomainProcessTests):
         self.client_config.write_text(json.dumps({
             'data_service_url': 'https://localhost:' + str(tls_port),
             'data_service_token_file': str(token_file),
+            'data_service_daemon_file': str(self.daemon_cred),
             'data_service_ca_file': str(cert), 'data_service_timeout_s': 5}) + '\n')
 
     def stop_proxy(self):

@@ -129,6 +129,18 @@ locations. See [COPS OS & Deployment](deployment-architecture.md).
 Do not assume the frontend proxy owns collection or that configuring
 `data_service_url` converts every SQLite consumer.
 
+The data-owner seam adds four site keys: `data_service_url` (typed endpoint,
+loopback `http://` only — all other traffic requires verified `https://`),
+`data_service_token_file` (owner-only 64-hex service credential),
+`data_service_ca_file` (private CA for the fabric listener) and
+`data_service_daemon_file` (owner-only `<name>:<token>` credential for
+non-session callers — the owner's own `data_service_daemon_file` holds the
+authorizing name→{token, capabilities} map). `data_service_url` must stay
+empty until every writer of a store is behind the boundary; session-scoped
+UI callsites, live-reconcile triggers and the collector maintenance pass are
+wired, while the Python-edge heartbeat, retirement workflow and remaining
+registry readers are not yet.
+
 ## Rack inventory
 
 The registry owns identity, profile, BMC assignment and placement. The controlled
