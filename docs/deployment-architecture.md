@@ -24,7 +24,7 @@ require separate operator authorization.
 | Preferred CT | Role | Intended ownership | Current boundary |
 | --- | --- | --- | --- |
 | 100 | Core | UI, APIs, application configuration | Recorded application runtime; local database consumers remain |
-| 110 | Database | Durable stores behind typed APIs | **Inventory-domain service deployed + TLS-verified in the lab cluster** (`cops-database-domain` + `cops-database-tls` units; save/read/remove verified against seeded store copies). Not yet consumed by the app — enabling `data_service_url` requires migrating every registry writer (see below). |
+| 110 | Database → **DR replica** | Off-CT verified-backup copy | **Consolidated (2026-11-22):** production stays all-in-one on CT 100 — CT-level availability comes from the shared NFS rootfs + HA migration. `data_service_url` stays empty. CT 110's inventory-domain service remains deployed and TLS-verified (`cops-database-domain` + `cops-database-tls`) as a ready boundary, and the CT additionally receives mirrored `rollback_ready` backups via `bin/cops-backup-mirror` + `cops-hpc-ops-backup.timer`. |
 | 120 | Telemetry | Ingestion, metrics, retention | Allocation/provisioning role; running CT does not prove ingestion wiring |
 | 130 | Workers | Jobs, notifications, schedules | Current worker CLIs retain configured stores |
 | 140 | Tunnel | Reverse SSH tunnel to the frontend (live role) | Deployed + verified; independent of stack affinity, runs on mgm3 |
@@ -45,7 +45,8 @@ usable with AI disabled.
 | `cops-os/integration/proxmox/adapter.py` | Typed authorized read library, bounded verified HTTPS, audit | Not a wired privileged Proxmox UI |
 | `cops-os/database/run.R` and `core-cli.R` | Inventory owner service and separate client with schema/session checks | Not migration of Core, edge, auth, workers and CLIs |
 | `cops-os/database/tls_proxy.py` | TLS termination in front of the loopback domain service | Transport only — service token + session checks stay in `domain_service.R` |
-| `R/data_service_client.R` | Typed remote client; `cops_inventory_*_routed` dispatch seam used by app callsites | Only Shiny session-scoped callsites routed; daemon/Python-edge/CLI writers still local — `data_service_url` must stay empty until the writer set is complete |
+| `R/data_service_client.R` | Typed remote client; `cops_inventory_*_routed` dispatch seam used by app callsites | Session + daemon callsites wired but **`data_service_url` stays empty** — consolidation decision (2026-11-22) keeps all registry writes local to CT 100; the boundary remains deployed for future use |
+| `bin/cops-backup-mirror` + `deploy/systemd/cops-hpc-ops-backup.{service,timer}` | Daily verified backup + off-CT DR mirror to CT 110 (`rollback_ready` artifacts only, tar-over-ssh, keep=7) | Live enable pending — dr ssh key + unit install on CT 100 |
 
 The converger reports `AWAITING_TEMPLATE` without a cached Debian template,
 and `READY` when mandatory containers run. That is not the setup wizard's

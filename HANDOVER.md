@@ -111,6 +111,48 @@ coordination.
   `build_inventory_poc.py` ships the proxy + TLS unit.  Remaining
   services (120 telemetry, 130 workers, 150 gateway, 160 AI) are still
   empty provisioning — not built.
+- **Consolidation decision (2026-11-22).**  Production stays all-in-one
+  on CT 100: CT-level availability is already provided by the shared
+  NFS rootfs (labstore) plus HA migration — splitting into per-service
+  CTs buys isolation but adds partial-failure modes and cross-CT
+  PKI/identity sync that this deployment does not need.  `data_service_url`
+  stays empty; CT 110's deployed domain service remains available but is
+  off the write path.  CT 110 is re-aimed as the **off-CT DR replica**
+  target: `bin/cops-backup-mirror` ships only `rollback_ready=true`
+  verified backups (tar-over-ssh into copsdata-owned
+  `/var/lib/cops-data/backups`, `.mirror-complete` sentinel, `latest`
+  symlink, keep=7) behind
+  `deploy/systemd/cops-hpc-ops-backup.{service,timer}` (daily ~02:30,
+  Nice/idle-IO).  Live enable (dr ssh key + units on CT 100) pending.
+- **SDN lab-fabric overlay — DEPLOYED (interim, mgm1-stitched).**
+  cops-mgm2's `.208/20` uplink (`enp129s0f0np0`) is patched to the
+  wrong physical segment (`192.5.110.0/24` — live HSRP/PVST proof);
+  while the stack sits on mgm2 every CT's fabric path dies (this is
+  what made the slurm freshness chip red — honest `failed`, not a UI
+  bug).  Built cluster SDN `zlab` (vxlan zone, tag 100, mtu 1450,
+  underlay `.196` peers `.43/.47/.141`) + vnet `labfab` carrying the
+  real `192.168.208.0/20` broadcast domain.  Physical attach lives at
+  cops-mgm1: `enp131s0f0` is enslaved to `labfab` (NOT `vmbr212`);
+  `.212.43`/`.212.47` stay on `vmbr212` while the `.208/20` route +
+  SNAT (`--to-source` the `.212.x` identity — the exporter allowlist
+  expects it) are pinned onto `labfab` via `interfaces.d/cops-highband`
+  post-ups on both hosts.  mgm1's default route rides the overlay
+  (`via 192.168.223.217 dev labfab metric 10`).  CT 160's `net1`
+  (`.212.160/20`) is now `bridge=labfab` — real fabric L2 on any host.
+  Side effect: mgm2 corosync link0 healed through the overlay.
+  **Invariants:** exactly ONE fabric-patched port may be enslaved to
+  `labfab` at a time (a second attach is an L2 loop); mgm3 keeps its
+  own native `.212` uplink and does NOT stitch.  Repatch playbook for
+  mgm2's uplink is written into both `cops-highband` files.
+  **Remaining:** `markov`'s slurm exporter still fails — a separate
+  PKI-generation defect: `markov01:3835` presents a chain under an old
+  3072-bit `COPS Agent CA` while the collector verifies against the
+  current 4096-bit CA and offers a `COPS Management CA` client cert —
+  both directions reject (`curl (56)` RST / wrong-signature-length).
+  markov has no last-known-good `slurm.json`; it appears to have never
+  collected under the current CA.  Fix = re-run
+  `packaging/agent-repo/install.sh` on `markov01` (establishes current
+  CA trust) — needs operator approval (live headnode change).
 - **Inventory mutation fast path — IMPLEMENTED + TESTED.**
   `cops_inventory_mutate_asset()` in `R/inventory_live_sync.R` is the
   targeted single-asset entry of the canonical write service: same

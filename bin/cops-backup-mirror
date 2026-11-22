@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# bin/cops-backup-mirror — push the newest verified deployment backup to the
+# off-CT DR target (ct:110, copsdata-owned /var/lib/cops-data/backups).
+#
+# Only a backup whose backup-report.json says rollback_ready=true is
+# mirrored — the DR copy must be a restore-rehearsed artifact, never a
+# half-finished run.  Transport is tar-over-ssh: the receiver needs no
+# extra packages (no rsync).  A remote .mirror-complete sentinel marks a
+# fully-landed copy so reruns are idempotent and partial tars are
+# re-pushed from scratch.
+#
+# Config (env or /etc/cops/cops.env):
+#   COPS_DR_HOST   default 10.77.20.110   — DR receiver
+#   COPS_DR_USER   default copsdata
+#   COPS_DR_DIR    default /var/lib/cops-data/backups
+#   COPS_DR_KEY    default /etc/cops-hpc-ops/dr-mirror/id_ed25519
+#   COPS_DR_KEEP   default 7              — remote backups retained
+#
+# Usage: bin/cops-backup-mirror [--src /var/backups/cops] [--quiet]
+set -euo pipefail
+
+SRC="${BACKUP_DEST:-/var/backups/cops}"
+DR_HOST="${COPS_DR_HOST:-10.77.20.110}"
+DR_USER="${COPS_DR_USER:-copsdata}"
+DR_DIR="${COPS_DR_DIR:-/var/lib/cops-data/backups}"
+DR_KEY="${COPS_DR_KEY:-/etc/cops-hpc-ops/dr-mirror/id_ed25519}"
+DR_KEEP="${COPS_DR_KEEP:-7}"
+QUIET=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --src)   SRC="$2"; shift 2 ;;
+    --quiet) QUIET=1; shift ;;
+    *) echo "usage: $0 [--src DIR] [--quiet]" >&2; exit 2 ;;
+  esac
+done
+
+say() { [ "$QUIET" = "1" ] || echo "$*"; }
+die() { echo "cops-backup-mirror: $*" >&2; exit 1; }
+
+SSH=(ssh -i "$DR_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new
+     -o ConnectTimeout=10 "$DR_USER@$DR_HOST")
+
+[ -d "$SRC" ] || die "backup source $SRC missing"
+[ -f "$DR_KEY" ] || die "dr ssh key $DR_KEY missing — generate and authorize on $DR_USER@$DR_HOST"
+
+# Newest backup dir that carries a verified-rollback report.
+LATEST=""
+for d in $(ls -1dt "$SRC"/*/ 2>/dev/null); do
+  report="${d}backup-report.json"
+  [ -f "$report" ] || continue
+  if python3 - "$report" <<'PY'
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1])).get("rollback_ready") is True else 1)
+PY
+  then LATEST="${d%/}"; break; fi
+done
+[ -n "$LATEST" ] || die "no verified (rollback_ready) backup found under $SRC"
+ID="$(basename "$LATEST")"
+say "mirroring $ID -> $DR_USER@$DR_HOST:$DR_DIR"
+
+# Already mirrored completely?  Sentinel is written remote-side only after
+# the tar stream returns success, so its presence means a full copy.
+if "${SSH[@]}" "test -f '$DR_DIR/$ID/.mirror-complete'" 2>/dev/null; then
+  say "already mirrored: $ID"
+  exit 0
+fi
+
+"${SSH[@]}" "mkdir -p '$DR_DIR/$ID.tmp'"
+tar -C "$SRC" -cf - "$ID" | "${SSH[@]}" "tar -C '$DR_DIR/$ID.tmp' -xf -"
+# Atomic-ish promote: drop stale dir, rename tmp, stamp sentinel, refresh latest.
+"${SSH[@]}" "rm -rf '$DR_DIR/$ID' && mv '$DR_DIR/$ID.tmp/$ID' '$DR_DIR/$ID' \
+  && rmdir '$DR_DIR/$ID.tmp' && touch '$DR_DIR/$ID/.mirror-complete' \
+  && ln -sfn '$ID' '$DR_DIR/latest'"
+
+# Retention: keep the newest DR_KEEP complete mirrors.
+"${SSH[@]}" "cd '$DR_DIR' && ls -1dt 2*/ 2>/dev/null | tail -n +$((DR_KEEP + 1)) \
+  | while read -r old; do [ -e \"\$old/.mirror-complete\" ] && rm -rf -- \"\$old\"; done"
+
+say "mirrored $ID (keep=$DR_KEEP)"

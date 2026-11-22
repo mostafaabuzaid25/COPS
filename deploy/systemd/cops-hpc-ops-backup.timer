@@ -1,0 +1,10 @@
+[Unit]
+Description=Run COPS verified deployment backup + DR mirror daily
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target

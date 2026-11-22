@@ -1,0 +1,20 @@
+[Unit]
+Description=COPS verified deployment backup + off-CT DR mirror
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+# Override in /etc/cops/cops.env for a different site.
+EnvironmentFile=-/etc/cops/cops.env
+Environment=COPS_APP_DIR=/opt/COPS
+Nice=19
+IOSchedulingClass=idle
+# Verified, restore-rehearsed backup into /var/backups/cops first; the
+# mirror step runs only if it succeeded and only ships rollback_ready
+# artifacts to the ct:110 DR target.
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-deployment-backup --quiet'
+# No '|| true': a failed mirror must fail the unit — a silently stale DR
+# copy is worse than a noisy unit.
+ExecStartPost=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-backup-mirror --quiet'
