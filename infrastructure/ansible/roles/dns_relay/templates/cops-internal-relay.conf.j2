@@ -1,0 +1,37 @@
+# {{ ansible_managed }}
+# Internal trusted-zone relay — mirror rendered from the shared model
+# (dns_zone_a_records + dns_internal_zones in group_vars). This host
+# cannot reach dns01; records here mirror dns01 exactly. Update the
+# model, re-run the playbook — never hand-edit.
+server:
+    module-config: "iterator"
+{% for a in dns_relay_listen %}
+    interface: {{ a }}@53
+{% endfor %}
+    do-ip6: no
+    hide-identity: yes
+    hide-version: yes
+{% for n in dns_relay_allow_nets %}
+    access-control: {{ n }} allow
+{% endfor %}
+    access-control: 0.0.0.0/0 refuse
+
+# {{ dns_zone_name }} — mirror of dns_zone_a_records
+local-zone: "{{ dns_zone_name }}." transparent
+{% for item in dns_zone_a_records | dict2items | sort(attribute='key') %}
+local-data: "{{ item.key }}.{{ dns_zone_name }}. {{ dns_relay_ttl }} IN A {{ item.value }}"
+{% endfor %}
+{% for z in dns_internal_zones | default([]) %}
+# {{ z.name }} — split-horizon zone mirror
+local-zone: "{{ z.name }}" transparent
+{% for r in z.records %}
+local-data: "{{ z.name if r.owner == '@' else r.owner ~ '.' ~ z.name }} {{ r.ttl | default(dns_relay_ttl) }} IN {{ r.type }} {{ r.rdata }}"
+{% endfor %}
+{% endfor %}
+
+# everything else -> upstream
+forward-zone:
+    name: "."
+{% for u in dns_relay_upstreams %}
+    forward-addr: {{ u }}
+{% endfor %}

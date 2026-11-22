@@ -40,6 +40,29 @@ cops_intermediate_ca_pem: "{{ lookup('file', '/root/cops-pki-escrow/ca/intermedi
 # record; anchors installed only after this exact SHA-256 matches.
 ca_trust_expected_fingerprint: "{{ lookup('file', '/root/cops-pki-escrow/ca/root_fp.txt') }}"
 
+# --- shared internal-DNS record model (single source of truth) --------
+# Consumed by BOTH the dns role (Technitium bootstrap on dns01) and the
+# dns_relay role (unbound mirror on the cops frontend — it cannot reach
+# dns01, so its records render from here instead). Moved from
+# group_vars/dns.yml so the dns_relay group sees them.
+dns_zone_name: infra.cops.case.edu
+dns_zone_a_records:
+  dns01:    "{{ hostvars['dns01']['ansible_host'] }}"
+  ca:       "{{ hostvars['ca01']['ansible_host'] }}"   # RR->ca01 only (single CA)
+  ca01:     "{{ hostvars['ca01']['ansible_host'] }}"
+  pki-db01: "{{ hostvars['pki-db01']['ansible_host'] }}"
+
+# Additional split-horizon zones beyond dns_zone_name. Each record:
+#   owner — relative name or "@" for the zone apex
+#   type  — A / CNAME
+#   rdata — record data (FQDNs for CNAME need the trailing dot)
+#   ttl   — optional, falls back to dns_record_ttl
+dns_internal_zones:
+  - name: cops.case.edu.
+    records:
+      - { owner: "@",  type: A,     rdata: "192.168.216.44" }
+      - { owner: "ca", type: CNAME, rdata: "ca.infra.cops.case.edu." }
+
 # Per-host leaf material — vault keys are suffixed with the host's
 # normalized name (vault_etcd_node_crt__pki_db01 etc. in escrow vault).
 vault_etcd_node_crt: >-

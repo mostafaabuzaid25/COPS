@@ -4,7 +4,8 @@
 # only by resolvers pointed at dns01/dns02 — never offered to
 # institutional DNS, so no delegation request is required.
 dns_enabled: true
-dns_zone_name: infra.cops.case.edu
+# dns_zone_name + dns_zone_a_records live in group_vars/all.yml — the
+# record model is shared with the dns_relay role (frontend mirror).
 technitium_service_name: dns
 dns_admin_port: 5380
 dns_zone_primary_host: dns01           # single authority (no Secondary —
@@ -19,14 +20,6 @@ dns_forwarders:                        # everything else goes UP to the
   - 192.168.216.41                     # case.edu ourselves
 dns_dnssec_enabled: false              # no DS acceptance possible for
                                        # an internal-only zone
-
-# Live zone records — inventory-driven (source of truth for the API
-# bootstrap; mirrors dns/zones/cops-infra.zone with real addresses).
-dns_zone_a_records:
-  dns01:    "{{ hostvars['dns01']['ansible_host'] }}"
-  ca:       "{{ hostvars['ca01']['ansible_host'] }}"   # RR->ca01 only (single CA)
-  ca01:     "{{ hostvars['ca01']['ansible_host'] }}"
-  pki-db01: "{{ hostvars['pki-db01']['ansible_host'] }}"
 
 # Per-node admin tokens (same per-host vault convention as etcd/pg
 # leaves) — bootstrap writes the API-minted token back into escrow.

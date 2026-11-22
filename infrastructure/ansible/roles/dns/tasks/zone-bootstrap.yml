@@ -232,6 +232,62 @@
     - item is failed
     - "'already exists' not in ((item.json | default({})).errorMessage | default(''))"
 
+- name: Primary — create extra split-horizon zones (e.g. cops.case.edu)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ dns_admin_port }}/api/zones/create"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      token: "{{ _api_token }}"
+      zone: "{{ item.name }}"
+      type: Primary
+    status_code: 200
+    return_content: true
+  register: _xzone_create
+  changed_when: _xzone_create.json.status | default('') == 'ok'
+  failed_when: >-
+    (_xzone_create.json.status | default('')) != 'ok' and
+    'already exists' not in (_xzone_create.json.errorMessage | default(''))
+  no_log: true
+  loop: "{{ dns_internal_zones | default([]) }}"
+  when: inventory_hostname == dns_zone_primary_host
+
+- name: Primary — add records in extra split-horizon zones
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ dns_admin_port }}/api/zones/records/add"
+    method: POST
+    body_format: form-urlencoded
+    body: >-
+      {{ {'token': _api_token,
+          'zone': item.0.name,
+          'domain': (item.1.owner ~ '.' ~ item.0.name)
+                    if item.1.owner != '@' else item.0.name,
+          'type': item.1.type,
+          'ttl': item.1.ttl | default(dns_record_ttl)}
+         | combine({_rr_param[item.1.type]: item.1.rdata}) }}
+    status_code: 200
+    return_content: true
+  register: _xrec_add
+  changed_when: false
+  ignore_errors: true
+  no_log: true
+  vars:
+    _rr_param: {A: ipAddress, CNAME: cname}
+  loop: "{{ dns_internal_zones | default([]) | subelements('records') }}"
+  when: inventory_hostname == dns_zone_primary_host
+
+- name: Primary — fail on any real extra-zone record-add failure
+  ansible.builtin.fail:
+    msg: >-
+      Extra-zone record add failed for {{ item.item.0.name }}
+      {{ item.item.1.owner }}: {{ (item.json | default({})).errorMessage
+        | default(item.msg) }}
+  loop: "{{ _xrec_add.results | default([]) }}"
+  when:
+    - inventory_hostname == dns_zone_primary_host
+    - item is failed
+    - "'already exists' not in ((item.json | default({})).errorMessage | default(''))"
+
 - name: Primary — add NS record for every dns host
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ dns_admin_port }}/api/zones/records/add"

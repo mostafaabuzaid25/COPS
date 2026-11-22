@@ -1,0 +1,15 @@
+---
+# dns_relay — unbound forwarder/mirror that exposes the internal trusted
+# zone on a host that cannot reach dns01. Internal records are LOCAL
+# MIRRORS rendered from the shared model (dns_zone_a_records +
+# dns_internal_zones in group_vars) — dns01 remains the source of truth.
+dns_relay_enabled: true
+dns_relay_listen: []            # required — addresses zone clients use
+dns_relay_allow_nets:
+  - 127.0.0.0/8
+  - 192.168.0.0/16
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+dns_relay_upstreams: []         # required — institutional DNS for non-internal names
+dns_relay_ttl: 300
+dns_relay_conf: /etc/unbound/unbound.conf.d/cops-internal-relay.conf
