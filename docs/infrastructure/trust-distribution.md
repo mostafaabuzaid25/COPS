@@ -92,3 +92,19 @@ Verified: `cops.case.edu` → `192.168.216.44`,
 issuer `COPS Infrastructure Issuing CA` on cops-mgm1/mgm3; mgm2 verifies
 identically via `ca.infra.cops.case.edu` (its `.216.44` ARP is a
 separate fabric fault, not a DNS/trust issue).
+
+## Public vhost re-cert (2026-11-22)
+
+`cops-public.conf` (`129.22.101.136:443`, `ServerName cops.case.edu`)
+now serves `/etc/cops/ssl/cops.case.edu.internal.{crt,key}` — the new
+leaf+intermediate fullchain — replacing the old `COPS Root CA`-signed
+leaf. Old files remain in `/etc/cops/ssl/` untouched: rollback = revert
+the two `SSLCertificate*` lines + `systemctl reload apache2`.
+
+Effect: any client that imports the pinned COPS Root CA (new hierarchy)
+gets trusted `https://cops.case.edu` on **both** paths — public
+`.136` (institutional/VPN) and internal `.216` (dns01 split-horizon).
+Clients trusting only the OLD root no longer verify the public vhost.
+The old root material (`/var/lib/cops-pki`) was not found on cops/hpcmgmt1/
+lab4t — its signing key may be unrecoverable; the old leaf (exp Sep 2027)
+cannot be re-issued if so.
