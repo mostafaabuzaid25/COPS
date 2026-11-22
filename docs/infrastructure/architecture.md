@@ -126,30 +126,30 @@ client (step/acme.sh/certbot) ──ACME──► https://ca.cops.case.edu/acme/
 - TLS-ALPN-01: `:443` reachability to the requester — used where HTTP-01
   is undesirable (e.g. on the CA LB itself).
 
-## 7. Failure-domain design (two physical hosts today)
+## 7. Failure-domain design — deployed: single instance per tier
 
-| Component | Instances | Placement rule | Residual risk |
+| Component | Instances | Placement | Residual risk |
 | --- | --- | --- | --- |
-| step-ca | ca01, ca02 | one per Proxmox host (mgm1, mgm2); Proxmox HA restarts a lost CT on a survivor | Host loss removes one CA — DNS RR clients retry the surviving A record |
-| pki-lb | *(not deployed)* | — | Superseded: Proxmox HA CT failover + DNS round-robin; keepalived/HAProxy design retained below as an alternative |
-| Patroni+PG | db01, db02, db03 | db01→mgm1, db02→mgm2, **db03→third fault domain (`cops-ai` or a small VM/CT elsewhere; an etcd witness is acceptable only if a full member is not)** | Two hosts cannot give three independent domains — honest limitation |
-| etcd (DCS) | 3 | co-located on db nodes | quorum survives 1 member loss |
-| Technitium (Option A) | dns01, dns02 | one per host | Option B needs none |
+| step-ca | ca01 | cops-mgm1; Proxmox HA restarts the CT on a survivor | mgm1 loss → CA down until CT relaunch (~minutes) |
+| Patroni+PG+etcd | pki-db01 (single member) | cops-mgm1 | **no DB quorum/HA** — mgm1 loss takes the whole stack; DB restore depends on backups |
+| Technitium | dns01 | cops-mgm1 | resolver loss → mgmt-LAN resolution down until CT relaunch |
+| pki-lb | *(removed)* | — | CTs destroyed; keepalived/HAProxy retained as documented alternative (§9) |
 | Prometheus | 1 (+federation optional) | anywhere | Alerting gap ≠ issuance gap |
 
-Deployed decision (operator): **no dedicated LB tier** — availability is
-Proxmox HA (`ha-manager`, all seven infra CTs enrolled and `started`)
-for node-loss recovery, plus `ca.infra.cops.case.edu` DNS round-robin
-(two A records, TTL 60 s) for endpoint selection. ACME clients retry the
-surviving address naturally; both CAs share one issuing identity and one
-PostgreSQL state store, so either endpoint is equivalent. The VRRP/HAProxy
-option below remains documented should a single-IP endpoint ever be
-required (e.g. a client that cannot follow DNS RR or cert-pinning rules
-that demand one address).
+Deployed decision (operator, 2026-11-22): **one container per tier.**
+Redundant pairs (dns02, ca02, pki-db02/03) and the unused LB CTs were
+destroyed. Proxmox `ha-manager` (all three CTs enrolled, `started`) is
+the sole availability mechanism. Patroni runs `synchronous_mode: false`
+single-member; etcd runs a single-member cluster. The multi-member
+design below remains documented should HA requirements change — the
+roles stay group-driven and re-scale to N members automatically.
 
 ## 8. Database design
 
-- PostgreSQL 16 + Patroni 3.x + etcd 3.5 (3-node DCS on the DB members).
+- PostgreSQL 17 + Patroni 4.x + etcd 3.5 — **deployed as a single member**
+  (operator decision). The 3-member design remains the documented target
+  for HA; the role re-renders correctly for N members from the
+  `pki_db` inventory group.
 - step-ca `db.type: postgresql`. The CA needs only its small
   cert-metadata DB (`step` tables); the DCS leader is the single writer.
 - **Reconnect strategy:** each CA node runs a loopback HAProxy sidecar
