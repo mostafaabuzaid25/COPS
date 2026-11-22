@@ -1,7 +1,8 @@
 # Private typed database transport. Errors never fall back to local SQLite.
 COPS_DATA_MAX_REQUEST_BYTES <- 256L * 1024L
 COPS_DATA_MAX_RESPONSE_BYTES <- 1024L * 1024L
-COPS_DATA_OPERATIONS <- c("inventory.row.read", "inventory.row.save")
+COPS_DATA_OPERATIONS <- c("inventory.row.read", "inventory.row.save",
+                          "inventory.row.remove")
 
 cops_data_enabled <- function() {
   value <- cops_site()$data_service_url
@@ -84,4 +85,34 @@ cops_data_inventory_save <- function(args, session_token) {
   result <- cops_data_request("inventory.row.save", args, session_token)
   if (isTRUE(result$ok)) return(result$data)
   list(ok = FALSE, error = result$error$message, error_code = result$error$code)
+}
+
+cops_data_inventory_remove <- function(args, session_token) {
+  result <- cops_data_request("inventory.row.remove", args, session_token)
+  if (isTRUE(result$ok)) return(result$data)
+  list(ok = FALSE, error = result$error$message, error_code = result$error$code)
+}
+
+# Transport seam for the canonical inventory writers: when the data service
+# is configured the typed remote operation carries the caller's session token
+# for fresh server-side authorization; otherwise the local mutation runs.
+# Server-injected fields (actor/op/live_keys/live_hosts) are never sent, and a
+# remote failure reports ok=FALSE — it never falls back to a local write.
+COPS_DATA_SERVER_FIELDS <- c("actor", "op", "live_keys", "live_hosts")
+
+cops_inventory_mutate_routed <- function(path, args, session_token) {
+  if (!cops_data_enabled())
+    return(do.call(cops_inventory_mutate_asset, c(list(path = path), args)))
+  remote <- args[setdiff(names(args), COPS_DATA_SERVER_FIELDS)]
+  if (isTRUE(remote$remove)) {
+    remote$remove <- NULL
+    return(cops_data_inventory_remove(remote, session_token))
+  }
+  cops_data_inventory_save(remote, session_token)
+}
+
+cops_inventory_row_routed <- function(hostname, session_token) {
+  if (cops_data_enabled())
+    return(cops_data_inventory_row(hostname, session_token))
+  cops_inventory_row_by_hostname(hostname)
 }

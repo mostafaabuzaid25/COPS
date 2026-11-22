@@ -73,6 +73,20 @@ stopifnot(request("inventory.row.save", args)$status == 409L)
 overlap <- args; overlap$expected <- NULL; overlap$row$rack <- "KH01"; overlap$row$ru <- "12"
 stopifnot(request("inventory.row.save", overlap)$status == 409L,
           request()$body$data$rack == "KH09")
+# Removal is a separate typed operation with fresh authorization: a viewer
+# is denied, the admin delete commits in the canonical store, and a later
+# read of the same hostname returns no row.
+stopifnot(request("inventory.row.remove", list(hostname = "domain2"),
+                  role = "viewer")$status == 403L)
+removed <- request("inventory.row.remove", list(hostname = "domain2"))
+stopifnot(removed$status == 200L, isTRUE(removed$body$ok),
+          tail(auth_calls, 1L)[[1L]] == "*")
+gone <- request(args = list(hostname = "domain2"))
+stopifnot(gone$status == 200L, is.null(gone$body$data))
+for (key in c("row", "remove", "actor", "path", "op", "sql")) {
+  forged <- list(hostname = "domain1"); forged[[key]] <- "forged"
+  stopifnot(request("inventory.row.remove", forged)$status == 400L)
+}
 for (key in c("actor", "path", "op", "remove", "live_keys", "live_hosts", "sql")) {
   forged <- args; forged[[key]] <- "forged"
   stopifnot(request("inventory.row.save", forged)$status == 400L)

@@ -122,6 +122,16 @@ class DomainProcessTests(unittest.TestCase):
                              [('KH09', 30, 2)])
         self.assertIn('isolated-node,KH09,30,2', (self.owner / 'racks.csv').read_text())
         self.assertEqual(list(self.core.glob('*.sqlite*')), [])
+        denied_remove = self.call('inventory.row.remove', {'hostname': 'isolated-node'},
+                                  session='fixture-reader')
+        self.assertFalse(denied_remove['ok'])
+        removed = self.call('inventory.row.remove', {'hostname': 'isolated-node'})
+        self.assertTrue(removed['ok'], removed)
+        self.assertIsNone(
+            self.call('inventory.row.read', {'hostname': 'isolated-node'})['data'])
+        with sqlite3.connect(self.owner / 'registry.sqlite') as connection:
+            self.assertEqual(connection.execute(
+                'SELECT count(*) FROM rack_placements').fetchall(), [(0,)])
         with sqlite3.connect(self.owner / 'runtime.sqlite') as connection:
             connection.execute("UPDATE auth_sessions SET status='REVOKED' WHERE username='ops'")
         revoked = self.call('inventory.row.read', {'hostname': 'isolated-node'})

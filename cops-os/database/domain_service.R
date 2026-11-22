@@ -67,7 +67,8 @@ cops_data_domain_app <- function(service_token, inventory_path, authorize) {
       id <- payload$request_id
       operation <- payload$operation
       if (!scalar(operation, 64L, FALSE) ||
-          !operation %in% c("inventory.row.read", "inventory.row.save")) return(bad())
+          !operation %in% c("inventory.row.read", "inventory.row.save",
+                            "inventory.row.remove")) return(bad())
       args <- payload$args
       if (!object(args)) return(bad())
       capability <- if (operation == "inventory.row.read") "inventory:view" else "*"
@@ -84,31 +85,50 @@ cops_data_domain_app <- function(service_token, inventory_path, authorize) {
         row <- cops_inventory_row_by_hostname(args$hostname)
         return(response(200L, row, request_id = id))
       }
-      allowed <- c("asset_id", "hostname", "bmc_ip", "row", "expected", "expected_fields",
-                   "live_bound", "must_create", "inherit_blank", "missing_conflict",
-                   "strict_bmc", "create_infra")
-      if (any(!names(args) %in% allowed) || !object(args$row) ||
-          !any(vapply(args[intersect(names(args), c("asset_id", "hostname", "bmc_ip"))],
-                      function(x) scalar(x, 255L, FALSE), logical(1)))) return(bad())
-      fields <- COPS_INVENTORY_FILE_COLUMNS
-      maps <- intersect(c("row", "expected"), names(args))
-      for (key in maps) {
-        if (!is.null(args[[key]]) && (!object(args[[key]]) ||
-            any(!names(args[[key]]) %in% fields) ||
-            !all(vapply(args[[key]], scalar, logical(1))))) return(bad())
-      }
-      for (key in intersect(c("asset_id", "hostname", "bmc_ip"), names(args)))
-        if (!scalar(args[[key]], 255L)) return(bad())
-      for (key in intersect(c("live_bound", "must_create", "missing_conflict", "strict_bmc", "create_infra"), names(args)))
-        if (!is.logical(args[[key]]) || length(args[[key]]) != 1L || is.na(args[[key]])) return(bad())
-      for (key in intersect(c("expected_fields", "inherit_blank"), names(args))) {
-        values <- unlist(args[[key]], use.names = FALSE)
-        if (!is.character(values) || anyNA(values) || any(!values %in% fields)) return(bad())
-        args[[key]] <- values
+      if (operation == "inventory.row.remove") {
+        if (any(!names(args) %in% c("asset_id", "hostname", "expected", "expected_fields"))) return(bad())
+        ids <- intersect(c("asset_id", "hostname"), names(args))
+        if (!length(ids) || !all(vapply(args[ids], function(x) scalar(x, 255L, FALSE), logical(1)))) return(bad())
+        fields <- COPS_INVENTORY_FILE_COLUMNS
+        for (key in intersect(c("expected", "expected_fields"), names(args))) {
+          if (key == "expected" && !is.null(args$expected) &&
+              (!object(args$expected) || any(!names(args$expected) %in% fields) ||
+               !all(vapply(args$expected, scalar, logical(1))))) return(bad())
+          if (key == "expected_fields" && !is.null(args$expected_fields)) {
+            values <- unlist(args$expected_fields, use.names = FALSE)
+            if (!is.character(values) || anyNA(values) || any(!values %in% fields)) return(bad())
+            args$expected_fields <- values
+          }
+        }
+        args$remove <- TRUE
+      } else {
+        allowed <- c("asset_id", "hostname", "bmc_ip", "row", "expected", "expected_fields",
+                     "live_bound", "must_create", "inherit_blank", "missing_conflict",
+                     "strict_bmc", "create_infra")
+        if (any(!names(args) %in% allowed) || !object(args$row) ||
+            !any(vapply(args[intersect(names(args), c("asset_id", "hostname", "bmc_ip"))],
+                        function(x) scalar(x, 255L, FALSE), logical(1)))) return(bad())
+        fields <- COPS_INVENTORY_FILE_COLUMNS
+        maps <- intersect(c("row", "expected"), names(args))
+        for (key in maps) {
+          if (!is.null(args[[key]]) && (!object(args[[key]]) ||
+              any(!names(args[[key]]) %in% fields) ||
+              !all(vapply(args[[key]], scalar, logical(1))))) return(bad())
+        }
+        for (key in intersect(c("asset_id", "hostname", "bmc_ip"), names(args)))
+          if (!scalar(args[[key]], 255L)) return(bad())
+        for (key in intersect(c("live_bound", "must_create", "missing_conflict", "strict_bmc", "create_infra"), names(args)))
+          if (!is.logical(args[[key]]) || length(args[[key]]) != 1L || is.na(args[[key]])) return(bad())
+        for (key in intersect(c("expected_fields", "inherit_blank"), names(args))) {
+          values <- unlist(args[[key]], use.names = FALSE)
+          if (!is.character(values) || anyNA(values) || any(!values %in% fields)) return(bad())
+          args[[key]] <- values
+        }
       }
       args$path <- inventory_path
       args$actor <- auth$actor
-      args$op <- "inventory_row_save"
+      args$op <- if (identical(operation, "inventory.row.remove"))
+        "inventory_row_delete" else "inventory_row_save"
       args$live_keys <- cops_inventory_live_keys()
       args$live_hosts <- cops_inventory_live_hosts()
       result <- do.call(cops_inventory_mutate_asset, args)
