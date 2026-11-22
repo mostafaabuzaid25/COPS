@@ -78,9 +78,8 @@ step_ca_install_secrets: true
 
 # ---- loopback DB sidecar (architecture.md §8) ---------------------------
 step_ca_db_sidecar: true
-db01_address: "{{ hostvars['pki-db01']['ansible_host'] | default('192.0.2.31') }}"
-db02_address: "{{ hostvars['pki-db02']['ansible_host'] | default('192.0.2.32') }}"
-db03_address: "{{ hostvars['pki-db03']['ansible_host'] | default('192.0.2.33') }}"
+# Sidecar backends render from groups['pki_db'] — scales with however
+# many DB members the inventory declares.
 
 # Patroni REST auth — the sidecar's /primary probe needs Basic creds;
 # same values the pki_db role configures (vault-sourced).

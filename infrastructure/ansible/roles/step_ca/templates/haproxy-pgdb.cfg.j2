@@ -34,6 +34,6 @@ backend be_pgdb_leader
     http-check send meth GET uri /primary hdr Authorization "Basic {{ (patroni_api_user ~ ':' ~ patroni_api_password) | b64encode }}"
     http-check expect status 200
     default-server inter 2s fall 2 rise 1
-    server db01 {{ db01_address }}:5432 check port 8008
-    server db02 {{ db02_address }}:5432 check port 8008
-    server db03 {{ db03_address }}:5432 check port 8008
+{% for h in groups['pki_db'] | default([]) | sort %}
+    server {{ hostvars[h].inventory_hostname | default(h) }} {{ hostvars[h]['ansible_host'] }}:5432 check port 8008
+{% endfor %}
