@@ -1197,10 +1197,13 @@ cops_agent_heartbeat <- function(payload) {
              error = function(e) NA_integer_)
   } else NA_integer_
   if (is.na(hb) || hb < 30L) hb <- 300L
+  edge_adv <- if (exists("cops_agent_edge_advertisement", mode = "function"))
+    cops_agent_edge_advertisement() else NULL
   list(ok = TRUE, data = list(
     asset_id = asset_id, status = status,
     desired_state = desired,
-    heartbeat_sec = hb))
+    heartbeat_sec = hb,
+    edge = edge_adv))
 }
 
 #' Drain the edge heartbeat queue.  cops-api applies hot-path heartbeats

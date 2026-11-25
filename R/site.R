@@ -104,6 +104,11 @@ COPS_SITE_DEFAULTS <- list(
   # Edge listener (agent enrollment/pip index) advertised to nodes; the private
   # cluster domain appended to host entries/SANs.
   mgmt_edge = "",
+  # Client-facing edge IP inventory for Proxmox migration/frontend failover.
+  # Comma/space-separated scalar in flat site.yml; the logical management
+  # name remains the TLS identity and these addresses are only connect
+  # candidates for measured per-request pinning.
+  agent_edge_ips = "",
   # "1" re-opens plaintext public bootstrap (CA + install.sh) on the agent
   # edge — same flag bin/cops-api reads; default off (hardened edge).
   agent_edge_allow_http = "",
@@ -298,6 +303,7 @@ cops_site_env <- function() {
     service_principals_file = Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", ""),
     service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),
     mgmt_edge = Sys.getenv("COPS_MGMT_EDGE", Sys.getenv("COPS_AGENT_EDGE", "")),
+    agent_edge_ips = Sys.getenv("COPS_AGENT_EDGE_IPS", ""),
     mgmt_priv_domain = Sys.getenv("COPS_MGMT_PRIV_DOMAIN", ""),
     mgmt_ip = Sys.getenv("COPS_MGMT_IP", ""),
     snmp_creds_file = Sys.getenv("COPS_SNMP_CREDS_FILE", ""),
@@ -481,6 +487,58 @@ cops_mgmt_edge <- function() {
   if (nzchar(site_edge) && !cops_edge_is_wildcard(site_edge))
     return(sub("/+$", "", site_edge))
   ""
+}
+
+#' Measured client-facing edge IP inventory for agent failover.  The
+#' logical management name is the durable identity; these addresses are
+#' connect candidates only.  Explicit site/env inventory is authoritative
+#' first because a Proxmox frontend/VIP or second fabric address may not be
+#' local to the management container at all.
+cops_agent_edge_ips <- function() {
+  site <- cops_site()
+  vals <- character()
+  add <- function(x) {
+    x <- trimws(as.character(x %||% ""))
+    x <- x[grepl("^\\d+\\.\\d+\\.\\d+\\.\\d+$", x)]
+    x <- x[!x %in% c("0.0.0.0", "255.255.255.255")]
+    for (ip in x) if (!ip %in% vals) vals <<- c(vals, ip)
+    invisible(vals)
+  }
+  split_ips <- function(x) unlist(strsplit(as.character(x %||% ""), "[,\\s]+"))
+  add(split_ips(site$agent_edge_ips))
+  add(split_ips(Sys.getenv("COPS_AGENT_EDGE_IPS", "")))
+  add(site$mgmt_ip)
+  host <- sub(":.*$", "", sub("^[a-z]+://", "", sub("/+$", "",
+    as.character(site$mgmt_edge %||% ""))))
+  add(host)
+  env_host <- sub(":.*$", "", sub("^[a-z]+://", "", sub("/+$", "",
+    Sys.getenv("COPS_MGMT_EDGE", ""))))
+  add(env_host)
+  add(site$fnd)
+  local <- tryCatch(strsplit(system2("hostname", "-I", stdout = TRUE,
+    stderr = FALSE), "\\s+")[[1L]], error = function(e) character())
+  add(local)
+  vals
+}
+
+#' Canonical management-edge metadata sent in authenticated heartbeat
+#' replies.  Agents may adopt `url` only after the CA/mTLS-verified beat;
+#' `ips` seed measured failover pins and never relax TLS verification.
+cops_agent_edge_advertisement <- function() {
+  site <- cops_site()
+  edge <- cops_mgmt_edge()
+  port <- cops_edge_port(edge)
+  if (!nzchar(port)) port <- cops_edge_port(site$mgmt_edge %||% "")
+  if (!nzchar(port)) port <- "3836"
+  mgmt <- as.character(site$mgmt %||% "copsmgmt")
+  if (!nzchar(mgmt)) mgmt <- "copsmgmt"
+  ips <- cops_agent_edge_ips()
+  list(
+    url = sprintf("https://%s:%s", mgmt, port),
+    name = mgmt,
+    domain = as.character(site$mgmt_priv_domain %||% ""),
+    ip = if (length(ips)) ips[[1L]] else "",
+    ips = as.list(ips))
 }
 
 # Eagerly resolve once so COPS_SITE exists for direct readers/tests; this is

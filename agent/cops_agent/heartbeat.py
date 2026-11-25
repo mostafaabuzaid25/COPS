@@ -82,6 +82,72 @@ def _persist_server(cfg, url):
     _persist_cfg_key(cfg, "server", url)
 
 
+def _canonical_edge_url(url):
+    """Validate a server-advised canonical edge URL (https://name[:port])."""
+    url = str(url or "").strip().rstrip("/")
+    if not url.startswith("https://"):
+        return ""
+    hostport = url[len("https://"):]
+    if not hostport or "/" in hostport or "@" in hostport \
+            or hostport.startswith("["):
+        return ""
+    host, sep, port = hostport.rpartition(":")
+    if sep:
+        if not port.isdigit():
+            return ""
+    else:
+        host, port = hostport, "443"
+    if not host or _IP4_RE.match(host) or not re.match(
+            r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$", host):
+        return ""
+    if not (1 <= int(port) <= 65535):
+        return ""
+    return "https://%s:%s" % (host, port)
+
+
+def _apply_edge_advertisement(cfg, reply):
+    """Adopt verified management-edge metadata from a heartbeat reply.
+
+    The reply travels over the CA/mTLS-verified management channel, so it is
+    a trusted control-plane instruction.  It solves the legacy-IP migration
+    trap: older agents can be configured with ``server: https://<ip>:3836``
+    and therefore never benefit from DNS/canonical-name failover.  After one
+    verified beat they move onto the durable management name while keeping a
+    measured IP pin and a failover candidate inventory.  Certificate
+    verification still runs on the logical URL hostname for every request.
+    """
+    data = reply.get("data") if isinstance(reply, dict) else None
+    if not isinstance(data, dict):
+        data = {}
+    edge = data.get("edge") or (reply.get("edge") if isinstance(reply, dict) else None)
+    if not isinstance(edge, dict):
+        return
+    ips = []
+    raw_ips = edge.get("ips")
+    if isinstance(raw_ips, str):
+        raw_ips = re.split(r"[,\s]+", raw_ips)
+    if not isinstance(raw_ips, (list, tuple)):
+        raw_ips = [edge.get("ip") or ""]
+    # The pin that just carried a successful heartbeat is the most recently
+    # proven candidate and therefore ranks first; server-advised candidates
+    # follow as failover inventory.
+    for item in [getattr(cfg, "edge_ip", "")] + list(raw_ips):
+        item = str(item or "").strip()
+        if _IP4_RE.match(item) and item not in ips:
+            ips.append(item)
+    current = [str(x) for x in (getattr(cfg, "edge_ips", []) or [])]
+    if ips and ips != current:
+        cfg.edge_ips = ips
+        _persist_cfg_key(cfg, "edge_ips", ",".join(ips))
+    canonical = _canonical_edge_url(edge.get("url"))
+    if canonical and canonical != (getattr(cfg, "server", "") or "").rstrip("/"):
+        old = getattr(cfg, "server", "")
+        cfg.server = canonical
+        _persist_server(cfg, canonical)
+        sys.stderr.write("heartbeat canonicalized management edge %s -> %s\n"
+                         % (old or "(unset)", canonical))
+
+
 _HOSTS_TAG = "# cops-agent"
 _IP4_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 
@@ -395,6 +461,11 @@ class HeartbeatLoop(object):
                         "heartbeat recovered via repo edge %s\n" % alt)
                     self.cfg.server = alt
                     _persist_server(self.cfg, alt)
+        if reply:
+            try:
+                _apply_edge_advertisement(self.cfg, reply)
+            except Exception as e:
+                sys.stderr.write("edge advertisement ignored: %s\n" % e)
         # The beat just re-proved the management path — keep the DNS-less
         # /etc/hosts pin in step: append when the edge name cannot resolve
         # at all, re-point when the proven edge address moved.  Never

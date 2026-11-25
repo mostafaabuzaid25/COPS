@@ -19,6 +19,7 @@ JSON is also accepted so configuration-management can emit either.
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -332,6 +333,21 @@ class AgentConfig(object):
         # Prevents multi-fabric DNS rotation from stranding the agent.
         self.edge_ip = str(pick(["COPS_AGENT_EDGE_IP"], ["edge_ip"], "")
                            or "")
+        # Failover candidate inventory learned from install/configuration
+        # and refined by verified heartbeat replies.  Values may be a JSON
+        # list or a comma/space-separated scalar in the flat agent.yml
+        # format; invalid/non-IPv4 entries are ignored because they cannot
+        # be used as a per-request connect pin.
+        raw_edge_ips = pick(["COPS_AGENT_EDGE_IPS"], ["edge_ips"], "")
+        if isinstance(raw_edge_ips, (list, tuple)):
+            edge_ip_items = [str(v) for v in raw_edge_ips]
+        else:
+            edge_ip_items = re.split(r"[,\s]+", str(raw_edge_ips or ""))
+        self.edge_ips = []
+        for item in [self.edge_ip] + edge_ip_items:
+            item = str(item or "").strip()
+            if re.match(r"^\d+\.\d+\.\d+\.\d+$", item)                     and item not in self.edge_ips:
+                self.edge_ips.append(item)
         try:
             self.storage_min_tb = float(
                 pick(["COPS_STORAGE_PROFILE_MIN_TB"],
@@ -506,9 +522,13 @@ class AgentConfig(object):
             host = host.strip("[]")
         ips = resolve_host(host) if host else []
         mgmt_ip = ips[0] if ips else (host if _is_ip(host) else "")
+        candidates = list(ips)
+        for item in getattr(self, "edge_ips", []) or []:
+            if item and item not in candidates:
+                candidates.append(item)
         facts = route_facts(
             mgmt_ip, mgmt_hostname=host,
-            port=port, prefer_ip=self.edge_ip, extra_ips=ips,
+            port=port, prefer_ip=self.edge_ip, extra_ips=candidates,
             avoid_ips=avoid_ips)
         self.network_facts = facts
         # A freshly-proven path supersedes a stale pin — the heartbeat

@@ -53,6 +53,7 @@ collector_command: /opt/COPS/bin/cops-collect
 ssh_timeout: 180
 mgmt_edge: https://192.168.223.215:3836
 mgmt_ip: 192.168.223.215
+agent_edge_ips: "192.168.216.44,192.168.207.215,192.168.223.215"
 mgmt_priv_domain: priv.cwru.edu
 node_hosts_file: /opt/COPS/config/node_hosts.json
 cluster_prefix_map:
