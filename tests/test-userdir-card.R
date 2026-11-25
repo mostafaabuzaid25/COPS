@@ -117,8 +117,13 @@ testServer(cops_user_dir_server, args = list(
   expect(as.integer(profile()$user$reputation_credit) == 83L,
          "refresh edge re-fetches the profile (post-action card is fresh)")
   body <- paste(as.character(output$userdir_modal_body), collapse = "")
-  expect(grepl("<b>83</b>", body, fixed = TRUE),
-         "re-rendered card carries the updated credit value")
+  # Simple-card contract: identity only — credit standing never renders.
+  expect(!grepl("<b>83</b>", body, fixed = TRUE) &&
+           !grepl("Reputation Credit", body, fixed = TRUE),
+         "card renders no credit standing")
+  expect(grepl("University email", body, fixed = TRUE) &&
+           grepl("Unix groups", body, fixed = TRUE),
+         "card carries user + groups + email")
 
   # 3. Preview binds the profile + exact selection it rendered.
   session$setInputs(userdir_tpl = "user_orientation",
