@@ -2600,3 +2600,43 @@ Historical changelog/review documents can describe older SSH-era designs and sho
 - All work used main and isolated fixtures. No production deployment/restart or
   commit/push. Source and evidence paths are listed in the review; ownership
   released. Existing live certificate/login limits were not changed.
+
+## 2026-11-25 — HA edge + table accessibility publication to Core CT 100
+
+- Operator approved a read-only Proxmox check and production deployment.
+  Read-only cluster facts: three Proxmox nodes online/quorate; CT 100
+  `cops-core` is running on `cops-mgm2` under HA state `started`; CTs 110
+  and 160 are also HA-started on mgm2, CT 140 runs on mgm3. No migration,
+  HA, node or container configuration was changed.
+- Deployed seven scoped runtime files from clean `main` revision
+  `fd9990b6ff891d25eec8316a3bba5f32a475f351` through the existing
+  cops-mgm2 → `pct push` → CT 100 `/opt/COPS` path: `R/site.R`,
+  `R/agent_store.R`, `R/node_ui.R`, `R/agent_ui.R`, `www/cops-shell.js`,
+  `www/styles.css`, `bin/cops-api`. 7/7 sha256 values matched after
+  extraction.  Production `config/site.yml` was intentionally not copied
+  because it carries deployment-specific mail/AI values.
+- Rollback: CT 100
+  `/var/backups/cops-docpub/cops-ha-ui-fd9990b6ff89-20261125T201702Z/`
+  contains `previous.tar`, before/after manifests and `receipt.json`.
+  Temporary host/container payload files were removed; backup retained.
+- Restarted only `cops-api.service` (20:17:55 UTC) and then only
+  `cops-app.service` (20:18:06 UTC).  All four checked services
+  (`cops-api`, `cops-app`, `cops-refresh`, `cops-websockify`) were active
+  afterward.  cops-api startup regenerated the stale edge certificate:
+  missing SANs `192.168.216.44` and `192.168.223.215` were added, legacy
+  wildcard `0.0.0.0` is gone, and openssl verification with the public
+  Agent CA plus `-servername cops-mgmt` returned `Verify return code: 0`
+  through both `192.168.216.44:3836` and `192.168.223.215:3836`.
+- Bounded public smoke used the public leaf as a pinned trust anchor
+  because this development host does not trust the private COPS Root CA:
+  `https://cops.case.edu/` 200; served `styles.css` and `cops-shell.js`
+  sha256 exactly match deployed source; anonymous `/api/v1/assets` is a
+  correct 401; `/websocket/` returns HTTP 101 with a valid
+  `Sec-WebSocket-Accept`.  No TLS bypass, credential use, state-changing
+  click, load test, or production write was performed.
+- Authenticated production browser workflows remain NOT VERIFIED: no
+  existing authorized production browser session/credentials were
+  available.  Agent package publication/rollout was not part of this
+  activation; the management edge and UI are live, while agents receive
+  canonicalization/failover behavior only through a separately released
+  and operator-dispatched agent update.

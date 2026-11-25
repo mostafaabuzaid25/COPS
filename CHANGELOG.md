@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.5 — verified edge failover and canonical management endpoint
+
+- `cops-agent`/`cops-updater` 1.3.5 carries the verified-heartbeat
+  canonicalization and measured failover work: enrolled agents may move a
+  legacy IP-literal `server:` onto the logical management endpoint only
+  after a CA/mTLS-verified heartbeat; server-advertised edge candidates
+  persist for reconnects; heartbeat and telemetry pushes retry measured
+  alternate edge addresses without relaxing TLS verification.  Plaintext
+  enrollment-pending beats cannot rewrite the durable endpoint or failover
+  inventory.
+
 ### Installer resets stale enrollment on manual install
 
 - `packaging/agent-repo/install.sh` now verifies "already enrolled"
