@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -1316,6 +1317,24 @@ class EdgeCertificateLifecycleTests(unittest.TestCase):
                 "0.0.0.0", edge_srv))
             self.assertFalse([x for x in os.listdir(tmp)
                               if ".new." in x or ".csr." in x])
+
+
+    def test_edge_inventory_follows_canonical_dns_migration_addresses(self):
+        def fake_getaddrinfo(name, port, family, socktype):
+            if name == "cops-mgmt":
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                         ("192.0.2.60", 0))]
+            return []
+
+        with mock.patch.object(cops_api, "MGMT_NAME", "cops-mgmt"), \
+                mock.patch.object(cops_api, "MGMT_PRIV_DOMAIN", ""), \
+                mock.patch.object(cops_api.socket, "getaddrinfo",
+                                  side_effect=fake_getaddrinfo), \
+                mock.patch.dict(os.environ, {
+                    "COPS_MGMT_EDGE": "", "COPS_AGENT_EDGE_IPS": "",
+                    "COPS_AGENT_EDGE_SAN": "",
+                    "COPS_AGENT_EDGE_INVENTORY_TTL": "0"}):
+            self.assertIn("192.0.2.60", cops_api._edge_ip_inventory())
 
 
 class UpdaterRoleTests(unittest.TestCase):

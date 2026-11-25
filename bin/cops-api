@@ -99,6 +99,10 @@ Environment:
     COPS_AGENT_EDGE_ALLOW_HTTP  "1" re-opens plaintext for public
                             bootstrap GETs only (CA + installer) once a
                             working TLS edge exists.
+    COPS_AGENT_EDGE_CERT_REFRESH_SEC  runtime edge-SAN revalidation
+                            interval (default 60; 0 disables).
+    COPS_AGENT_EDGE_INVENTORY_TTL     cached edge IP inventory lifetime
+                            (default 30; 0 disables caching).
 """
 
 import json
@@ -2890,6 +2894,17 @@ def _edge_valid_dns(value):
     return ""
 
 
+_EDGE_IP_CACHE = {"key": None, "at": 0.0, "ips": []}
+
+
+def _edge_inventory_ttl():
+    try:
+        return max(0, int(os.environ.get(
+            "COPS_AGENT_EDGE_INVENTORY_TTL", "30")))
+    except ValueError:
+        return 30
+
+
 def _edge_ip_inventory(edge_host=""):
     """Client-facing management-edge IP inventory, in failover preference order.
 
@@ -2900,6 +2915,17 @@ def _edge_ip_inventory(edge_host=""):
     COPS_AGENT_EDGE_SAN remain operator escape hatches.
     """
     vals = []
+    ttl = _edge_inventory_ttl()
+    cache_key = (
+        edge_host, MGMT_NAME, MGMT_PRIV_DOMAIN,
+        _site_conf("agent_edge_ips", ""), os.environ.get("COPS_AGENT_EDGE_IPS", ""),
+        _site_conf("mgmt_ip", ""), _site_conf("mgmt_edge", ""),
+        os.environ.get("COPS_MGMT_EDGE", ""), _site_conf("fnd", ""),
+        os.environ.get("COPS_AGENT_EDGE_SAN", ""))
+    now = time.monotonic()
+    if (ttl and _EDGE_IP_CACHE["key"] == cache_key
+            and now - _EDGE_IP_CACHE["at"] < ttl):
+        return list(_EDGE_IP_CACHE["ips"])
 
     def add_ip(ip):
         ip = str(ip or "").strip()
@@ -2924,6 +2950,29 @@ def _edge_ip_inventory(edge_host=""):
     fnd = _site_conf("fnd", "")
     add_ip(fnd)
 
+    # Resolve the durable logical names on every inventory build.  DNS/hosts
+    # is the migration signal Proxmox/frontends already control: when a
+    # canonical management or frontend name gains an address, the runtime
+    # certificate watcher sees the grown inventory without a service restart.
+    dns_names = [MGMT_NAME]
+    if MGMT_PRIV_DOMAIN and "." not in MGMT_NAME:
+        dns_names.append("%s.%s" % (MGMT_NAME, MGMT_PRIV_DOMAIN))
+    dns_names.append(fnd)
+    for name in dns_names:
+        name = _edge_valid_dns(name)
+        if not name:
+            continue
+        try:
+            infos = socket.getaddrinfo(name, None, socket.AF_INET,
+                                       socket.SOCK_STREAM)
+        except (OSError, socket.gaierror):
+            continue
+        for info in infos:
+            try:
+                add_ip(info[4][0])
+            except (IndexError, TypeError):
+                pass
+
     # COPS_AGENT_EDGE_SAN accepts either bare DNS names or typed SAN entries;
     # typed IP entries belong to the failover inventory as well.
     for item in os.environ.get("COPS_AGENT_EDGE_SAN", "").split(","):
@@ -2939,6 +2988,8 @@ def _edge_ip_inventory(edge_host=""):
     for ip in local_ips:
         add_ip(ip)
     add_ip(edge_host)
+    if ttl:
+        _EDGE_IP_CACHE.update({"key": cache_key, "at": now, "ips": list(vals)})
     return vals
 
 

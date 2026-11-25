@@ -515,6 +515,29 @@ cops_agent_edge_ips <- function() {
     Sys.getenv("COPS_MGMT_EDGE", ""))))
   add(env_host)
   add(site$fnd)
+  # Resolve the durable logical names each time the advertisement is built.
+  # DNS/hosts is the migration signal controlled by the frontend/Proxmox
+  # deployment; do not freeze the failover inventory at install time.
+  resolve_ips <- function(name) {
+    name <- trimws(as.character(name %||% ""))
+    if (!nzchar(name) || grepl("^\\d+\\.\\d+\\.\\d+\\.\\d+$", name) ||
+        !grepl("^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$", name)) {
+      return(character())
+    }
+    out <- tryCatch(
+      system2("getent", c("ahostsv4", name), stdout = TRUE, stderr = FALSE),
+      error = function(e) character(), warning = function(w) character())
+    if (!length(out)) return(character())
+    sub("^\\s*([^\\s]+).*$", "\\1", out)
+  }
+  mgmt_name <- as.character(site$mgmt %||% "")
+  add(resolve_ips(mgmt_name))
+  domain <- as.character(site$mgmt_priv_domain %||% "")
+  if (nzchar(mgmt_name) && nzchar(domain) &&
+      !grepl(".", mgmt_name, fixed = TRUE)) {
+    add(resolve_ips(paste0(mgmt_name, ".", domain)))
+  }
+  add(resolve_ips(site$fnd))
   local <- tryCatch(strsplit(system2("hostname", "-I", stdout = TRUE,
     stderr = FALSE), "\\s+")[[1L]], error = function(e) character())
   add(local)
