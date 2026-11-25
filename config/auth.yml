@@ -70,6 +70,10 @@ default:
       preserve_individual_grants: true
       deny_banned_users: true
       deny_users_without_capabilities: true
+      # Staff-only software: users holding nothing but cluster-scoped
+      # grants (cluster:<name>:view/operate — login-node end users) are
+      # denied at login.  At least one staff capability is required.
+      deny_cluster_scoped_only: true
 
     # Root recovery security.
     root:

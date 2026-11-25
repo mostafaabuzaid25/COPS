@@ -47,18 +47,22 @@ cops_auth_init_db()
 con <- cops_auth_db(); cops_auth_db_close(con)
 cops_auth_reset_db()
 
-# Test fixtures: alice is an approved CAS user; bob is banned. Identity and
+# Test fixtures: alice is an approved CAS user; bob is banned; carol holds
+# only cluster-scoped grants (the login-node end-user shape). Identity and
 # group providers are stubbed so no real getent/id runs against the host.
-cops_server_user_exists <- function(u) u %in% c("alice", "bob", "root")
+cops_server_user_exists <- function(u) u %in% c("alice", "bob", "carol", "root")
 cops_get_server_groups <- function(u) character(0)
 original_caps <- cops_user_capabilities
 cops_user_capabilities <- function(username, groups = character(0), con = NULL) {
   if (username %in% c("alice", "bob")) return("nodes:view")
+  if (identical(username, "carol")) return(c("cluster:markov3:view",
+                                             "cluster:markov3:operate"))
   original_caps(username, groups = groups, con = con)
 }
 
 cops_user_allow("alice", actor = "test", reason = "cas fixture")
 cops_user_allow("bob", actor = "test", reason = "cas fixture")
+cops_user_allow("carol", actor = "test", reason = "cas fixture")
 con <- cops_auth_db()
 DBI::dbExecute(con, "UPDATE user_access SET state='BANNED' WHERE username='bob'")
 cops_auth_db_close(con)
@@ -217,6 +221,28 @@ expect(identical(cops_cas_complete_login("ST-113-bob", service,
                                          transport = banned_transport),
                  "Authentication failed"),
        "banned CAS user denied")
+
+# Cluster-scoped-only user denied — COPS is staff-only software; end users
+# holding nothing but cluster:<name>:view/operate grants must not enter.
+carol_transport <- function(url, ...) {
+  list(ok = TRUE, body = gsub("ALICE", "carol", cas_success_xml, fixed = TRUE))
+}
+expect(identical(cops_cas_complete_login("ST-117-carol", service,
+                                         transport = carol_transport),
+                 "Authentication failed"),
+       "cluster-scoped-only CAS user denied (staff-only software)")
+
+# cops_has_staff_capability contract.
+expect(!isTRUE(cops_has_staff_capability(character(0))),
+       "empty capability set is not staff")
+expect(!isTRUE(cops_has_staff_capability(c("cluster:markov3:view",
+                                           "cluster:pioneer:operate"))),
+       "purely cluster-scoped grants are not staff")
+expect(isTRUE(cops_has_staff_capability(c("cluster:markov3:view", "nodes:view"))),
+       "any staff capability alongside cluster grants qualifies")
+expect(isTRUE(cops_has_staff_capability("*")), "wildcard qualifies as staff")
+expect(isTRUE(cops_has_staff_capability("workload:view")),
+       "a single non-cluster capability qualifies")
 
 # Unknown Linux identity denied (require_linux_identity).
 ghost_transport <- function(url, ...) {

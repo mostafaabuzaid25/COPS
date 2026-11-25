@@ -222,6 +222,12 @@ cops_auth_login_ctx <- function(username, password, source_ip = "", user_agent =
                        source_ip = source_ip)
     return("Authentication failed")
   }
+  if (isTRUE(cops_auth_cfg("authorization", "deny_cluster_scoped_only")) &&
+      !isTRUE(cops_has_staff_capability(ctx$capabilities))) {
+    cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "cluster_scoped_only",
+                       source_ip = source_ip)
+    return("Authentication failed")
+  }
 
   # 6. Create session
   raw <- cops_session_create(u, source_ip = source_ip, user_agent = user_agent,

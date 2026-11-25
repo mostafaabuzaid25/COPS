@@ -102,6 +102,10 @@ cops_workload_server <- function(id, authenticated, session_user,
     can_notify <- function()
       session_capability_cached("reputation:incident:review") ||
       session_capability_cached("user:warning:send")
+    # Credit standing is accountability data — never fetch or render it
+    # for viewers without the profile capability, no matter which surface
+    # (leaderboard bars, violator cards) would carry the pill.
+    can_view_credit <- function() session_capability_cached("user:profile:view")
     # Cross-module focus: the violations table Notify action can push a
     # canonical user id here to open that profile in the user directory.
     userdir_focus <- shiny::reactiveVal(NULL)
@@ -244,6 +248,7 @@ cops_workload_server <- function(id, authenticated, session_user,
         # cards — keyed by network id; absent profiles render no pill.
         rep_map <- new.env(parent = emptyenv())
         rep_pill <- function(uname) {
+          if (!can_view_credit()) return(NULL)
           if (!exists("map", envir = rep_map)) return(NULL)
           m <- rep_map$map
           hit <- m[tolower(cops_or_dash(m$network_id, "")) ==
@@ -366,7 +371,7 @@ cops_workload_server <- function(id, authenticated, session_user,
                              can_reveal())
                            cops_or_dash(viol$subject, character(0))))
         subj <- subj[nzchar(subj)]
-        if (length(subj)) {
+        if (length(subj) && can_view_credit()) {
           r <- tryCatch(cops_svc_users_reputation(who(), subj),
                         error = function(e) NULL)
           if (isTRUE(r$ok)) rep_map$map <- r$data$reputation

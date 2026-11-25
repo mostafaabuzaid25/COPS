@@ -92,7 +92,12 @@ cops_auth_config_build <- function(path = cops_auth_config_path(),
         preserve_group_mappings = TRUE,
         preserve_individual_grants = TRUE,
         deny_banned_users = TRUE,
-        deny_users_without_capabilities = TRUE
+        deny_users_without_capabilities = TRUE,
+        # The application is staff-only: capabilities that are exclusively
+        # cluster-scoped (cluster:<name>:view/operate — end-user access to
+        # one cluster's nodes) do not grant entry.  At least one staff
+        # capability is required; the wildcard always qualifies.
+        deny_cluster_scoped_only = TRUE
       ),
       root = list(
         enabled = TRUE,

@@ -191,6 +191,18 @@ cops_capabilities_global_data_view <- function(capabilities) {
   ) %in% caps)
 }
 
+#' TRUE when the capability set carries at least one staff capability —
+#' the wildcard, or anything not exclusively cluster-scoped.  Cluster
+#' end users (login-node account holders) receive only
+#' cluster:<name>:view/operate grants; COPS is staff-only software and
+#' those grants alone must not admit anyone.
+cops_has_staff_capability <- function(capabilities) {
+  caps <- as.character(capabilities %||% character(0))
+  if (!length(caps)) return(FALSE)
+  if (identical(caps, "*") || "*" %in% caps) return(TRUE)
+  any(!grepl("^cluster:[A-Za-z0-9._-]+:(view|operate)$", caps, perl = TRUE))
+}
+
 cops_capabilities_include <- function(capabilities, capability) {
   caps <- as.character(capabilities %||% character(0))
   identical(caps, "*") || capability %in% caps

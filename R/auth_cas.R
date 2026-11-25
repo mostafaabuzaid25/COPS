@@ -298,6 +298,11 @@ cops_cas_complete_login <- function(ticket, service, source_ip = "",
     audit("CAS_LOGIN_FAILURE", target = u, result = "no_capabilities")
     return("Authentication failed")
   }
+  if (isTRUE(cops_auth_cfg("authorization", "deny_cluster_scoped_only")) &&
+      !isTRUE(cops_has_staff_capability(ctx$capabilities))) {
+    audit("CAS_LOGIN_FAILURE", target = u, result = "cluster_scoped_only")
+    return("Authentication failed")
+  }
 
   ticket_hash <- as.character(openssl::sha256(enc2utf8(ticket)))
   if (!cops_cas_ticket_claim(ticket_hash, u, now = now)) {
