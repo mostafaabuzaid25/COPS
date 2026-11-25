@@ -3012,12 +3012,12 @@ def _ensure_edge_cert(edge_host):
     """
     required = set(_edge_san_entries(edge_host))
     if os.path.exists(EDGE_CERT) and os.path.exists(EDGE_KEY):
-        current = _edge_cert_sans(EDGE_CERT)
-        if current and required.issubset(current):
+        missing = sorted(required - _edge_cert_sans(EDGE_CERT))
+        if not missing:
             return True
         sys.stderr.write(
             "agent edge certificate SAN inventory is stale; regenerating "
-            "(missing: %s)\n" % ",".join(sorted(required - current)))
+            "(missing: %s)\n" % ",".join(missing))
     if not (os.path.exists(AGENT_CA_FILE) and os.path.exists(AGENT_CA_KEY)):
         return False
 
@@ -3053,6 +3053,53 @@ def _ensure_edge_cert(edge_host):
                     os.unlink(path)
             except OSError:
                 pass
+
+
+def _refresh_edge_cert_if_stale(edge_host, edge_srv):
+    """Renew and hot-load the edge serving certificate when SAN coverage grows.
+
+    Proxmox migration, frontend-VIP failover, and fabric reconfiguration can
+    add a client-facing address while this long-lived edge process never
+    restarts.  The watcher regenerates the keypair atomically through the
+    normal startup path, then swaps in a completely built SSLContext so only
+    new handshakes use the replacement; existing TLS sessions are untouched.
+    Returns True only when a stale certificate was replaced and loaded.
+    """
+    required = set(_edge_san_entries(edge_host))
+    missing = sorted(required - _edge_cert_sans(EDGE_CERT))
+    if not missing or not os.path.exists(EDGE_KEY):
+        return False
+    if not _ensure_edge_cert(edge_host):
+        return False
+    try:
+        edge_srv.ssl_ctx = _edge_ssl_context()
+    except Exception as e:
+        sys.stderr.write(
+            "agent edge certificate renewed for %s but TLS reload failed: %s\n"
+            % (",".join(missing), e))
+        return False
+    sys.stderr.write(
+        "agent edge certificate hot-reloaded for new SANs: %s\n"
+        % ",".join(missing))
+    return True
+
+
+def _edge_cert_watch(edge_host, edge_srv):
+    """Low-frequency runtime SAN revalidation loop (process lifetime)."""
+    try:
+        interval = int(os.environ.get("COPS_AGENT_EDGE_CERT_REFRESH_SEC", "60"))
+    except ValueError:
+        interval = 60
+    if interval <= 0:
+        return
+    interval = max(15, interval)
+    import time
+    while True:
+        time.sleep(interval)
+        try:
+            _refresh_edge_cert_if_stale(edge_host, edge_srv)
+        except Exception as e:
+            sys.stderr.write("agent edge certificate watch failed: %s\n" % e)
 
 
 def _edge_advertisement():
@@ -3221,6 +3268,10 @@ def main():
                     "failed (%s)\n" % e)
                 sys.exit(2)
             EDGE_TLS_ACTIVE = True
+            import threading as _edge_tls_threading
+            _edge_tls_threading.Thread(
+                target=_edge_cert_watch, args=(edge_host, edge_srv),
+                daemon=True).start()
             print("cops-api agent-edge TLS enabled "
                   "(cert=%s%s)" % (
                       EDGE_CERT,

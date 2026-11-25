@@ -54,6 +54,8 @@ Mocks are injected providers, not production environment switches.
 - Sensitive actions use the shared nonce-bound confirmation overlay.
 - Secrets stay out of argv, logs, browser payloads and snapshots.
 - Themes preserve data palettes, permissions, units, exports and interactions.
+- Horizontally overflowing operational tables expose a labelled keyboard-focusable
+  scroll region; scrolling is never pointer-only.
 - Finished jobs are terminal; new attempts require new request IDs.
 
 ## Verification sequence
@@ -71,6 +73,7 @@ Rscript --vanilla tests/test-docs.R
 Rscript --vanilla tests/test-docs-ui.R
 Rscript --vanilla tests/test-public-docs.R
 ./bin/cops-ui-verify --driver documentation-architecture.js
+./bin/cops-ui-verify --driver table-scroll-accessibility.js
 ./bin/cops-ui-verify
 ./bin/cops-sanity-check
 ```

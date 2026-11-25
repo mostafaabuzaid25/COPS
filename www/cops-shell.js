@@ -125,6 +125,73 @@
     items[next].focus();
   }, true);
 
+  /* Wide operational tables must not be pointer-only.  DataTables and
+     custom wraps become horizontally scrollable depending on viewport and
+     data density, so the server cannot always know when a keyboard stop is
+     required.  Measure the rendered region and expose it as a labelled
+     focusable region only while overflow exists. */
+  var SCROLL_REGION_SEL = '.cops-table-wrap, .cops-job-children-wrap, ' +
+    '.dataTables_wrapper, .dataTables_scrollBody';
+
+  function scrollRegionLabel(el) {
+    var table = el.querySelector('table');
+    var caption = table && table.querySelector('caption');
+    if (caption && caption.textContent.trim()) {
+      return caption.textContent.trim() + ' — scrollable table region';
+    }
+    var scope = el.closest('.cops-ds-card, .panel, .cops-admin-section, .tab-pane');
+    var heading = scope && scope.querySelector(
+      '.cops-ds-card-header, .cops-card-title, .panel-title, h1, h2, h3, h4');
+    if (heading && heading.textContent.trim()) {
+      return heading.textContent.trim() + ' — scrollable table region';
+    }
+    return 'Scrollable table region';
+  }
+
+  function syncScrollRegions() {
+    document.querySelectorAll(SCROLL_REGION_SEL).forEach(function (el) {
+      var overflowing = el.scrollWidth > el.clientWidth + 1;
+      var owned = el.getAttribute('data-cops-scroll-region') === '1';
+      if (!overflowing) {
+        if (owned) {
+          el.removeAttribute('tabindex');
+          el.removeAttribute('role');
+          el.removeAttribute('aria-label');
+          el.removeAttribute('data-cops-scroll-region');
+        }
+        return;
+      }
+      if (owned || !el.hasAttribute('tabindex')) {
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('data-cops-scroll-region', '1');
+      }
+      if (owned || !el.hasAttribute('role')) el.setAttribute('role', 'region');
+      if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
+        el.setAttribute('aria-label', scrollRegionLabel(el));
+      }
+    });
+  }
+
+  var scrollScanQueued = false;
+  function queueScrollRegionScan() {
+    if (scrollScanQueued) return;
+    scrollScanQueued = true;
+    window.setTimeout(function () {
+      scrollScanQueued = false;
+      syncScrollRegions();
+    }, 60);
+  }
+  window.addEventListener('resize', queueScrollRegionScan);
+  var scrollObserver = new MutationObserver(queueScrollRegionScan);
+  scrollObserver.observe(document.documentElement, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ['class', 'style']});
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', syncScrollRegions);
+  } else {
+    syncScrollRegions();
+  }
+
   /* Exclusive disclosures: opening one details.cops-exclusive in a group
      closes its siblings — used where the spec wants one editor at a time
      (e.g. the workload rule rows).  Scope is the nearest

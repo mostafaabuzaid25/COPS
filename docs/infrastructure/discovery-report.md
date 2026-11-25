@@ -130,6 +130,27 @@ nameserver 192.168.216.41     # hpc-idm2t
   etcd witness should go to `cops-ai` or another fault domain —
   documented in `high-availability.md`).
 
+- **Agent-edge failover is endpoint-dynamic.** The agent edge certificate
+  SAN inventory is rebuilt at service startup and revalidated by the
+  long-lived edge process from local interfaces plus the configured
+  `mgmt_edge`, `mgmt_ip`, `fnd`, and `agent_edge_ips` inventory; a missing
+  migration/frontend VIP SAN makes the existing certificate stale and
+  triggers atomic renewal plus TLS-context hot-reload. Authenticated heartbeat
+  replies advertise the canonical logical management URL and ordered edge
+  IP candidates. Agents persist those candidates, canonicalize legacy
+  IP-literal `server:` values onto the logical name only after a verified
+  heartbeat, and continue to use measured per-request IP pinning with TLS
+  hostname verification intact. This is the repository-side mechanism for
+  Proxmox migration/frontend failover; live Proxmox cluster state remains
+  external and must be inspected/changed only with operator approval.
+- **State replication still needs an operator-controlled deployment
+  decision.** SQLite state is single-writer by design. The repository has
+  local-authoritative state offload (`state_offload`) and lease-based
+  promotion, but `config/site.yml` currently leaves offload disabled and
+  no production Proxmox/CT migration was verified from this development
+  host. Enabling/seeding replica state is an external deployment change,
+  not something the agent-side failover code performs implicitly.
+
 ## 5. Datastore and identity findings
 
 - **No PostgreSQL anywhere in the current application.** All state is

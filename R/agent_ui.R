@@ -2300,7 +2300,8 @@ cops_activity_body <- function(data) {
           tags$td(cops_or_dash(u$longest_session)),
           tags$td(cops_humanize_id(cops_or_dash(u$source, "—"))))
       })
-      div(class = "cops-table-wrap",
+      div(class = "cops-table-wrap", tabindex = "0", role = "region",
+        `aria-label` = "Active user sessions — scrollable table region",
         tags$table(class = "table table-condensed cops-ds-table",
           tags$thead(tags$tr(
             tags$th("User"), tags$th("Sessions"), tags$th("CPU %"),
@@ -2351,7 +2352,8 @@ cops_vms_body <- function(data) {
       cops_ds_kpi("Running", running, kind = "good"),
       cops_ds_kpi("Stopped", stopped, kind = "neutral"),
       cops_ds_kpi("Other", length(vms) - running - stopped, kind = "warn")),
-    div(class = "cops-table-wrap",
+    div(class = "cops-table-wrap", tabindex = "0", role = "region",
+      `aria-label` = "Virtual machine inventory — scrollable table region",
       tags$table(class = "table table-condensed cops-ds-table",
         tags$thead(tags$tr(
           tags$th("VM"), tags$th("State"), tags$th("vCPU"),

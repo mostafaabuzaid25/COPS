@@ -58,7 +58,31 @@ def post_telemetry(cfg, identity_fn, server=None, pin=True):
             pin_ip=pin_ip, timeout=30)
     except Exception as e:
         sys.stderr.write("telemetry push to %s failed: %s\n" % (url, e))
-        return None
+        # Same measured failover contract as the heartbeat: a failed pinned
+        # edge is demoted, remaining advertised candidates are re-probed,
+        # and the push retries once on another proven path.  No DNS/system
+        # mutation and no relaxation of TLS hostname verification.
+        if pin_ip and hasattr(cfg, "refresh_mgmt_route_facts"):
+            try:
+                facts = cfg.refresh_mgmt_route_facts(avoid_ips={pin_ip})
+                alt_pin = facts.get("edge_ip")
+            except Exception:
+                alt_pin = ""
+            if alt_pin and alt_pin != pin_ip:
+                try:
+                    status, raw = edgeconn.request(
+                        url + "/api/v1/agents/telemetry", method="POST",
+                        body=body.encode("utf-8"), headers=headers,
+                        ctx=ctx, pin_ip=alt_pin, timeout=30)
+                    sys.stderr.write(
+                        "telemetry push failed over %s -> %s\n"
+                        % (pin_ip, alt_pin))
+                except Exception:
+                    return None
+            else:
+                return None
+        else:
+            return None
     if not (200 <= status < 300):
         # 404 means the management side has push disabled — not an error
         # worth failing over on; log once per attempt and wait for the

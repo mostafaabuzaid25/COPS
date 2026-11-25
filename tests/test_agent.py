@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "agent"))
@@ -1075,6 +1076,117 @@ class MgmtHostsPinTests(unittest.TestCase):
         heartbeat._sync_mgmt_hosts_pin(
             self._cfg("https://no-such-edge.invalid:3836", ""), path)
         self.assertNotIn("cops-agent", self._read(path))
+
+
+class EdgeFailoverConfigTests(unittest.TestCase):
+    """Measured management-edge candidate inventory (migration/failover)."""
+
+    def test_edge_ips_parse_and_dedupe_with_pin_first(self):
+        cfg = make_cfg("cpu",
+                       COPS_AGENT_EDGE_IP="192.0.2.10",
+                       COPS_AGENT_EDGE_IPS="192.0.2.20, 192.0.2.10 bad")
+        self.assertEqual(cfg.edge_ips, ["192.0.2.10", "192.0.2.20"])
+
+    def test_verified_advertisement_canonicalizes_legacy_ip_server(self):
+        from cops_agent import heartbeat
+        fd, path = tempfile.mkstemp(prefix="cops-agent-yml-")
+        os.close(fd)
+        self.addCleanup(os.unlink, path)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("server: https://192.0.2.10:3836\nedge_ip: 192.0.2.10\n")
+
+        class Cfg(object):
+            pass
+        cfg = Cfg()
+        cfg.config_path = path
+        cfg.server = "https://192.0.2.10:3836"
+        cfg.edge_ip = "192.0.2.10"
+        cfg.edge_ips = []
+        cfg.has_mtls = lambda: True
+        reply = {"ok": True, "data": {"edge": {
+            "url": "https://cops-mgmt:3836",
+            "ips": ["192.0.2.20", "192.0.2.30"]}}}
+        heartbeat._apply_edge_advertisement(cfg, reply)
+        self.assertEqual(cfg.server, "https://cops-mgmt:3836")
+        self.assertEqual(cfg.edge_ips,
+                         ["192.0.2.10", "192.0.2.20", "192.0.2.30"])
+        saved = open(path, encoding="utf-8").read()
+        self.assertIn("server: https://cops-mgmt:3836", saved)
+        self.assertIn("edge_ips: 192.0.2.10,192.0.2.20,192.0.2.30", saved)
+
+    def test_ip_literal_advertisement_is_not_canonical_identity(self):
+        from cops_agent import heartbeat
+
+        class Cfg(object):
+            pass
+        cfg = Cfg()
+        cfg.config_path = os.path.join(tempfile.mkdtemp(prefix="cops-no-"),
+                                       "agent.yml")
+        cfg.server = "https://192.0.2.10:3836"
+        cfg.edge_ip = ""
+        cfg.edge_ips = []
+        cfg.has_mtls = lambda: True
+        heartbeat._apply_edge_advertisement(cfg, {"data": {"edge": {
+            "url": "https://192.0.2.20:3836", "ips": ["192.0.2.20"]}}})
+        self.assertEqual(cfg.server, "https://192.0.2.10:3836")
+
+
+    def test_unverified_heartbeat_cannot_redirect_management_edge(self):
+        from cops_agent import heartbeat
+
+        class Cfg(object):
+            pass
+        cfg = Cfg()
+        cfg.config_path = os.path.join(tempfile.mkdtemp(prefix="cops-no-"),
+                                       "agent.yml")
+        cfg.server = "https://192.0.2.10:3836"
+        cfg.edge_ip = "192.0.2.10"
+        cfg.edge_ips = []
+        cfg.has_mtls = lambda: False
+        heartbeat._apply_edge_advertisement(cfg, {"data": {"edge": {
+            "url": "https://cops-mgmt:3836", "ips": ["192.0.2.20"]}}})
+        self.assertEqual(cfg.server, "https://192.0.2.10:3836")
+        self.assertEqual(cfg.edge_ips, [])
+
+
+
+class TelemetryEdgeFailoverTests(unittest.TestCase):
+    """Telemetry push follows the same measured failover path as heartbeat."""
+
+    def test_pinned_failure_reprobes_and_retries_alternate_edge(self):
+        from cops_agent import telemetry_push
+        calls = []
+
+        def fake_request(url, **kwargs):
+            calls.append(kwargs.get("pin_ip"))
+            if kwargs.get("pin_ip") == "192.0.2.10":
+                raise OSError("edge unreachable")
+            return (202, b'{"ok":true}')
+
+        class Cfg(object):
+            server = "https://cops-mgmt:3836"
+            edge_ip = "192.0.2.10"
+            enrollment_token = ""
+            token = ""
+            profile = "cpu"
+
+            def has_mtls(self):
+                return False
+
+            def refresh_mgmt_route_facts(self, avoid_ips=None):
+                self.avoid_ips = avoid_ips
+                self.edge_ip = "192.0.2.20"
+                return {"edge_ip": "192.0.2.20"}
+
+        cfg = Cfg()
+        with mock.patch.object(telemetry_push, "collect_node", return_value={}), \
+                mock.patch.object(telemetry_push, "_cert_fingerprint", return_value=""), \
+                mock.patch.object(telemetry_push.edgeconn, "request", side_effect=fake_request):
+            reply = telemetry_push.post_telemetry(cfg, lambda: {"agent_id": "a1"})
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual(calls, ["192.0.2.10", "192.0.2.20"])
+        self.assertEqual(cfg.avoid_ips, {"192.0.2.10"})
+
 
 
 if __name__ == "__main__":

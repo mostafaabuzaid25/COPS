@@ -90,8 +90,10 @@ if [ "${1:-}" = "rehearse" ]; then
     else
       echo "  FAIL bundle clone"; fails=$((fails+1))
     fi
+  elif [ -f "$BK/repository-worktree.tar" ]; then
+    echo "  SKIP git/cops.bundle absent — file-level deployment, worktree tar is the rebuild source"
   else
-    echo "  FAIL git/cops.bundle missing"; fails=$((fails+1))
+    echo "  FAIL git/cops.bundle missing and no worktree tar"; fails=$((fails+1))
   fi
 
   # 3. worktree tar restores uncommitted/untracked state.
@@ -295,8 +297,13 @@ git branch --show-current > "$BACKUP_DIR/meta/git-branch" 2>/dev/null || true
 git ls-files --others --exclude-standard > "$BACKUP_DIR/meta/untracked-files.txt" 2>/dev/null || true
 
 # Self-contained git backup — offline rollback, no GitHub/network dependency.
+# The bundle exists only when the deployment copy is a real git checkout —
+# consolidated CT copies are file-level (no git binary, no .git), and there
+# the worktree tar below is the complete rebuild source.
 BUNDLE_OK="skipped"
+GIT_REPO_PRESENT=0
 if git rev-parse --git-dir >/dev/null 2>&1; then
+  GIT_REPO_PRESENT=1
   refs="HEAD"
   git show-ref --verify --quiet refs/heads/Development && refs="$refs refs/heads/Development" || true
   if git bundle create "$BACKUP_DIR/git/cops.bundle" $refs >/dev/null 2>&1 \
@@ -423,9 +430,12 @@ SHA_MISMATCHES="$(sha256sum -c manifest.sha256 2>/dev/null \
 [ -z "$SHA_MISMATCHES" ] || fail_verify "sha256 verification failed: $(echo "$SHA_MISMATCHES" | tr '\n' '; ')"
 [ "$FAILED" = 0 ] || fail_verify "$FAILED source(s) failed to copy"
 [ "$TRUST_MISSING" = 0 ] || fail_verify "$TRUST_MISSING trust file(s) not backed up"
-for crit in meta/git-commit git/cops.bundle repository-worktree.tar; do
+for crit in meta/git-commit repository-worktree.tar; do
   [ -e "$crit" ] || fail_verify "critical artifact missing: $crit"
 done
+if [ "$GIT_REPO_PRESENT" = 1 ]; then
+  [ -e git/cops.bundle ] || fail_verify "critical artifact missing: git/cops.bundle"
+fi
 
 DB_OK="skipped"
 if command -v sqlite3 >/dev/null 2>&1; then

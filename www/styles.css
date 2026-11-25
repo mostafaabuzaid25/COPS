@@ -4696,12 +4696,15 @@ hr { border-color: var(--cops-border); }
 /* Shared scroll region for wide data tables — keyboard-focusable so the
    horizontal scroll is reachable without a pointer. */
 .dataTables_wrapper,
+.dataTables_scrollBody,
 .cops-table-wrap,
 .cops-job-children-wrap {
   max-width: 100%;
   min-width: 0;
   overflow-x: auto;
 }
+.dataTables_wrapper:focus-visible,
+.dataTables_scrollBody:focus-visible,
 .cops-table-wrap:focus-visible,
 .cops-job-children-wrap:focus-visible {
   outline: 2px solid var(--cops-focus);

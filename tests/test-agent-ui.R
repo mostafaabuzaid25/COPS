@@ -337,6 +337,9 @@ expect(grepl("abc123", act, fixed = TRUE) && grepl("03:21:17", act,
        "activity body must render per-user aggregates")
 expect(!grepl("command|argv|history", act, ignore.case = TRUE),
        "activity body must never render command detail")
+expect(grepl('aria-label="Active user sessions', act, fixed = TRUE) &&
+       grepl('tabindex="0"', act, fixed = TRUE),
+       "wide user-session table must be keyboard- and screen-reader reachable")
 
 vms <- cops_vms_body(list(vms = list(
   list(name = "vm-a", state = "running", vcpus = 4, memory_mb = 8192,
@@ -345,6 +348,9 @@ vms <- cops_vms_body(list(vms = list(
        guest_agent = "no", os = ""))))
 expect(grepl("vm-a", vms, fixed = TRUE) && grepl("vm-b", vms, fixed = TRUE),
        "VM body must render the guest list")
+expect(grepl('aria-label="Virtual machine inventory', vms, fixed = TRUE) &&
+       grepl('tabindex="0"', vms, fixed = TRUE),
+       "wide VM inventory table must be keyboard- and screen-reader reachable")
 
 cat("agent UI tests: OK\n")
 

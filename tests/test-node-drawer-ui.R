@@ -43,6 +43,10 @@ expect(!grepl("RESTORE COPS SNAPSHOT", drawer, fixed = TRUE),
 expect(grepl("Services", drawer, fixed = TRUE) && grepl("slurmd.service", drawer, fixed = TRUE) &&
        grepl("Read-only service inventory", drawer, fixed = TRUE),
        "node drawer must expose discovered systemd services as a read-only tab")
+expect(grepl('aria-label="Node service inventory', drawer, fixed = TRUE) &&
+       grepl('tabindex="0"', drawer, fixed = TRUE) &&
+       grepl('role="region"', drawer, fixed = TRUE),
+       "wide node service inventory must be keyboard- and screen-reader reachable")
 
 history <- data.frame(observed_epoch = c(1, 2, 3), cpu_pct = c(10, 45, 30))
 chart <- as.character(cops_history_chart_svg(history, "cpu_pct"))

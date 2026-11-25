@@ -116,6 +116,14 @@ def _apply_edge_advertisement(cfg, reply):
     measured IP pin and a failover candidate inventory.  Certificate
     verification still runs on the logical URL hostname for every request.
     """
+    # Only an enrolled CA/mTLS heartbeat is a verified control channel.
+    # Plaintext enrollment-pending beats must never be allowed to redirect
+    # the durable management endpoint or rewrite failover inventory.
+    try:
+        if not cfg.has_mtls():
+            return
+    except Exception:
+        return
     data = reply.get("data") if isinstance(reply, dict) else None
     if not isinstance(data, dict):
         data = {}

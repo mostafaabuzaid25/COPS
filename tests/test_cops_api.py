@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -423,6 +424,32 @@ class HeartbeatBindingTests(unittest.TestCase):
         con.close()
         self.assertEqual(row, ("1.2.3", "n-q", "sha256:qcert"))
         self.assertEqual(queued, 1)
+
+    def test_edge_heartbeat_advertises_canonical_failover_edge(self):
+        self._seed_asset("agent-edgeadv", fp="sha256:edgecert")
+        site = os.path.join(self.tmp, "site.yml")
+        with open(site, "w", encoding="utf-8") as f:
+            f.write("mgmt: cops-mgmt\n"
+                    "mgmt_priv_domain: priv.example\n"
+                    "mgmt_edge: https://192.0.2.10:3836\n"
+                    "mgmt_ip: 192.0.2.10\n"
+                    "agent_edge_ips: \"192.0.2.30,192.0.2.40\"\n")
+        with mock.patch.object(cops_api, "SITE_YML", site), \
+                mock.patch.object(cops_api, "MGMT_NAME", "cops-mgmt"), \
+                mock.patch.object(cops_api, "MGMT_PRIV_DOMAIN", "priv.example"), \
+                mock.patch.dict(os.environ, {
+                    "COPS_MGMT_EDGE": "", "COPS_AGENT_EDGE_IPS": "",
+                    "COPS_AGENT_EDGE_SAN": ""}):
+            env, code = cops_api._edge_heartbeat(
+                {"agent_id": "agent-edgeadv", "hostname": "n-edge"},
+                peer_fp="sha256:edgecert")
+        self.assertEqual(code, 200)
+        self.assertTrue(env["ok"], env)
+        edge = env["data"]["edge"]
+        self.assertEqual(edge["url"], "https://cops-mgmt:3836")
+        self.assertEqual(edge["name"], "cops-mgmt")
+        self.assertEqual(edge["ips"][:3],
+                         ["192.0.2.30", "192.0.2.40", "192.0.2.10"])
 
     def test_edge_heartbeat_writes_profile_telemetry(self):
         # The hot path must persist the profile telemetry fields — not
@@ -1232,6 +1259,63 @@ class EdgeTlsStartupTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 cops_api.main()
         self.assertEqual(cm.exception.code, 2)
+
+
+class EdgeCertificateLifecycleTests(unittest.TestCase):
+    """Dynamic edge SAN inventory: migration/failover addresses trigger renewal."""
+
+    def test_edge_cert_renews_when_configured_edge_inventory_grows(self):
+        tmp = tempfile.mkdtemp(prefix="cops-edge-cert-")
+        ca_crt = os.path.join(tmp, "ca.crt")
+        ca_key = os.path.join(tmp, "ca.key")
+        edge_crt = os.path.join(tmp, "edge.crt")
+        edge_key = os.path.join(tmp, "edge.key")
+        site = os.path.join(tmp, "site.yml")
+
+        def write_site(extra=""):
+            with open(site, "w", encoding="utf-8") as f:
+                f.write("mgmt: cops-mgmt\n"
+                        "mgmt_priv_domain: priv.example\n"
+                        "mgmt_edge: https://192.0.2.10:3836\n"
+                        "mgmt_ip: 192.0.2.10\n"
+                        "fnd: 192.0.2.40\n"
+                        "agent_edge_ips: \"192.0.2.30%s\"\n" % extra)
+
+        write_site()
+        subprocess.check_call(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", ca_key, "-out", ca_crt, "-days", "2",
+             "-subj", "/CN=Test Agent CA"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        patcher = mock.patch.multiple(
+            cops_api, EDGE_CERT=edge_crt, EDGE_KEY=edge_key,
+            AGENT_CA_FILE=ca_crt, AGENT_CA_KEY=ca_key,
+            SITE_YML=site, MGMT_NAME="cops-mgmt",
+            MGMT_PRIV_DOMAIN="priv.example")
+        with patcher, mock.patch.dict(os.environ, {
+                "COPS_MGMT_EDGE": "", "COPS_AGENT_EDGE_IPS": "",
+                "COPS_AGENT_EDGE_SAN": ""}):
+            self.assertTrue(cops_api._ensure_edge_cert("0.0.0.0"))
+            sans = cops_api._edge_cert_sans(edge_crt)
+            for required in ("IP:192.0.2.10", "IP:192.0.2.30",
+                             "IP:192.0.2.40", "DNS:cops-mgmt",
+                             "DNS:cops-mgmt.priv.example"):
+                self.assertIn(required, sans)
+            self.assertNotIn("IP:0.0.0.0", sans)
+            # A new migration/failover address in site.yml makes the existing
+            # cert stale; the runtime watcher path renews atomically and swaps
+            # in a fully built TLS context without restarting the edge process.
+            write_site(",192.0.2.50")
+            edge_srv = type("EdgeSrv", (), {"ssl_ctx": None})()
+            self.assertTrue(cops_api._refresh_edge_cert_if_stale(
+                "0.0.0.0", edge_srv))
+            self.assertIsNotNone(edge_srv.ssl_ctx)
+            sans = cops_api._edge_cert_sans(edge_crt)
+            self.assertIn("IP:192.0.2.50", sans)
+            self.assertFalse(cops_api._refresh_edge_cert_if_stale(
+                "0.0.0.0", edge_srv))
+            self.assertFalse([x for x in os.listdir(tmp)
+                              if ".new." in x or ".csr." in x])
 
 
 class UpdaterRoleTests(unittest.TestCase):
