@@ -1811,7 +1811,11 @@ def _edge_heartbeat(payload, peer_fp=""):
         hb_sec = 300
     return envelope(True, data={
         "asset_id": asset_id, "status": status,
-        "desired_state": desired, "heartbeat_sec": hb_sec}), 200
+        "desired_state": desired, "heartbeat_sec": hb_sec,
+        # Verified failover metadata: after this CA/mTLS-authenticated beat the
+        # agent may canonicalize legacy IP-literal servers onto the durable
+        # management name and persist the measured multi-edge candidates.
+        "edge": _edge_advertisement()}), 200
 
 
 def agent_heartbeat(payload, peer_fp="", bearer_ok=False):
