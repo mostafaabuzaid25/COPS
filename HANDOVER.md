@@ -2640,3 +2640,64 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   activation; the management edge and UI are live, while agents receive
   canonicalization/failover behavior only through a separately released
   and operator-dispatched agent update.
+
+## 2026-11-25 — Agent 1.3.5 release published and fleet rollout dispatched
+
+- Operator explicitly approved fleet-wide rollout to the 277 eligible assets
+  after the release plan count was shown. Release source is `main` fd9990b6
+  plus uncommitted version/changelog bump to 1.3.5; no commit/push was made.
+- Deployed 36 agent/packaging source files into CT 100 `/opt/COPS`; all 36
+  sha256 values matched. Backup: CT 100
+  `/var/backups/cops-docpub/cops-agent-release-1.3.5-20261125T202845Z/`
+  with previous source files, `agent-repo-before.tar`,
+  `agent-registry-before.sqlite`, `jobs-before.sqlite`, and receipt.
+- Published full release wheels through `cops-collect release-publish`:
+  `cops_agent-1.3.5` sha256
+  `735f9538fb744b5877f016233ce654552a361b533ff9952ad01830de6c40ea94`,
+  `cops_updater-1.3.5` sha256
+  `4d6a5b9aa1e64c57524b8d540e7e262a0675c1cc7a4d12395d20663572162e92`.
+  Both exactly matched the deterministic local fixture build and the release
+  manifest. Installer stamp matches source install.sh sha256
+  `10b42997db4f200d742684b2f3b6dc7fa2af5169a487b0fcc21a64d5a6a7a1ba`.
+  Registered 1.3.5 as production AVAILABLE.
+- Regression: `test_agent.py` 64 OK; `test_cops_api.py` 88 OK;
+  `test-edge-failover.R` OK; installer publish 6 OK; install netselect 13 OK;
+  edge substitution 4 OK; Python compile OK; isolated repo publish OK.
+  `test-fresh-node-e2e.sh` is environment-BLOCKED here because bwrap
+  `pivot_root` is not permitted; failures were sandbox startup, not product
+  assertions.
+- Fleet dispatch group `job-agent-update-all-77be8e3ea0` started at about
+  20:32 UTC. At last check dispatch reached all 277 planned assets: 207
+  COMPLETED, 26 FAILED, 41 DISPATCHED, 1 DOWNLOADING, 2 HEARTBEAT_WAITING;
+  parent state `waiting`, message `dispatched 251/277 update jobs — children
+  verify via heartbeat`. 248 assets already reported agent_version 1.3.5.
+  Verification/reconcile is still in progress; do not report fleet rollout
+  complete until active children finish.
+- Failure reasons must be reported, not auto-fixed. 25 failures are updater
+  endpoint connection refusals plus `hpc5` had `update upd-dryrun already in
+  flight`. The key failure is `lab4t`: TLS hostname verification failed —
+  it is still on the legacy pinned edge path and cannot update itself into
+  the failover-aware release. This is the unresolved `.207.215` operator
+  decision: either `.207` is a valid edge that must be added to config/SANs,
+  or it is retired and lab4t needs exactly-one-node approved remediation.
+  Do not mutate lab4t or production site.yml without explicit operator choice.
+
+## Agent edge: direct high-speed path only (2026-11-25 directive)
+
+**Policy: agents communicate with the management edge over the
+highest-speed link available, directly — no middlemen, no proxies, no
+silent fallback. If the path is blocked, the agent fails honestly.**
+
+- CT 100 owns a fabric-overlay interface `eth3` (`192.168.212.100/20`,
+  bridged into the `labfab` SDN overlay — the same L2 broadcast domain
+  as the node fabric NICs). The agent edge listens there natively.
+- `mgmt_edge` in `config/auth.yml`/`site.yml` advertises
+  `https://192.168.212.100:3836`; new enrollments pin `cops-mgmt` to the
+  direct fabric address and never learn a proxy exists.
+- The hpcmgmt1t `.223.215` forwarder is **legacy transition state**:
+  it exists only until the last pre-migration agent is re-pinned, then
+  must be removed. Do not add new forwarders/proxies for agent traffic;
+  a reachability failure is a real network fault and must surface as one.
+- Link selection when multiple paths exist: prefer the fabric/overlay
+  (mtu-9000 high-bandwidth) over the 1G management network; the 1G path
+  is a management convenience, not the agent data path.
