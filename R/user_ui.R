@@ -156,6 +156,37 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                    if (length(groups)) paste(groups, collapse = ", ")
                    else "Pending sync"),
               cell("Department", cops_or_dash(u$department, "Pending sync")))),
+          div(class = "cops-usercard-panel",
+            div(class = "cops-usercard-sec", "VIOLATIONS"),
+            if (is.data.frame(incidents) && nrow(incidents)) {
+              shiny::tags$table(class = "table cops-table",
+                shiny::tags$thead(shiny::tags$tr(
+                  shiny::tags$th("Incident"), shiny::tags$th("Severity"),
+                  shiny::tags$th("Status"), shiny::tags$th("When"))),
+                shiny::tags$tbody(lapply(seq_len(min(nrow(incidents), 10)),
+                  function(i) {
+                    r <- incidents[i, ]
+                    shiny::tags$tr(
+                      shiny::tags$td(cops_or_dash(r$incident_id, "—")),
+                      shiny::tags$td(cops_or_dash(r$severity, "—")),
+                      shiny::tags$td(cops_humanize_id(cops_or_dash(r$status, "—"))),
+                      shiny::tags$td(cops_or_dash(r$created_at, "—")))})))
+            } else div(class = "cops-muted", "No incidents."),
+            div(class = "cops-usercard-sec", "WARNING EMAILS"),
+            if (is.data.frame(p$notices) && nrow(p$notices)) {
+              shiny::tags$table(class = "table cops-table",
+                shiny::tags$thead(shiny::tags$tr(
+                  shiny::tags$th("Template"), shiny::tags$th("Status"),
+                  shiny::tags$th("When"))),
+                shiny::tags$tbody(lapply(seq_len(min(nrow(p$notices), 10)),
+                  function(i) {
+                    r <- p$notices[i, ]
+                    shiny::tags$tr(
+                      shiny::tags$td(cops_humanize_id(cops_or_dash(r$template_id, "—"))),
+                      shiny::tags$td(cops_humanize_id(cops_or_dash(r$status, "—"))),
+                      shiny::tags$td(cops_or_dash(r$created_at, "—")))})))
+            } else div(class = "cops-muted", "No warning emails sent."),
+            shiny::uiOutput(ns("userdir_auto_toggles"))),
           div(class = "cops-usercard-actions",
             if (can_send())
               shiny::selectInput(ns("userdir_tpl"), NULL,
@@ -340,6 +371,44 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     character(1))
       shiny::updateSelectInput(session, "userdir_tpl",
         choices = stats::setNames(tpls$template_id, lbl))
+    }, ignoreInit = TRUE)
+    # Per-template auto/manual toggles — the auto engine only dispatches
+    # templates in "automatic"; manual ones wait for an operator send.
+    output$userdir_auto_toggles <- shiny::renderUI({
+      if (!can_send() || is.null(selected())) return(NULL)
+      refresh()
+      res <- tryCatch(cops_svc_warn_templates(who()), error = function(e) NULL)
+      if (!isTRUE(res$ok) || !is.data.frame(res$data$templates) ||
+          !nrow(res$data$templates)) return(NULL)
+      tpls <- res$data$templates
+      div(class = "cops-usercard-sec", "EMAIL MODE",
+        shiny::tags$table(class = "table cops-table",
+          shiny::tags$tbody(lapply(seq_len(nrow(tpls)), function(i) {
+            r <- tpls[i, ]
+            auto <- identical(cops_or_dash(r$auto_mode, "manual"), "automatic")
+            act <- paste0("Shiny.setInputValue('", ns("userdir_auto_flip"),
+              "','", r$template_id, "',{priority:'event'});return false;")
+            shiny::tags$tr(
+              shiny::tags$td(cops_humanize_id(cops_or_dash(r$template_id, "—"))),
+              shiny::tags$td(shiny::tags$a(href = "#", onclick = act,
+                if (auto) "automatic" else "manual")))
+          }))))
+    })
+    shiny::observeEvent(input$userdir_auto_flip, {
+      if (!svc_guard("user:warning:auto.manage")) return()
+      tid <- input$userdir_auto_flip
+      res <- tryCatch(cops_svc_warn_templates(who()), error = function(e) NULL)
+      if (!isTRUE(res$ok)) return()
+      row <- res$data$templates[res$data$templates$template_id == tid, ]
+      if (!nrow(row)) return()
+      cur <- cops_or_dash(row$auto_mode[1], "manual")
+      nxt <- if (identical(cur, "automatic")) "manual" else "automatic"
+      out <- cops_svc_warn_template_save(who(), tid, list(auto_mode = nxt))
+      shiny::showNotification(
+        if (isTRUE(out$ok)) paste0(tid, ": ", nxt)
+        else cops_or_dash(out$error$message, "toggle failed"),
+        type = if (isTRUE(out$ok)) "message" else "error")
+      refresh(refresh() + 1L)
     }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_go_warn, {
       fire_preview()
