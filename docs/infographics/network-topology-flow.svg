@@ -1,1 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc"><title id="title">Network Topology Navigation</title><desc id="desc">Lazy expansion keeps the NOC tree responsive at fleet scale</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6a7c91"/></marker><style>text{font-family:Inter,Segoe UI,Arial,sans-serif}.t{fill:#0c1319}.m{fill:#3c4d60}.edge{stroke:#6a7c91;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.small{font-size:13px;fill:#3c4d60}</style></defs><text x="42" y="48" class="t" font-size="30" font-weight="700">Network Topology Navigation</text><text x="42" y="76" class="m" font-size="16">Lazy expansion keeps the NOC tree responsive at fleet scale</text><path d="M215,295 H248 V295 H280" class="edge"/><path d="M450,295 H482 V295 H515" class="edge"/><path d="M695,295 H728 V215 H760" class="edge"/><path d="M695,295 H728 V425 H760" class="edge"/><path d="M940,215 H985 V310 H1030" class="edge"/><path d="M940,425 H985 V310 H1030" class="edge"/><rect x="45" y="230" width="170" height="130" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="63" y="262" class="t" font-size="18" font-weight="700">COPS</text><text x="63" y="286" class="small">Root summary</text><text x="63" y="306" class="small">Domains + health</text><rect x="280" y="230" width="170" height="130" rx="16" fill="#c8e8ed" stroke="#2fc6ba" stroke-width="2"/><text x="298" y="262" class="t" font-size="18" font-weight="700">Domain</text><text x="298" y="286" class="small">Network domain</text><text x="298" y="306" class="small">Subnet summaries</text><rect x="515" y="230" width="180" height="130" rx="16" fill="#cdede4" stroke="#46c057" stroke-width="2"/><text x="533" y="262" class="t" font-size="18" font-weight="700">Subnet</text><text x="533" y="286" class="small">CIDR + findings</text><text x="533" y="306" class="small">Lazy child request</text><rect x="760" y="150" width="180" height="130" rx="16" fill="#cfc4e2" stroke="#300073" stroke-width="2"/><text x="778" y="182" class="t" font-size="18" font-weight="700">Group</text><text x="778" y="206" class="small">Hardware profile</text><text x="778" y="226" class="small">or cluster grouping</text><rect x="760" y="360" width="180" height="130" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="778" y="392" class="t" font-size="18" font-weight="700">Node</text><text x="778" y="416" class="small">Stable node ID</text><text x="778" y="436" class="small">Current interfaces</text><rect x="1030" y="230" width="200" height="160" rx="16" fill="#d3dae4" stroke="#616a74" stroke-width="2"/><text x="1048" y="262" class="t" font-size="18" font-weight="700">Detail</text><text x="1048" y="286" class="small">Interface / route / neighbor</text><text x="1048" y="306" class="small">Drawer or table</text><text x="1048" y="326" class="small">No model recompute</text><rect x="42" y="620" width="1196" height="52" rx="12" fill="#dce4ee" stroke="#a1b5cb"/><text x="60" y="648" class="small">Search/filter use precomputed indexes; CPU/GPU/thermal updates do not rebuild the network model.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 978" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="network-topology-flow">
+<title id="title">Explore network topology</title>
+<desc id="desc">Expand only the branches needed for the current investigation.. Open Network Topology: Search or filter the domain summary. Expand a network domain: . Open a subnet: Load member group and node details on demand. Select a node: Inspect interfaces, routes and collected neighbor evidence. Open Network Topology → Expand a network domain. Expand a network domain → Open a subnet. Open a subnet → Select a node</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="978" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Explore network topology</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Expand only the branches needed for the current investigation.</text>
+<path data-flow-from="root" data-flow-to="domain" d="M 315.0 243 V 297.0 H 315.0 V 351" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="domain" data-flow-to="subnet" d="M 315.0 451 V 505.0 H 315.0 V 559" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="subnet" data-flow-to="node" d="M 315.0 682 V 736.0 H 315.0 V 790" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="root"><rect x="60.0" y="120" width="510" height="123" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="132" width="4" height="99" rx="2" fill="#2463d8"/>
+<text x="80.0" y="144" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="80.0" y="173" font-size="20" font-weight="650">Open Network Topology</text>
+<text x="80.0" y="202" font-size="17" fill="#4f6278">Search or filter the domain summary</text>
+</g>
+<g data-flow-node="domain"><rect x="60.0" y="351" width="510" height="100" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="363" width="4" height="76" rx="2" fill="#2463d8"/>
+<text x="80.0" y="375" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="80.0" y="404" font-size="20" font-weight="650">Expand a network domain</text>
+</g>
+<g data-flow-node="subnet"><rect x="60.0" y="559" width="510" height="123" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="571" width="4" height="99" rx="2" fill="#137653"/>
+<text x="80.0" y="583" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="612" font-size="20" font-weight="650">Open a subnet</text>
+<text x="80.0" y="641" font-size="17" fill="#4f6278">Load member group and node details on demand</text>
+</g>
+<g data-flow-node="node"><rect x="60.0" y="790" width="510" height="146" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="802" width="4" height="122" rx="2" fill="#2463d8"/>
+<text x="80.0" y="814" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="80.0" y="843" font-size="20" font-weight="650">Select a node</text>
+<text x="80.0" y="872" font-size="17" fill="#4f6278">Inspect interfaces, routes and collected neighbor</text>
+<text x="80.0" y="895" font-size="17" fill="#4f6278">evidence</text>
+</g>
+</g></svg>

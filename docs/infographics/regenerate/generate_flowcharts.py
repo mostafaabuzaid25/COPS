@@ -183,6 +183,8 @@ def main():
             name = graph['id'] + ('-dark' if theme == 'dark' else '') + '.svg'
             outputs[ASSETS / name] = render(graph, theme)
     for path in ASSETS.glob('*.svg'):
+        if path in outputs:
+            continue
         text = path.read_text()
         if 'data-preset=' in text:
             outputs[path] = repair_export(text, 'dark' if path.stem.endswith('-dark') else 'light', path.stem)

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1094" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="about-future-roadmap">
+<title id="title">Direction for assisted operations</title>
+<desc id="desc">The later stages describe future capabilities.. Monitor infrastructure: . Analyze evidence: . Recommend an action: . Predict emerging issues: . Assist operators: . Monitor infrastructure → Analyze evidence. Analyze evidence → Recommend an action. Recommend an action → Predict emerging issues. Predict emerging issues → Assist operators</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="630" height="1094" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Direction for assisted operations</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">The later stages describe future capabilities.</text>
+<path data-flow-from="s0" data-flow-to="s1" d="M 315.0 220 V 274.0 H 315.0 V 328" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="s1" data-flow-to="s2" d="M 315.0 428 V 482.0 H 315.0 V 536" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="s2" data-flow-to="s3" d="M 315.0 636 V 690.0 H 315.0 V 744" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="s3" data-flow-to="s4" d="M 315.0 844 V 898.0 H 315.0 V 952" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="s0"><rect x="60.0" y="120" width="510" height="100" rx="10" fill="#13372d" stroke="#64d8aa" stroke-width="1.5"/>
+<rect x="60.0" y="132" width="4" height="76" rx="2" fill="#64d8aa"/>
+<text x="80.0" y="144" font-size="11" letter-spacing="1.1" fill="#64d8aa" font-weight="700">DATA</text>
+<text x="80.0" y="173" font-size="20" font-weight="650">Monitor infrastructure</text>
+</g>
+<g data-flow-node="s1"><rect x="60.0" y="328" width="510" height="100" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="340" width="4" height="76" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="352" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="80.0" y="381" font-size="20" font-weight="650">Analyze evidence</text>
+</g>
+<g data-flow-node="s2"><rect x="60.0" y="536" width="510" height="100" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="548" width="4" height="76" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="560" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="589" font-size="20" font-weight="650">Recommend an action</text>
+</g>
+<g data-flow-node="s3"><rect x="60.0" y="744" width="510" height="100" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="756" width="4" height="76" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="768" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="797" font-size="20" font-weight="650">Predict emerging issues</text>
+</g>
+<g data-flow-node="s4"><rect x="60.0" y="952" width="510" height="100" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="964" width="4" height="76" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="976" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">TARGET DESIGN</text>
+<text x="80.0" y="1005" font-size="20" font-weight="650">Assist operators</text>
+</g>
+</g></svg>

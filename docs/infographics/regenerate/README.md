@@ -58,7 +58,7 @@ The repository should contain no `.mmd` files after the change.
 ## Documentation flowchart models
 
 `flowcharts.json` owns the nodes, labeled relationships and document references
-for the 23 native flowcharts converted from text-only images or fenced diagrams.
+for the native flowcharts used by the documentation catalog.
 The standalone renderer has no browser, Graphviz or Mermaid dependency:
 
 ```bash

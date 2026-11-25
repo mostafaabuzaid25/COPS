@@ -2851,56 +2851,230 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     request_queue_size = 1024
 
 
-def _ensure_edge_cert(edge_host):
-    """Generate an edge server cert signed by the agent CA (SAN covers the
-    bind address plus this host's names).  Returns True when edge.crt/edge.key
-    exist and are usable."""
-    if os.path.exists(EDGE_CERT) and os.path.exists(EDGE_KEY):
-        return True
-    if not (os.path.exists(AGENT_CA_FILE) and os.path.exists(AGENT_CA_KEY)):
-        return False
-    try:
-        import ssl  # noqa: F401  (sanity — needed below anyway)
-    except ImportError:
-        return False
-    names = ["DNS:%s" % socket.gethostname(),
-             "DNS:%s" % socket.gethostname().split(".")[0],
-             "DNS:copsmgmt", "DNS:copsmgmt.local",
-             # fabric management name the installer pins into /etc/hosts
-             "DNS:%s" % MGMT_NAME]
-    if MGMT_PRIV_DOMAIN and "." not in MGMT_NAME:
-        names.append("DNS:%s.%s" % (MGMT_NAME, MGMT_PRIV_DOMAIN))
+def _edge_hostport(value):
+    """Split a URL/host[:port] edge spec without accepting URLs as hostnames."""
+    v = str(value or "").strip()
+    if not v:
+        return "", ""
+    v = re.sub(r"^[a-z][a-z0-9+.-]*://", "", v, flags=re.I).split("/", 1)[0]
+    v = v.strip()
+    if v.startswith("["):
+        end = v.find("]")
+        if end >= 0:
+            host = v[1:end]
+            rest = v[end + 1:]
+            return host, rest[1:] if rest.startswith(":") else ""
+    host, sep, port = v.rpartition(":")
+    if sep and port.isdigit() and ":" not in host:
+        return host.strip(), port
+    return v.strip(), ""
+
+
+def _edge_is_ipv4(value):
+    return bool(re.match(r"^\d+\.\d+\.\d+\.\d+$", str(value or "")))
+
+
+def _edge_valid_dns(value):
+    """Conservative DNS-SAN validator — also makes generated openssl shell
+    commands injection-safe by construction."""
+    v = str(value or "").strip().rstrip(".")
+    if not v or len(v) > 253:
+        return ""
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    if re.match(r"^%s(?:\.%s)*$" % (label, label), v):
+        return v
+    return ""
+
+
+def _edge_ip_inventory(edge_host=""):
+    """Client-facing management-edge IP inventory, in failover preference order.
+
+    Local interfaces alone are not sufficient: in the Proxmox layout the edge
+    may be reached through a frontend/VIP or another configured fabric address
+    that is not inside the container.  site.yml therefore owns the durable
+    inventory (agent_edge_ips/mgmt_ip/mgmt_edge/fnd); COPS_AGENT_EDGE_IPS and
+    COPS_AGENT_EDGE_SAN remain operator escape hatches.
+    """
+    vals = []
+
+    def add_ip(ip):
+        ip = str(ip or "").strip()
+        if (_edge_is_ipv4(ip) and ip not in ("0.0.0.0", "255.255.255.255")
+                and ip not in vals):
+            vals.append(ip)
+
+    # Explicit inventories first: they are the migration/failover contract.
+    for raw in (_site_conf("agent_edge_ips", ""),
+                os.environ.get("COPS_AGENT_EDGE_IPS", "")):
+        for item in re.split(r"[,\s]+", str(raw or "")):
+            add_ip(item)
+
+    # Configured edge/fabric addresses.  `fnd` is included because the edge
+    # may be exposed through the frontend VIP/pass-through even though that
+    # address is not local to the management container.
+    add_ip(_site_conf("mgmt_ip", ""))
+    host, _port = _edge_hostport(_site_conf("mgmt_edge", ""))
+    add_ip(host)
+    host, _port = _edge_hostport(os.environ.get("COPS_MGMT_EDGE", ""))
+    add_ip(host)
+    fnd = _site_conf("fnd", "")
+    add_ip(fnd)
+
+    # COPS_AGENT_EDGE_SAN accepts either bare DNS names or typed SAN entries;
+    # typed IP entries belong to the failover inventory as well.
+    for item in os.environ.get("COPS_AGENT_EDGE_SAN", "").split(","):
+        item = item.strip()
+        if item.upper().startswith("IP:"):
+            add_ip(item[3:])
+
     try:
         local_ips = subprocess.check_output(
             ["hostname", "-I"], universal_newlines=True).split()
     except (OSError, subprocess.CalledProcessError):
         local_ips = []
     for ip in local_ips:
-        if re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
-            names.append("IP:%s" % ip)
-    extra = os.environ.get("COPS_AGENT_EDGE_SAN", "")
-    for item in extra.split(","):
+        add_ip(ip)
+    add_ip(edge_host)
+    return vals
+
+
+def _edge_san_entries(edge_host):
+    """Required subjectAltName entries for the serving edge certificate."""
+    names = set()
+
+    def add_dns(name):
+        name = _edge_valid_dns(name)
+        if name:
+            names.add("DNS:" + name)
+
+    def add_ip(ip):
+        if _edge_is_ipv4(ip) and ip not in ("0.0.0.0", "255.255.255.255"):
+            names.add("IP:" + ip)
+
+    add_dns(socket.gethostname())
+    add_dns(socket.gethostname().split(".")[0])
+    add_dns("copsmgmt")
+    add_dns("copsmgmt.local")
+    # Fabric management name the installer pins into /etc/hosts.
+    add_dns(MGMT_NAME)
+    if MGMT_PRIV_DOMAIN and "." not in MGMT_NAME:
+        add_dns("%s.%s" % (MGMT_NAME, MGMT_PRIV_DOMAIN))
+    for edge in (_site_conf("mgmt_edge", ""),
+                 os.environ.get("COPS_MGMT_EDGE", "")):
+        host, _port = _edge_hostport(edge)
+        if _edge_is_ipv4(host):
+            add_ip(host)
+        else:
+            add_dns(host)
+    for ip in _edge_ip_inventory(edge_host):
+        add_ip(ip)
+    for item in os.environ.get("COPS_AGENT_EDGE_SAN", "").split(","):
         item = item.strip()
-        if item:
-            names.append(item if ":" in item else "DNS:%s" % item)
-    if re.match(r"^\d+\.\d+\.\d+\.\d+$", edge_host or ""):
-        names.append("IP:%s" % edge_host)
-    else:
-        names.append("DNS:%s" % edge_host)
-    san = ",".join(sorted(set(names)))
-    csr = EDGE_CERT + ".csr"
+        if not item:
+            continue
+        if item.upper().startswith("IP:") and _edge_is_ipv4(item[3:]):
+            add_ip(item[3:])
+        elif item.upper().startswith("DNS:"):
+            add_dns(item[4:])
+        else:
+            add_dns(item)
+    if not _edge_is_ipv4(edge_host):
+        add_dns(edge_host)
+    return sorted(names)
+
+
+def _edge_cert_sans(path):
+    """Normalized SAN set in an existing certificate (empty when unreadable)."""
+    try:
+        decoded = ssl._ssl._test_decode_cert(path)  # pylint: disable=protected-access
+    except Exception:
+        return set()
+    out = set()
+    for kind, value in decoded.get("subjectAltName", ()):
+        kind = "IP" if kind == "IP Address" else str(kind).upper()
+        out.add("%s:%s" % (kind, value))
+    return out
+
+
+def _ensure_edge_cert(edge_host):
+    """Generate or renew the edge server cert signed by the agent CA.
+
+    The certificate is not static infrastructure state: Proxmox migration,
+    frontend-VIP failover, and multi-fabric growth can add client-facing edge
+    addresses after the first startup.  Each startup therefore compares the
+    certificate SAN inventory with the current configured + local inventory
+    and regenerates atomically when coverage is incomplete.  Returns True when
+    edge.crt/edge.key exist and cover every required SAN.
+    """
+    required = set(_edge_san_entries(edge_host))
+    if os.path.exists(EDGE_CERT) and os.path.exists(EDGE_KEY):
+        current = _edge_cert_sans(EDGE_CERT)
+        if current and required.issubset(current):
+            return True
+        sys.stderr.write(
+            "agent edge certificate SAN inventory is stale; regenerating "
+            "(missing: %s)\n" % ",".join(sorted(required - current)))
+    if not (os.path.exists(AGENT_CA_FILE) and os.path.exists(AGENT_CA_KEY)):
+        return False
+
+    san = ",".join(sorted(required))
+    pid = os.getpid()
+    tmp_key = "%s.new.%d" % (EDGE_KEY, pid)
+    tmp_cert = "%s.new.%d" % (EDGE_CERT, pid)
+    csr = "%s.csr.%d" % (EDGE_CERT, pid)
+    q = lambda path: "'" + str(path).replace("'", "'\\''") + "'"
     cmd = ("openssl genrsa -out %(k)s 2048 && "
            "openssl req -new -key %(k)s -subj '/CN=COPS Agent Edge/O=COPS' "
            "-addext 'subjectAltName=%(san)s' -out %(csr)s && "
            "openssl x509 -req -in %(csr)s -CA %(ca)s -CAkey %(ck)s "
            "-CAcreateserial -out %(c)s -days 730 -sha256 "
            "-extensions v3_req -extfile <(printf '[v3_req]\\n"
-           "subjectAltName=%(san)s\\n') && rm -f %(csr)s") % {
-               "k": EDGE_KEY, "san": san, "csr": csr,
-               "ca": AGENT_CA_FILE, "ck": AGENT_CA_KEY, "c": EDGE_CERT}
-    rc = subprocess.call(["/bin/bash", "-c", cmd],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return rc == 0 and os.path.exists(EDGE_CERT)
+           "subjectAltName=%(san)s\\n')") % {
+               "k": q(tmp_key), "san": san, "csr": q(csr),
+               "ca": q(AGENT_CA_FILE), "ck": q(AGENT_CA_KEY),
+               "c": q(tmp_cert)}
+    try:
+        rc = subprocess.call(["/bin/bash", "-c", cmd],
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        if rc == 0 and os.path.exists(tmp_cert) and os.path.exists(tmp_key):
+            os.replace(tmp_key, EDGE_KEY)
+            os.replace(tmp_cert, EDGE_CERT)
+            return True
+        return False
+    finally:
+        for path in (csr, tmp_key, tmp_cert):
+            try:
+                if os.path.exists(path):
+                    os.unlink(path)
+            except OSError:
+                pass
+
+
+def _edge_advertisement():
+    """Canonical management-edge metadata advised in heartbeat replies.
+
+    Agents trust this only after a CA/mTLS-verified heartbeat.  The logical
+    management name is the durable identity; edge_ips are measured connect
+    candidates for migrations/failover and never relax certificate checks.
+    """
+    port = ""
+    for edge in (os.environ.get("COPS_MGMT_EDGE", ""),
+                 _site_conf("mgmt_edge", "")):
+        _host, port = _edge_hostport(edge)
+        if port:
+            break
+    if not port:
+        port = "3836"
+    bind_host, _bind_port = _edge_hostport(AGENT_EDGE)
+    ips = _edge_ip_inventory(bind_host)
+    return {
+        "url": "https://%s:%s" % (MGMT_NAME, port),
+        "name": MGMT_NAME,
+        "domain": MGMT_PRIV_DOMAIN,
+        "ip": ips[0] if ips else "",
+        "ips": ips,
+    }
 
 
 def _edge_ssl_context():

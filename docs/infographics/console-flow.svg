@@ -1,121 +1,59 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" font-family="'Segoe UI', Arial, sans-serif" role="img" aria-labelledby="title">
-  <title id="title">COPS console and terminal architecture</title>
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#e8ecf2"/>
-      <stop offset="100%" stop-color="#dde2e9"/>
-    </linearGradient>
-    <marker id="arr" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-      <polygon points="0 0, 8 3, 0 6" fill="#004ea7"/>
-    </marker>
-    <marker id="arrG" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-      <polygon points="0 0, 8 3, 0 6" fill="#46c057"/>
-    </marker>
-    <marker id="arrR" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-      <polygon points="0 0, 8 3, 0 6" fill="#941212"/>
-    </marker>
-  </defs>
-
-  
-
-  <text x="450" y="30" text-anchor="middle" fill="#03090f" font-size="18" font-weight="700">Console &amp; Terminal Architecture</text>
-  <text x="450" y="48" text-anchor="middle" fill="#616a74" font-size="11">Detached tmux sessions · Proxmox-style pop-up · Node-keyed · Survives browser close</text>
-
-  <!-- SOL Flow -->
-  <text x="50" y="75" fill="#b48518" font-size="12" font-weight="700">SERIAL-over-LAN (SOL) CONSOLE</text>
-
-  <rect x="50" y="85" width="120" height="50" rx="6" fill="#94c6e4" stroke="#1589ba" stroke-width="2"/>
-  <text x="110" y="105" text-anchor="middle" fill="#0f3f60" font-size="10" font-weight="700">Browser</text>
-  <text x="110" y="120" text-anchor="middle" fill="#47515f" font-size="8">Pop-up window</text>
-
-  <line x1="170" y1="110" x2="210" y2="110" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-
-  <rect x="215" y="85" width="120" height="50" rx="6" fill="#cdd6e5" stroke="#b2bccb" stroke-width="2"/>
-  <text x="275" y="105" text-anchor="middle" fill="#262e36" font-size="10" font-weight="700">Shiny Server</text>
-  <text x="275" y="120" text-anchor="middle" fill="#47515f" font-size="8">sendCustomMessage</text>
-
-  <line x1="335" y1="110" x2="375" y2="110" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-
-  <rect x="380" y="85" width="120" height="50" rx="6" fill="#c3a4d4" stroke="#300073" stroke-width="2"/>
-  <text x="440" y="105" text-anchor="middle" fill="#300073" font-size="10" font-weight="700">tmux session</text>
-  <text x="440" y="120" text-anchor="middle" fill="#47515f" font-size="8">cops-sol-{node}</text>
-
-  <line x1="500" y1="110" x2="540" y2="110" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-
-  <rect x="545" y="85" width="120" height="50" rx="6" fill="#e4c3a4" stroke="#b48518" stroke-width="2"/>
-  <text x="605" y="105" text-anchor="middle" fill="#78570f" font-size="10" font-weight="700">&lt;COPS_MGMT&gt;</text>
-  <text x="605" y="120" text-anchor="middle" fill="#47515f" font-size="8">ssh -t</text>
-
-  <line x1="665" y1="110" x2="705" y2="110" stroke="#941212" stroke-width="2" marker-end="url(#arrR)"/>
-
-  <rect x="710" y="85" width="140" height="50" rx="6" fill="#e9cccc" stroke="#941212" stroke-width="2"/>
-  <text x="780" y="105" text-anchor="middle" fill="#5f0c0c" font-size="10" font-weight="700">BMC (IPMI)</text>
-  <text x="780" y="120" text-anchor="middle" fill="#47515f" font-size="8">sol activate</text>
-
-  <!-- SOL details -->
-  <rect x="50" y="145" width="800" height="50" rx="6" fill="#e8ecf2" stroke="#d2d7de"/>
-  <text x="70" y="165" fill="#616a74" font-size="9" font-weight="700">SOL LIFECYCLE</text>
-  <text x="70" y="180" fill="#262e36" font-size="9">▸ Deactivate before activate (dedup) ▸ IPMI_PASSWORD + -E ▸ Node-keyed tmux ▸ 500ms capture poll</text>
-  <text x="70" y="190" fill="#262e36" font-size="9">▸ Explicit disconnect: kill tmux + sol deactivate ▸ Browser close does NOT kill session (detachable)</text>
-
-  <!-- SSH Terminal Flow -->
-  <text x="50" y="225" fill="#1589ba" font-size="12" font-weight="700">SSH TERMINAL (Compute Node Shell)</text>
-
-  <rect x="50" y="235" width="120" height="50" rx="6" fill="#94c6e4" stroke="#1589ba" stroke-width="2"/>
-  <text x="110" y="255" text-anchor="middle" fill="#0f3f60" font-size="10" font-weight="700">Browser</text>
-  <text x="110" y="270" text-anchor="middle" fill="#47515f" font-size="8">Pop-up window</text>
-
-  <line x1="170" y1="260" x2="210" y2="260" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-
-  <rect x="215" y="235" width="120" height="50" rx="6" fill="#cdd6e5" stroke="#b2bccb" stroke-width="2"/>
-  <text x="275" y="255" text-anchor="middle" fill="#262e36" font-size="10" font-weight="700">Shiny Server</text>
-  <text x="275" y="270" text-anchor="middle" fill="#47515f" font-size="8">cops_ssh_term_start</text>
-
-  <line x1="335" y1="260" x2="375" y2="260" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-
-  <rect x="380" y="235" width="120" height="50" rx="6" fill="#c3a4d4" stroke="#300073" stroke-width="2"/>
-  <text x="440" y="255" text-anchor="middle" fill="#300073" font-size="10" font-weight="700">tmux session</text>
-  <text x="440" y="270" text-anchor="middle" fill="#47515f" font-size="8">cops-ssh-{node}</text>
-
-  <line x1="500" y1="260" x2="540" y2="260" stroke="#46c057" stroke-width="2" marker-end="url(#arrG)"/>
-
-  <rect x="545" y="235" width="120" height="50" rx="6" fill="#e4c3a4" stroke="#b48518" stroke-width="2"/>
-  <text x="605" y="255" text-anchor="middle" fill="#78570f" font-size="10" font-weight="700">&lt;COPS_MGMT&gt;</text>
-  <text x="605" y="270" text-anchor="middle" fill="#47515f" font-size="8">ProxyJump -J</text>
-
-  <line x1="665" y1="260" x2="705" y2="260" stroke="#46c057" stroke-width="2" marker-end="url(#arrG)"/>
-
-  <rect x="710" y="235" width="140" height="50" rx="6" fill="#94c6e4" stroke="#1589ba" stroke-width="2"/>
-  <text x="780" y="255" text-anchor="middle" fill="#0f3f60" font-size="10" font-weight="700">Compute Node</text>
-  <text x="780" y="270" text-anchor="middle" fill="#47515f" font-size="8">ssh -tt shell</text>
-
-  <!-- SSH details -->
-  <rect x="50" y="295" width="800" height="50" rx="6" fill="#e8ecf2" stroke="#d2d7de"/>
-  <text x="70" y="315" fill="#616a74" font-size="9" font-weight="700">SSH TERMINAL LIFECYCLE</text>
-  <text x="70" y="330" fill="#262e36" font-size="9">▸ Direct SSH: &lt;COPS_MGMT&gt; → compute node ▸ accept-new for private-net host keys</text>
-  <text x="70" y="340" fill="#262e36" font-size="9">▸ Same route as SSH collector and SOL console ▸ 500ms capture poll ▸ Detachable (survives browser close)</text>
-
-  <!-- Input handling -->
-  <text x="50" y="375" fill="#300073" font-size="12" font-weight="700">INPUT HANDLING (Both Consoles)</text>
-  <rect x="50" y="385" width="800" height="80" rx="6" fill="#e8ecf2" stroke="#d2d7de"/>
-
-  <rect x="70" y="395" width="110" height="24" rx="4" fill="#cdd6e5" stroke="#b2bccb"/>
-  <text x="125" y="411" text-anchor="middle" fill="#262e36" font-size="9" font-weight="600">Type text + Enter</text>
-  <line x1="180" y1="407" x2="210" y2="407" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-  <rect x="215" y="395" width="110" height="24" rx="4" fill="#cdd6e5" stroke="#b2bccb"/>
-  <text x="270" y="411" text-anchor="middle" fill="#262e36" font-size="9" font-weight="600">Shiny setInputValue</text>
-  <line x1="325" y1="407" x2="355" y2="407" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-  <rect x="360" y="395" width="110" height="24" rx="4" fill="#c3a4d4" stroke="#300073"/>
-  <text x="415" y="411" text-anchor="middle" fill="#300073" font-size="9" font-weight="600">tmux send-keys</text>
-  <line x1="470" y1="407" x2="500" y2="407" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-  <rect x="505" y="395" width="110" height="24" rx="4" fill="#cdd6e5" stroke="#b2bccb"/>
-  <text x="560" y="411" text-anchor="middle" fill="#262e36" font-size="9" font-weight="600">tmux capture-pane</text>
-  <line x1="615" y1="407" x2="645" y2="407" stroke="#004ea7" stroke-width="2" marker-end="url(#arr)"/>
-  <rect x="650" y="395" width="110" height="24" rx="4" fill="#94c6e4" stroke="#1589ba"/>
-  <text x="705" y="411" text-anchor="middle" fill="#0f3f60" font-size="9" font-weight="600">Pop-up update</text>
-
-  <text x="70" y="435" fill="#616a74" font-size="8">▸ Ctrl+C sends C-c ▸ Escape sends Escape ▸ Enter sends typed text ▸ tryCatch guards all tmux ops</text>
-  <text x="70" y="450" fill="#616a74" font-size="8">▸ Repeated sends use |seq suffix for Shiny dedup ▸ No inline console (pop-up only)</text>
-  <text x="70" y="463" fill="#941212" font-size="8" font-weight="600">Admin role required for both SOL and SSH terminal</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1158 1099" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="console-flow">
+<title id="title">Console connection flow</title>
+<desc id="desc">Console grants are tied to the authenticated session and selected node.. Choose node and console: . Authorize and issue session grant: Verify capability, endpoint and configuration. SSH terminal: Interactive node shell. Serial over LAN: FreeIPMI ipmiconsole to bound BMC. BMC Web or VNC: Server-side browser bridge or configured VNC. Open console workspace: Use the granted terminal or noVNC surface. Choose node and console → Authorize and issue session grant. Authorize and issue session grant → SSH terminal. Authorize and issue session grant → Serial over LAN. Authorize and issue session grant → BMC Web or VNC. SSH terminal → Open console workspace. Serial over LAN → Open console workspace. BMC Web or VNC → Open console workspace</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="1158" height="1099" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Console connection flow</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Console grants are tied to the authenticated session and selected node.</text>
+<path data-flow-from="user" data-flow-to="grant" d="M 579.0 245 V 299.0 H 579.0 V 353" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="grant" data-flow-to="ssh" d="M 579.0 524 V 578.0 H 215.0 V 632" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="grant" data-flow-to="sol" d="M 579.0 524 V 578.0 H 579.0 V 632" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="grant" data-flow-to="web" d="M 579.0 524 V 578.0 H 943.0 V 632" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="ssh" data-flow-to="view" d="M 215.0 755 V 820.5 H 579.0 V 886" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="sol" data-flow-to="view" d="M 579.0 778 V 832.0 H 579.0 V 886" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="web" data-flow-to="view" d="M 943.0 778 V 832.0 H 579.0 V 886" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="user"><rect x="424.0" y="120" width="310" height="125" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="424.0" y="132" width="4" height="101" rx="2" fill="#2463d8"/>
+<text x="444.0" y="144" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="444.0" y="173" font-size="20" font-weight="650">Choose node and</text>
+<text x="444.0" y="198" font-size="20" font-weight="650">console</text>
+</g>
+<g data-flow-node="grant"><rect x="424.0" y="353" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="365" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="444.0" y="377" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="444.0" y="406" font-size="20" font-weight="650">Authorize and issue</text>
+<text x="444.0" y="431" font-size="20" font-weight="650">session grant</text>
+<text x="444.0" y="460" font-size="17" fill="#4f6278">Verify capability, endpoint</text>
+<text x="444.0" y="483" font-size="17" fill="#4f6278">and configuration</text>
+</g>
+<g data-flow-node="ssh"><rect x="60.0" y="632" width="310" height="123" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="644" width="4" height="99" rx="2" fill="#08758c"/>
+<text x="80.0" y="656" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="685" font-size="20" font-weight="650">SSH terminal</text>
+<text x="80.0" y="714" font-size="17" fill="#4f6278">Interactive node shell</text>
+</g>
+<g data-flow-node="sol"><rect x="424.0" y="632" width="310" height="146" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="424.0" y="644" width="4" height="122" rx="2" fill="#946200"/>
+<text x="444.0" y="656" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="685" font-size="20" font-weight="650">Serial over LAN</text>
+<text x="444.0" y="714" font-size="17" fill="#4f6278">FreeIPMI ipmiconsole to</text>
+<text x="444.0" y="737" font-size="17" fill="#4f6278">bound BMC</text>
+</g>
+<g data-flow-node="web"><rect x="788.0" y="632" width="310" height="146" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="788.0" y="644" width="4" height="122" rx="2" fill="#946200"/>
+<text x="808.0" y="656" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">INFRASTRUCTURE</text>
+<text x="808.0" y="685" font-size="20" font-weight="650">BMC Web or VNC</text>
+<text x="808.0" y="714" font-size="17" fill="#4f6278">Server-side browser bridge</text>
+<text x="808.0" y="737" font-size="17" fill="#4f6278">or configured VNC</text>
+</g>
+<g data-flow-node="view"><rect x="424.0" y="886" width="310" height="171" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="424.0" y="898" width="4" height="147" rx="2" fill="#2463d8"/>
+<text x="444.0" y="910" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="444.0" y="939" font-size="20" font-weight="650">Open console</text>
+<text x="444.0" y="964" font-size="20" font-weight="650">workspace</text>
+<text x="444.0" y="993" font-size="17" fill="#4f6278">Use the granted terminal or</text>
+<text x="444.0" y="1016" font-size="17" fill="#4f6278">noVNC surface</text>
+</g>
+</g></svg>

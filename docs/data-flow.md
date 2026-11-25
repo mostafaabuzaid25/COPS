@@ -91,10 +91,10 @@ live mutations or satisfy current safety interlocks.
 
 ## User intent to durable result
 
-A mutation follows control → Shiny/API input → fresh server authorization and
-validation → nonce-bound confirmation where required → service/provider →
-durable job/audit → result → UI refresh. Failure and terminal states stay explicit.
-New requests, not silent retries of finished jobs, represent new work.
+![Sensitive actions from request to audited result](infographics/architecture-action-flow.svg)
+
+The UI refreshes from the recorded result. Finished jobs stay terminal. Start a
+new request to perform new work.
 
 Placement writes go through the canonical mutation service or its targeted entry:
 lock → validate expected values/identity/RU spans → transaction updating

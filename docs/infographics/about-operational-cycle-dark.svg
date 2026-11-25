@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 886" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="about-operational-cycle">
+<title id="title">Research computing operations</title>
+<desc id="desc">Review the outcome to guide the next round of observation.. Observe and detect: . Investigate and communicate: . Maintain the infrastructure: . Plan and learn: . Observe and detect → Investigate and communicate. Investigate and communicate → Maintain the infrastructure. Maintain the infrastructure → Plan and learn</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="630" height="886" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Research computing operations</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Review the outcome to guide the next round of observation.</text>
+<path data-flow-from="s0" data-flow-to="s1" d="M 315.0 220 V 274.0 H 315.0 V 328" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="s1" data-flow-to="s2" d="M 315.0 428 V 482.0 H 315.0 V 536" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="s2" data-flow-to="s3" d="M 315.0 636 V 690.0 H 315.0 V 744" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="s0"><rect x="60.0" y="120" width="510" height="100" rx="10" fill="#13372d" stroke="#64d8aa" stroke-width="1.5"/>
+<rect x="60.0" y="132" width="4" height="76" rx="2" fill="#64d8aa"/>
+<text x="80.0" y="144" font-size="11" letter-spacing="1.1" fill="#64d8aa" font-weight="700">DATA</text>
+<text x="80.0" y="173" font-size="20" font-weight="650">Observe and detect</text>
+</g>
+<g data-flow-node="s1"><rect x="60.0" y="328" width="510" height="100" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="60.0" y="340" width="4" height="76" rx="2" fill="#c3a3ff"/>
+<text x="80.0" y="352" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="80.0" y="381" font-size="20" font-weight="650">Investigate and communicate</text>
+</g>
+<g data-flow-node="s2"><rect x="60.0" y="536" width="510" height="100" rx="10" fill="#40202c" stroke="#f39ab4" stroke-width="1.5"/>
+<rect x="60.0" y="548" width="4" height="76" rx="2" fill="#f39ab4"/>
+<text x="80.0" y="560" font-size="11" letter-spacing="1.1" fill="#f39ab4" font-weight="700">CONTROL</text>
+<text x="80.0" y="589" font-size="20" font-weight="650">Maintain the infrastructure</text>
+</g>
+<g data-flow-node="s3"><rect x="60.0" y="744" width="510" height="100" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="60.0" y="756" width="4" height="76" rx="2" fill="#78abff"/>
+<text x="80.0" y="768" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">STATE</text>
+<text x="80.0" y="797" font-size="20" font-weight="650">Plan and learn</text>
+</g>
+</g></svg>

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1158 843" role="img" aria-labelledby="title desc" data-theme="dark" data-flowchart="documentation-reading-paths">
+<title id="title">Find the right guide</title>
+<desc id="desc">Choose a starting point based on what you need to do.. Documentation Center: . Operate COPS: User Guide and Troubleshooting. Trace the system: Architecture, Data Acquisition and Data Flow. Administer and deploy: Configuration, Authentication and Installation. Task reference guides: Racks, Nodes, Topology, Notifications and Reports. Deployment and design guides: COPS OS, database isolation and AI service. Documentation Center → Operate COPS. Documentation Center → Trace the system. Documentation Center → Administer and deploy. Operate COPS → Task reference guides. Trace the system → Deployment and design guides. Administer and deploy → Deployment and design guides</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#a3b6ce"/></marker></defs>
+<rect width="1158" height="843" rx="14" fill="#0b1017"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#f4f7fb">
+<text x="32" y="38" font-size="27" font-weight="700">Find the right guide</text>
+<text x="32" y="72" font-size="17" fill="#b4c3d5">Choose a starting point based on what you need to do.</text>
+<path data-flow-from="start" data-flow-to="ops" d="M 579.0 220 V 274.0 H 215.0 V 328" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="start" data-flow-to="eng" d="M 579.0 220 V 274.0 H 579.0 V 328" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="start" data-flow-to="admin" d="M 579.0 220 V 274.0 H 943.0 V 328" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="ops" data-flow-to="tools" d="M 215.0 474 V 552.0 H 397.0 V 630" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="eng" data-flow-to="deploy" d="M 579.0 474 V 552.0 H 761.0 V 630" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="admin" data-flow-to="deploy" d="M 943.0 522 V 576.0 H 761.0 V 630" fill="none" stroke="#a3b6ce" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="start"><rect x="424.0" y="120" width="310" height="100" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="424.0" y="132" width="4" height="76" rx="2" fill="#78abff"/>
+<text x="444.0" y="144" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="444.0" y="173" font-size="20" font-weight="650">Documentation Center</text>
+</g>
+<g data-flow-node="ops"><rect x="60.0" y="328" width="310" height="146" rx="10" fill="#152a49" stroke="#78abff" stroke-width="1.5"/>
+<rect x="60.0" y="340" width="4" height="122" rx="2" fill="#78abff"/>
+<text x="80.0" y="352" font-size="11" letter-spacing="1.1" fill="#78abff" font-weight="700">ACCESS</text>
+<text x="80.0" y="381" font-size="20" font-weight="650">Operate COPS</text>
+<text x="80.0" y="410" font-size="17" fill="#b4c3d5">User Guide and</text>
+<text x="80.0" y="433" font-size="17" fill="#b4c3d5">Troubleshooting</text>
+</g>
+<g data-flow-node="eng"><rect x="424.0" y="328" width="310" height="146" rx="10" fill="#302343" stroke="#c3a3ff" stroke-width="1.5"/>
+<rect x="424.0" y="340" width="4" height="122" rx="2" fill="#c3a3ff"/>
+<text x="444.0" y="352" font-size="11" letter-spacing="1.1" fill="#c3a3ff" font-weight="700">SERVICE</text>
+<text x="444.0" y="381" font-size="20" font-weight="650">Trace the system</text>
+<text x="444.0" y="410" font-size="17" fill="#b4c3d5">Architecture, Data</text>
+<text x="444.0" y="433" font-size="17" fill="#b4c3d5">Acquisition and Data Flow</text>
+</g>
+<g data-flow-node="admin"><rect x="788.0" y="328" width="310" height="194" rx="10" fill="#40202c" stroke="#f39ab4" stroke-width="1.5"/>
+<rect x="788.0" y="340" width="4" height="170" rx="2" fill="#f39ab4"/>
+<text x="808.0" y="352" font-size="11" letter-spacing="1.1" fill="#f39ab4" font-weight="700">CONTROL</text>
+<text x="808.0" y="381" font-size="20" font-weight="650">Administer and</text>
+<text x="808.0" y="406" font-size="20" font-weight="650">deploy</text>
+<text x="808.0" y="435" font-size="17" fill="#b4c3d5">Configuration,</text>
+<text x="808.0" y="458" font-size="17" fill="#b4c3d5">Authentication and</text>
+<text x="808.0" y="481" font-size="17" fill="#b4c3d5">Installation</text>
+</g>
+<g data-flow-node="tools"><rect x="242.0" y="630" width="310" height="171" rx="10" fill="#13372d" stroke="#64d8aa" stroke-width="1.5"/>
+<rect x="242.0" y="642" width="4" height="147" rx="2" fill="#64d8aa"/>
+<text x="262.0" y="654" font-size="11" letter-spacing="1.1" fill="#64d8aa" font-weight="700">DATA</text>
+<text x="262.0" y="683" font-size="20" font-weight="650">Task reference</text>
+<text x="262.0" y="708" font-size="20" font-weight="650">guides</text>
+<text x="262.0" y="737" font-size="17" fill="#b4c3d5">Racks, Nodes, Topology,</text>
+<text x="262.0" y="760" font-size="17" fill="#b4c3d5">Notifications and Reports</text>
+</g>
+<g data-flow-node="deploy"><rect x="606.0" y="630" width="310" height="171" rx="10" fill="#202c3b" stroke="#b5c5d8" stroke-width="1.5"/>
+<rect x="606.0" y="642" width="4" height="147" rx="2" fill="#b5c5d8"/>
+<text x="626.0" y="654" font-size="11" letter-spacing="1.1" fill="#b5c5d8" font-weight="700">ARTIFACT</text>
+<text x="626.0" y="683" font-size="20" font-weight="650">Deployment and</text>
+<text x="626.0" y="708" font-size="20" font-weight="650">design guides</text>
+<text x="626.0" y="737" font-size="17" fill="#b4c3d5">COPS OS, database isolation</text>
+<text x="626.0" y="760" font-size="17" fill="#b4c3d5">and AI service</text>
+</g>
+</g></svg>

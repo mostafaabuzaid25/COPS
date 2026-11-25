@@ -93,7 +93,7 @@ The mission of COPS is to help research-computing teams operate infrastructure m
 
 The operational model is simple:
 
-**Infrastructure Data → Context → Insight → Decision → Action**
+![From infrastructure evidence to action](infographics/about-decision-flow.svg)
 
 COPS integrates information from existing authoritative systems rather than unnecessarily replacing trusted HPC administration tools. It correlates, contextualizes, and presents that information so that administrators can move from observation to action with less friction.
 
@@ -148,7 +148,7 @@ These domains are presented together so that an administrator can move from high
 
 COPS is not intended to simply produce more dashboards. The desired administrator journey is:
 
-**Data Center → Cluster → Rack → Node → Component → Metric or Event → Context → Decision**
+![Fleet investigation flow](infographics/about-investigation-flow.svg)
 
 An administrator should be able to start with the overall environment, identify something requiring attention, drill into a rack or server, inspect the hardware, compare OS, BMC, and Slurm information, examine historical behavior and events, and reach an informed conclusion without losing context.
 
@@ -183,7 +183,7 @@ Sources are correlated rather than treated independently, so that a missing or s
 
 COPS supports the operational lifecycle of research-computing infrastructure.
 
-**OBSERVE → DETECT → INVESTIGATE → COMMUNICATE → MAINTAIN → PLAN → LEARN**
+![Research computing operations](infographics/about-operational-cycle.svg)
 
 | Stage | Purpose |
 |---|---|
@@ -203,7 +203,7 @@ Each stage is connected. The goal is to close the loop between observing the inf
 
 The evolution of COPS can be described as a progression:
 
-**Monitoring → Analysis → Recommendation → Prediction → Assisted Operations**
+![Direction for assisted operations](infographics/about-future-roadmap.svg)
 
 Future capabilities may include:
 

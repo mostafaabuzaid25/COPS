@@ -2,10 +2,9 @@
 
 > [← Back to README](../README.md)
 
-Reconciled against application sources, COPS OS tooling and the latest deployment
-handover on **2026-11-10**. This guide describes implemented boundaries; the
-[COPS OS specification](architecture/cops-os-1.0-design.md) describes the target.
-Deployment observations are dated records, not fresh infrastructure verification.
+This guide describes the application boundaries and the **November 22, 2026**
+deployment record. The [COPS OS specification](architecture/cops-os-1.0-design.md)
+describes the target appliance.
 
 ## Runtime and deployment layers
 
@@ -96,8 +95,7 @@ bounded service/background paths. See [Data Flow](data-flow.md).
 
 ## Operations and trust boundaries
 
-Sensitive actions follow intent → server session/capability/auth-mode checks →
-nonce-bound shared confirmation → service → provider/background job → audit/result.
+![Sensitive actions from request to audited result](infographics/architecture-action-flow.svg)
 The browser cannot supply arbitrary credentials or executable BMC targets.
 Historical Time Machine evidence cannot authorize live actions.
 

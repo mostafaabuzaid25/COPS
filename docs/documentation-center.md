@@ -6,11 +6,12 @@ The Documentation Center is the offline library for the COPS application and its
 developing Proxmox/LXC appliance. The in-app reader and public documentation site
 render the same curated Markdown catalog from `R/docs_ui.R`.
 
-The architecture entry points were reconciled on **2026-11-10**. Current behavior,
-recorded deployment observations, target designs and historical evidence have
-different meanings; use the status stated in each guide.
+The guides distinguish current application behavior, dated deployment records,
+and planned capabilities. Check the status stated in each guide.
 
 ## Start with a goal
+
+![Reading paths for operators, administrators and maintainers](infographics/documentation-reading-paths.svg)
 
 | Goal | Reading path |
 | --- | --- |
@@ -31,10 +32,11 @@ COPS uses verified HTTPS Target Agents for OS/Slurm evidence, management-side
 FreeIPMI for BMC evidence and read-only SNMP for infrastructure. Canonical
 placement is in the registry; `racks.csv` is a controlled artifact.
 
-The latest handover records Core inside LXC CT 100 on a Proxmox host. The
-six-role appliance allocation is not proof that every service has migrated.
-Existing application consumers still use local SQLite stores. Offline media,
-full database isolation, recovery and HA have separate acceptance gates.
+The November 22 deployment record places the application, workers and primary
+SQLite stores in Core CT 100. CT 110 holds the inventory service boundary and
+is the disaster recovery backup target. CT 160 serves optional private inference.
+See [COPS OS & Deployment](deployment-architecture.md) for the recorded placement
+and release gates.
 
 ## Operations and infrastructure library
 

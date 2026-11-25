@@ -1,1 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc"><title id="title">COPS Security Model</title><desc id="desc">Identity, authorization, transport, secrets, and audit are enforced at separate boundaries</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6a7c91"/></marker><style>text{font-family:Inter,Segoe UI,Arial,sans-serif}.t{fill:#0c1319}.m{fill:#3c4d60}.edge{stroke:#6a7c91;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.small{font-size:13px;fill:#3c4d60}</style></defs><text x="42" y="48" class="t" font-size="30" font-weight="700">COPS Security Model</text><text x="42" y="76" class="m" font-size="16">Identity, authorization, transport, secrets, and audit are enforced at separate boundaries</text><path d="M280,200 H315 V200 H350" class="edge"/><path d="M580,200 H615 V200 H650" class="edge"/><path d="M900,200 H935 V200 H970" class="edge"/><path d="M465,280 V340 H625 V400" class="edge"/><path d="M775,280 V340 H625 V400" class="edge"/><rect x="50" y="120" width="230" height="160" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="68" y="152" class="t" font-size="18" font-weight="700">Identity</text><text x="68" y="176" class="small">Institutional/Linux identity</text><text x="68" y="196" class="small">COPS session state</text><text x="68" y="216" class="small">Optional SSO integration</text><rect x="350" y="120" width="230" height="160" rx="16" fill="#cdede4" stroke="#46c057" stroke-width="2"/><text x="368" y="152" class="t" font-size="18" font-weight="700">Authorization</text><text x="368" y="176" class="small">Exact capabilities</text><text x="368" y="196" class="small">Cluster-scoped filtering</text><text x="368" y="216" class="small">Recheck sensitive actions</text><rect x="650" y="120" width="250" height="160" rx="16" fill="#eddcc5" stroke="#b48518" stroke-width="2"/><text x="668" y="152" class="t" font-size="18" font-weight="700">Execution Boundary</text><text x="668" y="176" class="small">HTTP exporters for telemetry</text><text x="668" y="196" class="small">Agent hardware API</text><text x="668" y="216" class="small">SSH only explicit features</text><rect x="970" y="120" width="250" height="160" rx="16" fill="#e6cacc" stroke="#941212" stroke-width="2"/><text x="988" y="152" class="t" font-size="18" font-weight="700">Secret Boundary</text><text x="988" y="176" class="small">Root-only credentials/tokens</text><text x="988" y="196" class="small">No secrets in argv/browser/cache</text><text x="988" y="216" class="small">Token-gated exporter POST</text><rect x="350" y="400" width="550" height="130" rx="16" fill="#cfc4e2" stroke="#300073" stroke-width="2"/><text x="368" y="432" class="t" font-size="18" font-weight="700">Audit + Safety</text><text x="368" y="456" class="small">Live evidence · drain/job interlocks · confirmation binding</text><text x="368" y="476" class="small">Independent audit/notification records</text><rect x="42" y="620" width="1196" height="52" rx="12" fill="#dce4ee" stroke="#a1b5cb"/><text x="60" y="648" class="small">Telemetry GETs and state-changing POSTs have different trust requirements; action tokens fail closed when absent.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 1214" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="security-model">
+<title id="title">Authorize a protected operation</title>
+<desc id="desc">The server validates identity, scope and action-specific policy.. Authenticate identity: . Validate session, capability and scope: . Confirm sensitive intent: Recheck live interlocks and target. Execute an allowed provider operation: Use server-side credentials and bounded input. Record audit and outcome: . Authenticate identity → Validate session, capability and scope. Validate session, capability and scope → Confirm sensitive intent. Confirm sensitive intent → Execute an allowed provider operation. Execute an allowed provider operation → Record audit and outcome</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="630" height="1214" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Authorize a protected operation</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">The server validates identity, scope and action-specific</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">policy.</text>
+<path data-flow-from="identity" data-flow-to="request" d="M 315.0 244 V 298.0 H 315.0 V 352" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="request" data-flow-to="confirm" d="M 315.0 477 V 531.0 H 315.0 V 585" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="confirm" data-flow-to="execute" d="M 315.0 708 V 762.0 H 315.0 V 816" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="execute" data-flow-to="audit" d="M 315.0 964 V 1018.0 H 315.0 V 1072" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="identity"><rect x="60.0" y="144" width="510" height="100" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="60.0" y="156" width="4" height="76" rx="2" fill="#2463d8"/>
+<text x="80.0" y="168" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="80.0" y="197" font-size="20" font-weight="650">Authenticate identity</text>
+</g>
+<g data-flow-node="request"><rect x="60.0" y="352" width="510" height="125" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="364" width="4" height="101" rx="2" fill="#6941b5"/>
+<text x="80.0" y="376" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="405" font-size="20" font-weight="650">Validate session, capability and</text>
+<text x="80.0" y="430" font-size="20" font-weight="650">scope</text>
+</g>
+<g data-flow-node="confirm"><rect x="60.0" y="585" width="510" height="123" rx="10" fill="#fff0f2" stroke="#ac3457" stroke-width="1.5"/>
+<rect x="60.0" y="597" width="4" height="99" rx="2" fill="#ac3457"/>
+<text x="80.0" y="609" font-size="11" letter-spacing="1.1" fill="#ac3457" font-weight="700">CONTROL</text>
+<text x="80.0" y="638" font-size="20" font-weight="650">Confirm sensitive intent</text>
+<text x="80.0" y="667" font-size="17" fill="#4f6278">Recheck live interlocks and target</text>
+</g>
+<g data-flow-node="execute"><rect x="60.0" y="816" width="510" height="148" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="60.0" y="828" width="4" height="124" rx="2" fill="#6941b5"/>
+<text x="80.0" y="840" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="80.0" y="869" font-size="20" font-weight="650">Execute an allowed provider</text>
+<text x="80.0" y="894" font-size="20" font-weight="650">operation</text>
+<text x="80.0" y="923" font-size="17" fill="#4f6278">Use server-side credentials and bounded input</text>
+</g>
+<g data-flow-node="audit"><rect x="60.0" y="1072" width="510" height="100" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="1084" width="4" height="76" rx="2" fill="#137653"/>
+<text x="80.0" y="1096" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="1125" font-size="20" font-weight="650">Record audit and outcome</text>
+</g>
+</g></svg>

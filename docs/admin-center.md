@@ -61,7 +61,9 @@ Each section page renders a breadcrumb, `h1`, purpose line, freshness
 stamp, and the mounted body via `cops_admin_section_page()` +
 `cops_admin_section_body()`.
 
-## Edit model: draft → pending → review → apply
+## Edit and apply configuration
+
+![Configuration draft and review flow](infographics/admin-draft-flow.svg)
 
 Admin edits never write on keystroke. The shared interaction is:
 

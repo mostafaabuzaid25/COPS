@@ -75,8 +75,7 @@ Rscript --vanilla tests/test-public-docs.R
 ./bin/cops-sanity-check
 ```
 
-Order: unit → mock API → fixture integration → browser fixture →
-software-wide regression → sanity. There is no live-node or canary stage.
+![Order of development verification](infographics/development-verification-flow.svg)
 Power/reset/reboot/shutdown and destructive controls use mocks or dry-run only.
 Check filesystem use before large artifacts; 60% is the hard quota, with large
 scratch on the approved scratch filesystem.

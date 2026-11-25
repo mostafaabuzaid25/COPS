@@ -1,1 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc"><title id="title">Notification Pipeline</title><desc id="desc">Collection evidence drives a durable stateful incident engine outside browser sessions</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6a7c91"/></marker><style>text{font-family:Inter,Segoe UI,Arial,sans-serif}.t{fill:#0c1319}.m{fill:#3c4d60}.edge{stroke:#6a7c91;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.dash{stroke-dasharray:8 7}.lbl{font-size:14px;font-weight:600;fill:#1c2937}.small{font-size:13px;fill:#3c4d60}</style></defs><text x="42" y="48" class="t" font-size="30" font-weight="700">Notification Pipeline</text><text x="42" y="76" class="m" font-size="16">Collection evidence drives a durable stateful incident engine outside browser sessions</text><path d="M228,240 H260" class="edge"/><path d="M496,240 H526" class="edge"/><path d="M736,240 H766" class="edge"/><path d="M966,240 H996" class="edge"/><path d="M631,335 V382 V430" class="edge"/><path d="M631,430 V382 V335" class="edge dash"/><rect x="635" y="360" width="70" height="22" rx="6" fill="#e8ecf2" opacity=".94"/><text x="639" y="374" class="lbl">manage</text><rect x="42" y="145" width="186" height="190" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="60" y="177" class="t" font-size="18" font-weight="700">Evidence</text><text x="60" y="201" class="small">Merged snapshot</text><text x="60" y="221" class="small">Service watcher cache</text><text x="60" y="241" class="small">Audit/action events</text><text x="60" y="261" class="small">Workload findings</text><rect x="260" y="145" width="236" height="190" rx="16" fill="#cdede4" stroke="#46c057" stroke-width="2"/><text x="278" y="177" class="t" font-size="18" font-weight="700">Evaluation Worker</text><text x="278" y="201" class="small">Metric/service rules</text><text x="278" y="221" class="small">Slurm classify / policy</text><text x="278" y="241" class="small">NORMAL → PENDING → FIRING</text><text x="278" y="261" class="small">RECOVERING → RESOLVED</text><rect x="526" y="145" width="210" height="190" rx="16" fill="#cfc4e2" stroke="#300073" stroke-width="2"/><text x="544" y="177" class="t" font-size="18" font-weight="700">Incident Store</text><text x="544" y="201" class="small">SQLite WAL</text><text x="544" y="221" class="small">Persistence + dedupe</text><text x="544" y="241" class="small">Escalation + priority</text><text x="544" y="261" class="small">Suppression + cooldown</text><rect x="766" y="145" width="200" height="190" rx="16" fill="#d6e0f5" stroke="#3b6fd4" stroke-width="2"/><text x="784" y="177" class="t" font-size="18" font-weight="700">Render</text><text x="784" y="201" class="small">Design-system render</text><text x="784" y="221" class="small">HTML + plain text</text><text x="784" y="241" class="small">Structured digest</text><text x="784" y="261" class="small">Tones + subject tags</text><rect x="996" y="145" width="242" height="190" rx="16" fill="#eddcc5" stroke="#b48518" stroke-width="2"/><text x="1014" y="177" class="t" font-size="18" font-weight="700">Durable Outbox</text><text x="1014" y="201" class="small">Recipient routing</text><text x="1014" y="221" class="small">Flood caps + retries</text><text x="1014" y="241" class="small">Atomic claims · audit</text><text x="1014" y="261" class="small">Local sendmail submission</text><rect x="521" y="430" width="220" height="110" rx="16" fill="#d3dae4" stroke="#616a74" stroke-width="2"/><text x="539" y="462" class="t" font-size="18" font-weight="700">Config UI</text><text x="539" y="486" class="small">Rules · health · deliveries</text><text x="539" y="506" class="small">Templates · test email</text><text x="539" y="526" class="small">Synthetic tests only</text><rect x="42" y="620" width="1196" height="52" rx="12" fill="#dce4ee" stroke="#a1b5cb"/><text x="60" y="648" class="small">Watched services are collected over HTTP exporter APIs. Browser sessions do not poll nodes or evaluate incidents.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1424" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="notification-pipeline">
+<title id="title">Notification and digest flow</title>
+<desc id="desc">The scheduled worker evaluates evidence and the outbox tracks delivery.. Published evidence and events: Snapshot, service, workload and audited actions. New SEL records: Logged activity under Hardware alerts. Evaluate and classify: Track incidents and recovery where applicable. Apply feed and recipient policy: Severity gates, cooldown and batch schedule. Queue immediate message: . Build scheduled digest: Summarize the applicable event window. Durable outbox: Render HTML and text, send and record results. Published evidence and events → Evaluate and classify. New SEL records → Evaluate and classify. Evaluate and classify → Apply feed and recipient policy. Apply feed and recipient policy → Queue immediate message. Apply feed and recipient policy → Build scheduled digest. Queue immediate message → Durable outbox. Build scheduled digest → Durable outbox</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="794" height="1424" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Notification and digest flow</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">The scheduled worker evaluates evidence and the outbox tracks delivery.</text>
+<path data-flow-from="evidence" data-flow-to="evaluation" d="M 215.0 291 V 345.0 H 397.0 V 399" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="sel" data-flow-to="evaluation" d="M 579.0 266 V 332.5 H 397.0 V 399" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="evaluation" data-flow-to="routing" d="M 397.0 570 V 624.0 H 397.0 V 678" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="routing" data-flow-to="immediate" d="M 397.0 849 V 903.0 H 215.0 V 957" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="routing" data-flow-to="digest" d="M 397.0 849 V 903.0 H 579.0 V 957" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="immediate" data-flow-to="outbox" d="M 215.0 1082 V 1159.0 H 397.0 V 1236" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="digest" data-flow-to="outbox" d="M 579.0 1128 V 1182.0 H 397.0 V 1236" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="evidence"><rect x="60.0" y="120" width="310" height="171" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="132" width="4" height="147" rx="2" fill="#137653"/>
+<text x="80.0" y="144" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="173" font-size="20" font-weight="650">Published evidence</text>
+<text x="80.0" y="198" font-size="20" font-weight="650">and events</text>
+<text x="80.0" y="227" font-size="17" fill="#4f6278">Snapshot, service, workload</text>
+<text x="80.0" y="250" font-size="17" fill="#4f6278">and audited actions</text>
+</g>
+<g data-flow-node="sel"><rect x="424.0" y="120" width="310" height="146" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="424.0" y="132" width="4" height="122" rx="2" fill="#946200"/>
+<text x="444.0" y="144" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="173" font-size="20" font-weight="650">New SEL records</text>
+<text x="444.0" y="202" font-size="17" fill="#4f6278">Logged activity under</text>
+<text x="444.0" y="225" font-size="17" fill="#4f6278">Hardware alerts</text>
+</g>
+<g data-flow-node="evaluation"><rect x="242.0" y="399" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="242.0" y="411" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="262.0" y="423" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="262.0" y="452" font-size="20" font-weight="650">Evaluate and</text>
+<text x="262.0" y="477" font-size="20" font-weight="650">classify</text>
+<text x="262.0" y="506" font-size="17" fill="#4f6278">Track incidents and recovery</text>
+<text x="262.0" y="529" font-size="17" fill="#4f6278">where applicable</text>
+</g>
+<g data-flow-node="routing"><rect x="242.0" y="678" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="242.0" y="690" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="262.0" y="702" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="262.0" y="731" font-size="20" font-weight="650">Apply feed and</text>
+<text x="262.0" y="756" font-size="20" font-weight="650">recipient policy</text>
+<text x="262.0" y="785" font-size="17" fill="#4f6278">Severity gates, cooldown and</text>
+<text x="262.0" y="808" font-size="17" fill="#4f6278">batch schedule</text>
+</g>
+<g data-flow-node="immediate"><rect x="60.0" y="957" width="310" height="125" rx="10" fill="#fff0f2" stroke="#ac3457" stroke-width="1.5"/>
+<rect x="60.0" y="969" width="4" height="101" rx="2" fill="#ac3457"/>
+<text x="80.0" y="981" font-size="11" letter-spacing="1.1" fill="#ac3457" font-weight="700">CONTROL</text>
+<text x="80.0" y="1010" font-size="20" font-weight="650">Queue immediate</text>
+<text x="80.0" y="1035" font-size="20" font-weight="650">message</text>
+</g>
+<g data-flow-node="digest"><rect x="424.0" y="957" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="969" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="444.0" y="981" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="444.0" y="1010" font-size="20" font-weight="650">Build scheduled</text>
+<text x="444.0" y="1035" font-size="20" font-weight="650">digest</text>
+<text x="444.0" y="1064" font-size="17" fill="#4f6278">Summarize the applicable</text>
+<text x="444.0" y="1087" font-size="17" fill="#4f6278">event window</text>
+</g>
+<g data-flow-node="outbox"><rect x="242.0" y="1236" width="310" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="242.0" y="1248" width="4" height="122" rx="2" fill="#137653"/>
+<text x="262.0" y="1260" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="262.0" y="1289" font-size="20" font-weight="650">Durable outbox</text>
+<text x="262.0" y="1318" font-size="17" fill="#4f6278">Render HTML and text, send</text>
+<text x="262.0" y="1341" font-size="17" fill="#4f6278">and record results</text>
+</g>
+</g></svg>

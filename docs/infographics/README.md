@@ -24,7 +24,7 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 
 | Infographic | Current meaning |
 |---|---|
-| `cops-current-architecture.svg` | Current Core LXC/runtime, local stores, independent Agent/OOB/SNMP providers and appliance release boundary; paired dark variant |
+| `cops-current-architecture.svg` | Recorded Core LXC, local stores, independent Agent/OOB/SNMP providers, DR backup target and optional inference |
 | `architecture-overview.svg` | Browser → frontend → management → HTTP exporters / BMC boundaries; SSH shown only as an explicit limited-use path |
 | `architecture-stack.svg` | Access, operations, and managed-infrastructure responsibilities |
 | `data-flow.svg` | Node agent provider (OS telemetry) + management-side FreeIPMI OOB BMC sweep + Slurm agent provider → normalized merge → consumers |
@@ -49,8 +49,8 @@ follow the same no-Mermaid rule.
 
 ## Color flowchart coverage
 
-All text-only SVG diagrams and diagram fences in the maintained guides have
-native color-flowchart replacements. The model inventory is
+The cataloged guides use native color flowcharts for architecture, evidence
+paths and workflows. The model inventory is
 [`regenerate/flowcharts.json`](regenerate/flowcharts.json), with light/dark pairs
 and accessible source/transition descriptions. It covers provider acquisition,
 network and scheduler paths, workload policies, inventory authority/lifecycle,

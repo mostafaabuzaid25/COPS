@@ -15,6 +15,24 @@ NS = {'s': 'http://www.w3.org/2000/svg'}
 
 
 class DocumentationFlowcharts(unittest.TestCase):
+    def test_catalog_images_use_flowchart_models(self):
+        model = json.loads(MODEL.read_text())
+        graph_ids = {graph['id'] for graph in model['graphs']}
+        catalog = (ROOT / 'R/docs_ui.R').read_text()
+        paths = set(re.findall(r'path = "([^"]+\.md)"', catalog))
+        for path in sorted(paths):
+            document = ROOT / path
+            if not document.is_file():
+                continue
+            source = document.read_text()
+            figures = re.findall(r'!\[[^\n]*?\]\(([^\s)]+)\)', source)
+            for figure in figures:
+                with self.subTest(guide=path, figure=figure):
+                    asset = (document.parent / figure).resolve()
+                    self.assertEqual(asset.parent, ASSETS)
+                    self.assertEqual(asset.suffix, '.svg')
+                    self.assertIn(asset.stem, graph_ids)
+
     def test_generated_nodes_and_edges_preserve_model(self):
         model = json.loads(MODEL.read_text())
         for graph in model['graphs']:

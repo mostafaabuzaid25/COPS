@@ -1,1 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc"><title id="title">Hardware / Out-of-band Path</title><desc id="desc">BMC evidence is produced by the FreeIPMI out-of-band collector — no in-band IPMI</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6a7c91"/></marker><style>text{font-family:Inter,Segoe UI,Arial,sans-serif}.t{fill:#0c1319}.m{fill:#3c4d60}.edge{stroke:#6a7c91;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.lbl{font-size:14px;font-weight:600;fill:#1c2937}.small{font-size:13px;fill:#3c4d60}</style></defs><text x="42" y="48" class="t" font-size="30" font-weight="700">Hardware / Out-of-band Path</text><text x="42" y="76" class="m" font-size="16">BMC evidence is produced by the FreeIPMI out-of-band collector — no in-band IPMI</text><path d="M295,295 H342 V182 H390" class="edge"/><rect x="338" y="216" width="86" height="22" rx="6" fill="#e8ecf2" opacity=".94"/><text x="342" y="231" class="lbl">RMCP+/conf</text><path d="M295,295 H342 V430 H390" class="edge"/><rect x="338" y="340" width="70" height="22" rx="6" fill="#e8ecf2" opacity=".94"/><text x="342" y="354" class="lbl">remote</text><path d="M640,182 H700 V310 H760" class="edge"/><path d="M640,430 H700 V310 H760" class="edge"/><path d="M1010,310 H1045 V310 H1080" class="edge"/><rect x="55" y="210" width="240" height="170" rx="16" fill="#cdede4" stroke="#46c057" stroke-width="2"/><text x="73" y="242" class="t" font-size="18" font-weight="700">&lt;COPS_MGMT&gt;</text><text x="73" y="266" class="small">Hardware API client</text><text x="73" y="286" class="small">mTLS + read token to agents</text><text x="73" y="306" class="small">Bound BMC credentials</text><rect x="390" y="110" width="250" height="145" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="408" y="142" class="t" font-size="18" font-weight="700">FreeIPMI OOB sweep</text><text x="408" y="166" class="small">ipmi-sensors / ipmi-sel / bmc-info</text><text x="408" y="186" class="small">read-only ops only</text><text x="408" y="206" class="small">Runs on the management host</text><rect x="390" y="355" width="250" height="150" rx="16" fill="#eddcc5" stroke="#b48518" stroke-width="2"/><text x="408" y="387" class="t" font-size="18" font-weight="700">Off-node providers</text><text x="408" y="411" class="small">CopsFreeIpmiAdapter -D LAN_2_0</text><text x="408" y="431" class="small">RMCP+ to verified BMC binding</text><text x="408" y="451" class="small">SEL · FRU · sensors · chassis</text><rect x="760" y="225" width="250" height="170" rx="16" fill="#e6cacc" stroke="#941212" stroke-width="2"/><text x="778" y="257" class="t" font-size="18" font-weight="700">BMC hardware</text><text x="778" y="281" class="small">Power state</text><text x="778" y="301" class="small">Thermal / fans / FRU / SEL</text><text x="778" y="321" class="small">LAN down → unreachable</text><rect x="1080" y="245" width="155" height="130" rx="16" fill="#cfc4e2" stroke="#300073" stroke-width="2"/><text x="1098" y="277" class="t" font-size="18" font-weight="700">HW evidence</text><text x="1098" y="301" class="small">Current result</text><text x="1098" y="321" class="small">Last-known labeled</text><text x="1098" y="341" class="small">separately</text><rect x="42" y="620" width="1196" height="52" rx="12" fill="#dce4ee" stroke="#a1b5cb"/><text x="60" y="648" class="small">All BMC access is management-side FreeIPMI OOB — in-band IPMI is purged; unreachable BMCs are honestly unavailable.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1098" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="hardware-collector-path">
+<title id="title">Independent hardware collection paths</title>
+<desc id="desc">Target Agent OS telemetry and FreeIPMI BMC evidence have separate failure boundaries.. COPS collection: . Target Agent API: Verified HTTPS, local OS-native sources. Management-side FreeIPMI: Read-only OOB operations and bound credentials. OS hardware evidence: CPU, memory, disks and local thermals. BMC evidence: Remote IPMI 2.0 LAN, sensors, FRU and chassis. Normalize and publish: Preserve each source&#x27;s status. COPS collection → Target Agent API. COPS collection → Management-side FreeIPMI. Target Agent API → OS hardware evidence. Management-side FreeIPMI → BMC evidence. OS hardware evidence → Normalize and publish. BMC evidence → Normalize and publish</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="794" height="1098" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Independent hardware collection paths</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Target Agent OS telemetry and FreeIPMI BMC evidence have separate failure</text>
+<text x="32" y="96" font-size="17" fill="#4f6278">boundaries.</text>
+<path data-flow-from="core" data-flow-to="agent" d="M 397.0 244 V 298.0 H 215.0 V 352" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="core" data-flow-to="collector" d="M 397.0 244 V 298.0 H 579.0 V 352" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="agent" data-flow-to="os" d="M 215.0 498 V 564.5 H 215.0 V 631" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="collector" data-flow-to="bmc" d="M 579.0 523 V 577.0 H 579.0 V 631" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="os" data-flow-to="merge" d="M 215.0 777 V 831.0 H 397.0 V 885" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="bmc" data-flow-to="merge" d="M 579.0 777 V 831.0 H 397.0 V 885" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="core"><rect x="242.0" y="144" width="310" height="100" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="242.0" y="156" width="4" height="76" rx="2" fill="#6941b5"/>
+<text x="262.0" y="168" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="262.0" y="197" font-size="20" font-weight="650">COPS collection</text>
+</g>
+<g data-flow-node="agent"><rect x="60.0" y="352" width="310" height="146" rx="10" fill="#e4f5fa" stroke="#08758c" stroke-width="1.5"/>
+<rect x="60.0" y="364" width="4" height="122" rx="2" fill="#08758c"/>
+<text x="80.0" y="376" font-size="11" letter-spacing="1.1" fill="#08758c" font-weight="700">LOCAL NODE</text>
+<text x="80.0" y="405" font-size="20" font-weight="650">Target Agent API</text>
+<text x="80.0" y="434" font-size="17" fill="#4f6278">Verified HTTPS, local</text>
+<text x="80.0" y="457" font-size="17" fill="#4f6278">OS-native sources</text>
+</g>
+<g data-flow-node="collector"><rect x="424.0" y="352" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="364" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="444.0" y="376" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="444.0" y="405" font-size="20" font-weight="650">Management-side</text>
+<text x="444.0" y="430" font-size="20" font-weight="650">FreeIPMI</text>
+<text x="444.0" y="459" font-size="17" fill="#4f6278">Read-only OOB operations and</text>
+<text x="444.0" y="482" font-size="17" fill="#4f6278">bound credentials</text>
+</g>
+<g data-flow-node="os"><rect x="60.0" y="631" width="310" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="60.0" y="643" width="4" height="122" rx="2" fill="#137653"/>
+<text x="80.0" y="655" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="80.0" y="684" font-size="20" font-weight="650">OS hardware evidence</text>
+<text x="80.0" y="713" font-size="17" fill="#4f6278">CPU, memory, disks and local</text>
+<text x="80.0" y="736" font-size="17" fill="#4f6278">thermals</text>
+</g>
+<g data-flow-node="bmc"><rect x="424.0" y="631" width="310" height="146" rx="10" fill="#fff4db" stroke="#946200" stroke-width="1.5"/>
+<rect x="424.0" y="643" width="4" height="122" rx="2" fill="#946200"/>
+<text x="444.0" y="655" font-size="11" letter-spacing="1.1" fill="#946200" font-weight="700">INFRASTRUCTURE</text>
+<text x="444.0" y="684" font-size="20" font-weight="650">BMC evidence</text>
+<text x="444.0" y="713" font-size="17" fill="#4f6278">Remote IPMI 2.0 LAN,</text>
+<text x="444.0" y="736" font-size="17" fill="#4f6278">sensors, FRU and chassis</text>
+</g>
+<g data-flow-node="merge"><rect x="242.0" y="885" width="310" height="171" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="242.0" y="897" width="4" height="147" rx="2" fill="#137653"/>
+<text x="262.0" y="909" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="262.0" y="938" font-size="20" font-weight="650">Normalize and</text>
+<text x="262.0" y="963" font-size="20" font-weight="650">publish</text>
+<text x="262.0" y="992" font-size="17" fill="#4f6278">Preserve each source&#x27;s</text>
+<text x="262.0" y="1015" font-size="17" fill="#4f6278">status</text>
+</g>
+</g></svg>

@@ -383,12 +383,12 @@ test delivery path; it does not alter a real node or service.
 
 ## Guided rule editor
 
-The incident-rule editor keeps its ten logical steps (`data-rule-step` 1–10:
-What to monitor → Scope → Trigger → Persistence & recovery → Severity →
-Cooldown/batching → Recipients & escalation → Preview → Test → Save &
-enable), grouped under four disclosure blocks — **Details & trigger**,
-**Recovery**, **Notification behavior**, and **Recipients** — with Preview,
-Test, and Save always visible. The same inputs and ids
+![Incident rule setup and validation](infographics/rule-editor-flow.svg)
+
+The editor groups its ten logical steps (`data-rule-step` 1–10) under four
+disclosure blocks. **Details & trigger**,
+**Recovery**, **Notification behavior**, and **Recipients** organize the inputs.
+Preview, Test, and Save stay visible. The same inputs and ids
 back every step; a client-side completeness marker is cosmetic only —
 `cops_rule_validate()` remains authoritative. The Details block renders a
 one-line human sentence of the staged condition via `cops_rule_condition_label()`.

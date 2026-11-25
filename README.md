@@ -7,10 +7,9 @@ and Mr. Kelvin assistance share one authorization and evidence model.
 
 ## Current architecture
 
-The application and the COPS OS appliance are related layers of this repository.
-The application runs today; the complete appliance release remains in development.
-This overview was reconciled with source and the deployment handover on
-**2026-11-10**. Recorded deployment details are observations, not a new live audit.
+This repository contains the COPS application and the COPS OS appliance tooling.
+The diagram reflects the **November 22, 2026** deployment record. The complete
+appliance release remains in development.
 
 ![COPS application and appliance boundaries](docs/infographics/cops-current-architecture.svg)
 
@@ -28,11 +27,11 @@ checkout and the container's `/opt/COPS` are separate deployment locations.
 Older `deploy/systemd/` units remain available for conventional installations;
 their service names and loopback bindings must not be assumed for every site.
 
-The COPS OS allocation proposes Core 100, Database 110, Telemetry 120,
-Workers 130, optional AI 140 and Gateway 150. These are preferred IDs, not a
-discovery result. Full database separation is unfinished: the inventory domain
-service proves a typed boundary, not a replacement for all direct SQLite
-consumers. No production HA or completed COPS OS release is claimed.
+The recorded consolidation keeps the application, collection, workers and
+primary SQLite stores in CT 100. CT 110 is the disaster recovery backup target
+and also hosts the inventory domain service. CT 160 hosts optional private
+inference. The appliance specification describes the separate service roles
+and their release gates.
 See [Architecture](docs/architecture.md) and
 [COPS OS & Deployment](docs/deployment-architecture.md).
 

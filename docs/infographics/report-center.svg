@@ -1,1 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc"><title id="title">Report Center</title><desc id="desc">Reports consume the same published evidence as the UI and notifications</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6a7c91"/></marker><style>text{font-family:Inter,Segoe UI,Arial,sans-serif}.t{fill:#0c1319}.m{fill:#3c4d60}.edge{stroke:#6a7c91;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.small{font-size:13px;fill:#3c4d60}</style></defs><text x="42" y="48" class="t" font-size="30" font-weight="700">Report Center</text><text x="42" y="76" class="m" font-size="16">Reports consume the same published evidence as the UI and notifications</text><path d="M265,285 H308 V285 H350" class="edge"/><path d="M600,285 H645 V200 H690" class="edge"/><path d="M600,285 H645 V430 H690" class="edge"/><path d="M920,200 H965 V305 H1010" class="edge"/><path d="M920,430 H965 V305 H1010" class="edge"/><rect x="45" y="210" width="220" height="150" rx="16" fill="#c8e8ed" stroke="#2fc6ba" stroke-width="2"/><text x="63" y="242" class="t" font-size="18" font-weight="700">Published Snapshot</text><text x="63" y="266" class="small">Normalized nodes + provenance</text><text x="63" y="286" class="small">History / retired assets</text><text x="63" y="306" class="small">Network model evidence</text><rect x="350" y="180" width="250" height="210" rx="16" fill="#cdede4" stroke="#46c057" stroke-width="2"/><text x="368" y="212" class="t" font-size="18" font-weight="700">Report Worker</text><text x="368" y="236" class="small">Validate evidence</text><text x="368" y="256" class="small">Compute KPIs + lifecycle</text><text x="368" y="276" class="small">statistics</text><text x="368" y="296" class="small">Render reusable artifacts</text><rect x="690" y="120" width="230" height="160" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="708" y="152" class="t" font-size="18" font-weight="700">Data Center Report</text><text x="708" y="176" class="small">Capacity · health · power</text><text x="708" y="196" class="small">Lifecycle / retirement</text><text x="708" y="216" class="small">Recommendations</text><rect x="690" y="350" width="230" height="160" rx="16" fill="#cfc4e2" stroke="#300073" stroke-width="2"/><text x="708" y="382" class="t" font-size="18" font-weight="700">Network Report</text><text x="708" y="406" class="small">Domains · subnets · interfaces</text><text x="708" y="426" class="small">Routes / findings</text><text x="708" y="446" class="small">Topology summaries</text><rect x="1010" y="215" width="200" height="180" rx="16" fill="#eddcc5" stroke="#b48518" stroke-width="2"/><text x="1028" y="247" class="t" font-size="18" font-weight="700">Report Library</text><text x="1028" y="271" class="small">Stable HTML/PDF names</text><text x="1028" y="291" class="small">Atomic staging/publish</text><text x="1028" y="311" class="small">Open/download in UI</text><rect x="42" y="620" width="1196" height="52" rx="12" fill="#dce4ee" stroke="#a1b5cb"/><text x="60" y="648" class="small">Report generation reads cached evidence; it does not SSH to infrastructure or run collectors in the render path.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 1095" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="report-center">
+<title id="title">Publish operational reports</title>
+<desc id="desc">Both report products use the same published evidence.. Published snapshot: Source provenance, history and retired assets. Generate report data: Validate evidence and compute findings. Data Center report: Capacity, health, power and lifecycle. Network report: Domains, subnets, routes and interfaces. Open Config → Reports: View or download HTML and PDF. Published snapshot → Generate report data. Generate report data → Data Center report. Generate report data → Network report. Data Center report → Open Config → Reports. Network report → Open Config → Reports</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="794" height="1095" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">Publish operational reports</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Both report products use the same published evidence.</text>
+<path data-flow-from="snap" data-flow-to="worker" d="M 397.0 266 V 320.0 H 397.0 V 374" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="worker" data-flow-to="dc" d="M 397.0 520 V 574.0 H 215.0 V 628" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="worker" data-flow-to="network" d="M 397.0 520 V 574.0 H 579.0 V 628" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="dc" data-flow-to="library" d="M 215.0 774 V 828.0 H 397.0 V 882" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="network" data-flow-to="library" d="M 579.0 774 V 828.0 H 397.0 V 882" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="snap"><rect x="242.0" y="120" width="310" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="242.0" y="132" width="4" height="122" rx="2" fill="#137653"/>
+<text x="262.0" y="144" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="262.0" y="173" font-size="20" font-weight="650">Published snapshot</text>
+<text x="262.0" y="202" font-size="17" fill="#4f6278">Source provenance, history</text>
+<text x="262.0" y="225" font-size="17" fill="#4f6278">and retired assets</text>
+</g>
+<g data-flow-node="worker"><rect x="242.0" y="374" width="310" height="146" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="242.0" y="386" width="4" height="122" rx="2" fill="#6941b5"/>
+<text x="262.0" y="398" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="262.0" y="427" font-size="20" font-weight="650">Generate report data</text>
+<text x="262.0" y="456" font-size="17" fill="#4f6278">Validate evidence and</text>
+<text x="262.0" y="479" font-size="17" fill="#4f6278">compute findings</text>
+</g>
+<g data-flow-node="dc"><rect x="60.0" y="628" width="310" height="146" rx="10" fill="#edf1f6" stroke="#54657a" stroke-width="1.5"/>
+<rect x="60.0" y="640" width="4" height="122" rx="2" fill="#54657a"/>
+<text x="80.0" y="652" font-size="11" letter-spacing="1.1" fill="#54657a" font-weight="700">ARTIFACT</text>
+<text x="80.0" y="681" font-size="20" font-weight="650">Data Center report</text>
+<text x="80.0" y="710" font-size="17" fill="#4f6278">Capacity, health, power and</text>
+<text x="80.0" y="733" font-size="17" fill="#4f6278">lifecycle</text>
+</g>
+<g data-flow-node="network"><rect x="424.0" y="628" width="310" height="146" rx="10" fill="#edf1f6" stroke="#54657a" stroke-width="1.5"/>
+<rect x="424.0" y="640" width="4" height="122" rx="2" fill="#54657a"/>
+<text x="444.0" y="652" font-size="11" letter-spacing="1.1" fill="#54657a" font-weight="700">ARTIFACT</text>
+<text x="444.0" y="681" font-size="20" font-weight="650">Network report</text>
+<text x="444.0" y="710" font-size="17" fill="#4f6278">Domains, subnets, routes and</text>
+<text x="444.0" y="733" font-size="17" fill="#4f6278">interfaces</text>
+</g>
+<g data-flow-node="library"><rect x="242.0" y="882" width="310" height="171" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="242.0" y="894" width="4" height="147" rx="2" fill="#2463d8"/>
+<text x="262.0" y="906" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="262.0" y="935" font-size="20" font-weight="650">Open Config →</text>
+<text x="262.0" y="960" font-size="20" font-weight="650">Reports</text>
+<text x="262.0" y="989" font-size="17" fill="#4f6278">View or download HTML and</text>
+<text x="262.0" y="1012" font-size="17" fill="#4f6278">PDF</text>
+</g>
+</g></svg>

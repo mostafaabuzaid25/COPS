@@ -1889,6 +1889,2187 @@
           "to": "volumes"
         }
       ]
+    },
+    {
+      "id": "cops-current-architecture",
+      "title": "COPS runtime and deployment",
+      "description": "Recorded deployment after the November 22 consolidation.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "kind": "access",
+            "title": "Browser",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "gateway",
+            "kind": "access",
+            "title": "Frontend gateway",
+            "details": [
+              "HTTPS and WebSockets"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "core",
+            "kind": "service",
+            "title": "Core LXC · CT 100",
+            "details": [
+              "Shiny, REST API, collection and workers",
+              "Private listener through the reverse tunnel"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "db",
+            "kind": "data",
+            "title": "Local SQLite and snapshots",
+            "details": [
+              "Registry, jobs, notifications and reports"
+            ]
+          },
+          {
+            "id": "agents",
+            "kind": "node",
+            "title": "Target Agents",
+            "details": [
+              "Verified HTTPS or mTLS",
+              "OS, GPU and scheduler evidence"
+            ]
+          },
+          {
+            "id": "infra",
+            "kind": "hardware",
+            "title": "Management endpoints",
+            "details": [
+              "FreeIPMI OOB and read-only SNMP"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "dr",
+            "kind": "artifact",
+            "title": "CT 110 disaster recovery",
+            "details": [
+              "Inventory service boundary and backup target"
+            ]
+          },
+          {
+            "id": "ai",
+            "kind": "target",
+            "title": "CT 160 optional inference",
+            "details": [
+              "Private Mr. Kelvin service"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "gateway"
+        },
+        {
+          "from": "gateway",
+          "to": "core",
+          "label": "Reverse tunnel"
+        },
+        {
+          "from": "core",
+          "to": "db"
+        },
+        {
+          "from": "core",
+          "to": "agents"
+        },
+        {
+          "from": "core",
+          "to": "infra"
+        },
+        {
+          "from": "db",
+          "to": "dr",
+          "label": "Verified backup path"
+        },
+        {
+          "from": "core",
+          "to": "ai",
+          "label": "When configured"
+        }
+      ]
+    },
+    {
+      "id": "data-flow",
+      "title": "Evidence to published snapshot",
+      "description": "Sources retain independent freshness and failure states.",
+      "layers": [
+        [
+          {
+            "id": "inventory",
+            "kind": "data",
+            "title": "Canonical inventory",
+            "details": [
+              "Registry placement and identity"
+            ]
+          },
+          {
+            "id": "agent",
+            "kind": "node",
+            "title": "Target Agents",
+            "details": [
+              "OS, GPU and Slurm evidence"
+            ]
+          },
+          {
+            "id": "mgmt",
+            "kind": "hardware",
+            "title": "Management collectors",
+            "details": [
+              "Bound FreeIPMI BMC and SNMP devices"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "normalize",
+            "kind": "service",
+            "title": "Normalize source records",
+            "details": [
+              "Keep timestamps, provenance and failures"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "merge",
+            "kind": "data",
+            "title": "Publish generation",
+            "details": [
+              "Per-node records, merged snapshot and marker"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "ui",
+            "kind": "access",
+            "title": "Operational workspaces",
+            "details": [
+              "Racks, topology and Hardware Issues"
+            ]
+          },
+          {
+            "id": "jobs",
+            "kind": "service",
+            "title": "Background readers",
+            "details": [
+              "Notifications and reports"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "inventory",
+          "to": "normalize"
+        },
+        {
+          "from": "agent",
+          "to": "normalize"
+        },
+        {
+          "from": "mgmt",
+          "to": "normalize"
+        },
+        {
+          "from": "normalize",
+          "to": "merge"
+        },
+        {
+          "from": "merge",
+          "to": "ui"
+        },
+        {
+          "from": "merge",
+          "to": "jobs"
+        }
+      ]
+    },
+    {
+      "id": "feature-overview",
+      "title": "COPS operator workflows",
+      "description": "Shared evidence supports observation, action and reporting.",
+      "layers": [
+        [
+          {
+            "id": "snapshot",
+            "kind": "data",
+            "title": "Published evidence",
+            "details": [
+              "Inventory, agent, BMC, SNMP and scheduler sources"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "inspect",
+            "kind": "access",
+            "title": "Inspect the fleet",
+            "details": [
+              "Racks, VMs, Clusters, Nodes and Topology"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "actions",
+            "kind": "action",
+            "title": "Run authorized actions",
+            "details": [
+              "Maintenance, power, SEL and agent updates"
+            ]
+          },
+          {
+            "id": "alerts",
+            "kind": "service",
+            "title": "Review findings and alerts",
+            "details": [
+              "Workload policy, service and hardware events"
+            ]
+          },
+          {
+            "id": "reports",
+            "kind": "artifact",
+            "title": "Use operational reports",
+            "details": [
+              "Data Center, Network and snapshot history"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "snapshot",
+          "to": "inspect"
+        },
+        {
+          "from": "inspect",
+          "to": "actions"
+        },
+        {
+          "from": "inspect",
+          "to": "alerts"
+        },
+        {
+          "from": "inspect",
+          "to": "reports"
+        }
+      ]
+    },
+    {
+      "id": "rack-node-ui",
+      "title": "From rack to node detail",
+      "description": "Select an inventory slot and drill into the evidence for its asset.",
+      "layers": [
+        [
+          {
+            "id": "racks",
+            "kind": "access",
+            "title": "Open Racks",
+            "details": [
+              "Choose a rack and display mode"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "slot",
+            "kind": "access",
+            "title": "Select an occupied slot",
+            "details": [
+              "Resolve its canonical asset"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "kind": "service",
+            "title": "Open Node drawer",
+            "details": [
+              "Read the published snapshot"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "view",
+            "kind": "data",
+            "title": "Inspect detail tabs",
+            "details": [
+              "Hardware, GPU, network, scheduler and SEL"
+            ]
+          },
+          {
+            "id": "action",
+            "kind": "action",
+            "title": "Choose an allowed action",
+            "details": [
+              "Confirm and revalidate on the server"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "racks",
+          "to": "slot"
+        },
+        {
+          "from": "slot",
+          "to": "node"
+        },
+        {
+          "from": "node",
+          "to": "view"
+        },
+        {
+          "from": "node",
+          "to": "action"
+        }
+      ]
+    },
+    {
+      "id": "console-flow",
+      "title": "Console connection flow",
+      "description": "Console grants are tied to the authenticated session and selected node.",
+      "layers": [
+        [
+          {
+            "id": "user",
+            "kind": "access",
+            "title": "Choose node and console",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "grant",
+            "kind": "service",
+            "title": "Authorize and issue session grant",
+            "details": [
+              "Verify capability, endpoint and configuration"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "ssh",
+            "kind": "node",
+            "title": "SSH terminal",
+            "details": [
+              "Interactive node shell"
+            ]
+          },
+          {
+            "id": "sol",
+            "kind": "hardware",
+            "title": "Serial over LAN",
+            "details": [
+              "FreeIPMI ipmiconsole to bound BMC"
+            ]
+          },
+          {
+            "id": "web",
+            "kind": "hardware",
+            "title": "BMC Web or VNC",
+            "details": [
+              "Server-side browser bridge or configured VNC"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "view",
+            "kind": "access",
+            "title": "Open console workspace",
+            "details": [
+              "Use the granted terminal or noVNC surface"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "user",
+          "to": "grant"
+        },
+        {
+          "from": "grant",
+          "to": "ssh"
+        },
+        {
+          "from": "grant",
+          "to": "sol"
+        },
+        {
+          "from": "grant",
+          "to": "web"
+        },
+        {
+          "from": "ssh",
+          "to": "view"
+        },
+        {
+          "from": "sol",
+          "to": "view"
+        },
+        {
+          "from": "web",
+          "to": "view"
+        }
+      ]
+    },
+    {
+      "id": "sequence-drawer-open",
+      "title": "Open the node drawer",
+      "description": "Load current evidence for the selected asset as the operator navigates.",
+      "layers": [
+        [
+          {
+            "id": "slot",
+            "kind": "access",
+            "title": "Select a node",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "check",
+            "kind": "service",
+            "title": "Resolve asset and verify access",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "shell",
+            "kind": "access",
+            "title": "Open drawer with summary",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "detail",
+            "kind": "data",
+            "title": "Load selected detail tab",
+            "details": [
+              "Show the evidence timestamp and source state"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "slot",
+          "to": "check"
+        },
+        {
+          "from": "check",
+          "to": "shell"
+        },
+        {
+          "from": "shell",
+          "to": "detail"
+        }
+      ]
+    },
+    {
+      "id": "sequence-power-control",
+      "title": "Power action with drain interlock",
+      "description": "The service checks live evidence again before dispatching a power mutation.",
+      "layers": [
+        [
+          {
+            "id": "intent",
+            "kind": "access",
+            "title": "Request power action",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "check",
+            "kind": "service",
+            "title": "Validate permission and target",
+            "details": [
+              "Check live Slurm drain evidence for destructive actions"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "confirm",
+            "kind": "action",
+            "title": "Confirm the staged request",
+            "details": []
+          },
+          {
+            "id": "blocked",
+            "kind": "state",
+            "title": "Block unsafe or unavailable target",
+            "details": [
+              "Show the reason"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "exec",
+            "kind": "hardware",
+            "title": "Revalidate and dispatch OOB",
+            "details": [
+              "FreeIPMI ipmipower to the bound BMC"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "result",
+            "kind": "data",
+            "title": "Record audit and outcome",
+            "details": [
+              "Refresh the displayed state"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "intent",
+          "to": "check"
+        },
+        {
+          "from": "check",
+          "to": "confirm",
+          "label": "Eligible"
+        },
+        {
+          "from": "check",
+          "to": "blocked",
+          "label": "Denied or unsafe"
+        },
+        {
+          "from": "confirm",
+          "to": "exec"
+        },
+        {
+          "from": "exec",
+          "to": "result"
+        }
+      ]
+    },
+    {
+      "id": "collectors-transport",
+      "title": "Target Agent collection transport",
+      "description": "Node and scheduler inspection runs where the evidence lives.",
+      "layers": [
+        [
+          {
+            "id": "core",
+            "kind": "service",
+            "title": "Management collector",
+            "details": [
+              "Resolve the registered agent identity"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "api",
+            "kind": "node",
+            "title": "Target Agent API",
+            "details": [
+              "Verified HTTPS on enrolled targets"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "local",
+            "kind": "node",
+            "title": "Local commands and OS sources",
+            "details": [
+              "Linux and GPU on nodes, Slurm CLI on heads"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "record",
+            "kind": "data",
+            "title": "Normalized evidence",
+            "details": [
+              "Unavailable if the request fails"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "core",
+          "to": "api"
+        },
+        {
+          "from": "api",
+          "to": "local"
+        },
+        {
+          "from": "local",
+          "to": "record"
+        }
+      ]
+    },
+    {
+      "id": "gpu-collection",
+      "title": "GPU telemetry collection",
+      "description": "GPU expectation and observations are reported separately.",
+      "layers": [
+        [
+          {
+            "id": "core",
+            "kind": "service",
+            "title": "Management collector",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "kind": "node",
+            "title": "Target Agent",
+            "details": [
+              "GET /api/v1/gpu"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "smi",
+            "kind": "node",
+            "title": "Run bounded nvidia-smi",
+            "details": [
+              "Model, UUID, utilization, VRAM, temperature and power"
+            ]
+          },
+          {
+            "id": "gres",
+            "kind": "data",
+            "title": "Slurm GRES",
+            "details": [
+              "Expected GPU allocation context"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "result",
+            "kind": "data",
+            "title": "Publish GPU evidence",
+            "details": [
+              "Retain missing or unsupported status"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "core",
+          "to": "agent"
+        },
+        {
+          "from": "agent",
+          "to": "smi"
+        },
+        {
+          "from": "smi",
+          "to": "result"
+        },
+        {
+          "from": "gres",
+          "to": "result"
+        }
+      ]
+    },
+    {
+      "id": "hardware-collector-path",
+      "title": "Independent hardware collection paths",
+      "description": "Target Agent OS telemetry and FreeIPMI BMC evidence have separate failure boundaries.",
+      "layers": [
+        [
+          {
+            "id": "core",
+            "kind": "service",
+            "title": "COPS collection",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "agent",
+            "kind": "node",
+            "title": "Target Agent API",
+            "details": [
+              "Verified HTTPS, local OS-native sources"
+            ]
+          },
+          {
+            "id": "collector",
+            "kind": "service",
+            "title": "Management-side FreeIPMI",
+            "details": [
+              "Read-only OOB operations and bound credentials"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "os",
+            "kind": "data",
+            "title": "OS hardware evidence",
+            "details": [
+              "CPU, memory, disks and local thermals"
+            ]
+          },
+          {
+            "id": "bmc",
+            "kind": "hardware",
+            "title": "BMC evidence",
+            "details": [
+              "Remote IPMI 2.0 LAN, sensors, FRU and chassis"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "merge",
+            "kind": "data",
+            "title": "Normalize and publish",
+            "details": [
+              "Preserve each source's status"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "core",
+          "to": "agent"
+        },
+        {
+          "from": "core",
+          "to": "collector"
+        },
+        {
+          "from": "agent",
+          "to": "os"
+        },
+        {
+          "from": "collector",
+          "to": "bmc"
+        },
+        {
+          "from": "os",
+          "to": "merge"
+        },
+        {
+          "from": "bmc",
+          "to": "merge"
+        }
+      ]
+    },
+    {
+      "id": "ipmi-oob-chain",
+      "title": "FreeIPMI request path",
+      "description": "Collection reads and operator mutations use the same bound endpoint policy.",
+      "layers": [
+        [
+          {
+            "id": "read",
+            "kind": "service",
+            "title": "Collect hardware evidence",
+            "details": [
+              "Choose a read operation"
+            ]
+          },
+          {
+            "id": "write",
+            "kind": "action",
+            "title": "Request an OOB action",
+            "details": [
+              "Validate permission and confirmation"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "binding",
+            "kind": "service",
+            "title": "Resolve verified BMC binding",
+            "details": [
+              "Load server-side credential profile"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "adapter",
+            "kind": "service",
+            "title": "CopsFreeIpmiAdapter",
+            "details": [
+              "Validate the operation and transport"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "bmc",
+            "kind": "hardware",
+            "title": "Bound BMC",
+            "details": [
+              "Remote IPMI 2.0 LAN"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "result",
+            "kind": "data",
+            "title": "Return evidence or action result",
+            "details": [
+              "Preserve failures and audit operator actions"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "read",
+          "to": "binding"
+        },
+        {
+          "from": "write",
+          "to": "binding"
+        },
+        {
+          "from": "binding",
+          "to": "adapter"
+        },
+        {
+          "from": "adapter",
+          "to": "bmc"
+        },
+        {
+          "from": "bmc",
+          "to": "result"
+        }
+      ]
+    },
+    {
+      "id": "network-topology-flow",
+      "title": "Explore network topology",
+      "description": "Expand only the branches needed for the current investigation.",
+      "layers": [
+        [
+          {
+            "id": "root",
+            "kind": "access",
+            "title": "Open Network Topology",
+            "details": [
+              "Search or filter the domain summary"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "domain",
+            "kind": "access",
+            "title": "Expand a network domain",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "subnet",
+            "kind": "data",
+            "title": "Open a subnet",
+            "details": [
+              "Load member group and node details on demand"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "node",
+            "kind": "access",
+            "title": "Select a node",
+            "details": [
+              "Inspect interfaces, routes and collected neighbor evidence"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "root",
+          "to": "domain"
+        },
+        {
+          "from": "domain",
+          "to": "subnet"
+        },
+        {
+          "from": "subnet",
+          "to": "node"
+        }
+      ]
+    },
+    {
+      "id": "notification-pipeline",
+      "title": "Notification and digest flow",
+      "description": "The scheduled worker evaluates evidence and the outbox tracks delivery.",
+      "layers": [
+        [
+          {
+            "id": "evidence",
+            "kind": "data",
+            "title": "Published evidence and events",
+            "details": [
+              "Snapshot, service, workload and audited actions"
+            ]
+          },
+          {
+            "id": "sel",
+            "kind": "hardware",
+            "title": "New SEL records",
+            "details": [
+              "Logged activity under Hardware alerts"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "evaluation",
+            "kind": "service",
+            "title": "Evaluate and classify",
+            "details": [
+              "Track incidents and recovery where applicable"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "routing",
+            "kind": "service",
+            "title": "Apply feed and recipient policy",
+            "details": [
+              "Severity gates, cooldown and batch schedule"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "immediate",
+            "kind": "action",
+            "title": "Queue immediate message",
+            "details": []
+          },
+          {
+            "id": "digest",
+            "kind": "service",
+            "title": "Build scheduled digest",
+            "details": [
+              "Summarize the applicable event window"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "outbox",
+            "kind": "data",
+            "title": "Durable outbox",
+            "details": [
+              "Render HTML and text, send and record results"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "evidence",
+          "to": "evaluation"
+        },
+        {
+          "from": "sel",
+          "to": "evaluation"
+        },
+        {
+          "from": "evaluation",
+          "to": "routing"
+        },
+        {
+          "from": "routing",
+          "to": "immediate"
+        },
+        {
+          "from": "routing",
+          "to": "digest"
+        },
+        {
+          "from": "immediate",
+          "to": "outbox"
+        },
+        {
+          "from": "digest",
+          "to": "outbox"
+        }
+      ]
+    },
+    {
+      "id": "notifications-pipeline",
+      "title": "Build and deliver an alert",
+      "description": "Hardware alerts includes newly observed SEL records.",
+      "layers": [
+        [
+          {
+            "id": "event",
+            "kind": "data",
+            "title": "Store normalized evidence",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "match",
+            "kind": "service",
+            "title": "Match enabled feed and recipients",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "send",
+            "kind": "action",
+            "title": "Immediate alert",
+            "details": []
+          },
+          {
+            "id": "repeat",
+            "kind": "service",
+            "title": "Scheduled digest",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "queue",
+            "kind": "data",
+            "title": "Record outbox delivery status",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "event",
+          "to": "match"
+        },
+        {
+          "from": "match",
+          "to": "send"
+        },
+        {
+          "from": "match",
+          "to": "repeat"
+        },
+        {
+          "from": "send",
+          "to": "queue"
+        },
+        {
+          "from": "repeat",
+          "to": "queue"
+        }
+      ]
+    },
+    {
+      "id": "report-center",
+      "title": "Publish operational reports",
+      "description": "Both report products use the same published evidence.",
+      "layers": [
+        [
+          {
+            "id": "snap",
+            "kind": "data",
+            "title": "Published snapshot",
+            "details": [
+              "Source provenance, history and retired assets"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "worker",
+            "kind": "service",
+            "title": "Generate report data",
+            "details": [
+              "Validate evidence and compute findings"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "dc",
+            "kind": "artifact",
+            "title": "Data Center report",
+            "details": [
+              "Capacity, health, power and lifecycle"
+            ]
+          },
+          {
+            "id": "network",
+            "kind": "artifact",
+            "title": "Network report",
+            "details": [
+              "Domains, subnets, routes and interfaces"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "library",
+            "kind": "access",
+            "title": "Open Config → Reports",
+            "details": [
+              "View or download HTML and PDF"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "snap",
+          "to": "worker"
+        },
+        {
+          "from": "worker",
+          "to": "dc"
+        },
+        {
+          "from": "worker",
+          "to": "network"
+        },
+        {
+          "from": "dc",
+          "to": "library"
+        },
+        {
+          "from": "network",
+          "to": "library"
+        }
+      ]
+    },
+    {
+      "id": "auth-chain",
+      "title": "Authenticate and authorize access",
+      "description": "The configured provider and COPS access policy both have to allow the request.",
+      "layers": [
+        [
+          {
+            "id": "cas",
+            "kind": "access",
+            "title": "Institutional CAS",
+            "details": []
+          },
+          {
+            "id": "root",
+            "kind": "access",
+            "title": "Local root recovery",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "gate",
+            "kind": "service",
+            "title": "Configured provider gate",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "eligibility",
+            "kind": "service",
+            "title": "Verify identity eligibility and access state",
+            "details": [
+              "Apply Linux identity, access approval and account restrictions"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "session",
+            "kind": "data",
+            "title": "Establish COPS session",
+            "details": [
+              "Use server-side capability and scope checks"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "cas",
+          "to": "gate"
+        },
+        {
+          "from": "root",
+          "to": "gate"
+        },
+        {
+          "from": "gate",
+          "to": "eligibility"
+        },
+        {
+          "from": "eligibility",
+          "to": "session"
+        }
+      ]
+    },
+    {
+      "id": "security-model",
+      "title": "Authorize a protected operation",
+      "description": "The server validates identity, scope and action-specific policy.",
+      "layers": [
+        [
+          {
+            "id": "identity",
+            "kind": "access",
+            "title": "Authenticate identity",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "request",
+            "kind": "service",
+            "title": "Validate session, capability and scope",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "confirm",
+            "kind": "action",
+            "title": "Confirm sensitive intent",
+            "details": [
+              "Recheck live interlocks and target"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "execute",
+            "kind": "service",
+            "title": "Execute an allowed provider operation",
+            "details": [
+              "Use server-side credentials and bounded input"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "audit",
+            "kind": "data",
+            "title": "Record audit and outcome",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "identity",
+          "to": "request"
+        },
+        {
+          "from": "request",
+          "to": "confirm"
+        },
+        {
+          "from": "confirm",
+          "to": "execute"
+        },
+        {
+          "from": "execute",
+          "to": "audit"
+        }
+      ]
+    },
+    {
+      "id": "security-trust-boundaries",
+      "title": "Trust boundaries",
+      "description": "Each layer has its own responsibilities and access controls.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "kind": "access",
+            "title": "Browser",
+            "details": [
+              "Untrusted requests and session cookies"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "proxy",
+            "kind": "access",
+            "title": "HTTPS gateway",
+            "details": [
+              "Forward the browser request and WebSocket"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "core",
+            "kind": "service",
+            "title": "Core services",
+            "details": [
+              "Session checks, scoped capabilities and audit"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "store",
+            "kind": "data",
+            "title": "Private stores",
+            "details": [
+              "SQLite and controlled artifacts"
+            ]
+          },
+          {
+            "id": "agents",
+            "kind": "node",
+            "title": "Target Agents",
+            "details": [
+              "Verified HTTPS and scoped credentials"
+            ]
+          },
+          {
+            "id": "mgmt",
+            "kind": "hardware",
+            "title": "OOB and SNMP endpoints",
+            "details": [
+              "Bound credentials and allowlisted operations"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "proxy"
+        },
+        {
+          "from": "proxy",
+          "to": "core"
+        },
+        {
+          "from": "core",
+          "to": "store"
+        },
+        {
+          "from": "core",
+          "to": "agents"
+        },
+        {
+          "from": "core",
+          "to": "mgmt"
+        }
+      ]
+    },
+    {
+      "id": "reputation-lifecycle",
+      "title": "Incident review and credit standing",
+      "description": "Staff review determines whether a finding affects standing.",
+      "layers": [
+        [
+          {
+            "id": "finding",
+            "kind": "data",
+            "title": "Record finding",
+            "details": [
+              "Pending review"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "review",
+            "kind": "service",
+            "title": "Triage evidence",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "confirmed",
+            "kind": "state",
+            "title": "Confirm incident",
+            "details": [
+              "Apply the credit policy"
+            ]
+          },
+          {
+            "id": "dismissed",
+            "kind": "state",
+            "title": "Dismiss incident",
+            "details": [
+              "Record the reason"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "appeal",
+            "kind": "access",
+            "title": "Review appeal where filed",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "outcome",
+            "kind": "data",
+            "title": "Record decision and standing",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "finding",
+          "to": "review"
+        },
+        {
+          "from": "review",
+          "to": "confirmed"
+        },
+        {
+          "from": "review",
+          "to": "dismissed"
+        },
+        {
+          "from": "confirmed",
+          "to": "appeal"
+        },
+        {
+          "from": "appeal",
+          "to": "outcome"
+        },
+        {
+          "from": "dismissed",
+          "to": "outcome"
+        }
+      ]
+    },
+    {
+      "id": "runtime-architecture",
+      "title": "Production runtime at the time of review",
+      "description": "Historical layout for the dated readiness review.",
+      "layers": [
+        [
+          {
+            "id": "browser",
+            "kind": "access",
+            "title": "Browser",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "frontend",
+            "kind": "access",
+            "title": "Frontend gateway",
+            "details": [
+              "TLS and WebSocket forwarding"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "core",
+            "kind": "service",
+            "title": "Management runtime",
+            "details": [
+              "Shiny, API, refresh and background workers"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "state",
+            "kind": "data",
+            "title": "Published snapshots and stores",
+            "details": []
+          },
+          {
+            "id": "agent",
+            "kind": "node",
+            "title": "Target Agents",
+            "details": [
+              "Node and head-node collection"
+            ]
+          },
+          {
+            "id": "bmc",
+            "kind": "hardware",
+            "title": "BMC and infrastructure endpoints",
+            "details": [
+              "Separate collection and permitted actions"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "browser",
+          "to": "frontend"
+        },
+        {
+          "from": "frontend",
+          "to": "core",
+          "label": "Reverse tunnel"
+        },
+        {
+          "from": "core",
+          "to": "state"
+        },
+        {
+          "from": "core",
+          "to": "agent"
+        },
+        {
+          "from": "core",
+          "to": "bmc"
+        }
+      ]
+    },
+    {
+      "id": "documentation-reading-paths",
+      "title": "Find the right guide",
+      "description": "Choose a starting point based on what you need to do.",
+      "layers": [
+        [
+          {
+            "id": "start",
+            "kind": "access",
+            "title": "Documentation Center",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "ops",
+            "kind": "access",
+            "title": "Operate COPS",
+            "details": [
+              "User Guide and Troubleshooting"
+            ]
+          },
+          {
+            "id": "eng",
+            "kind": "service",
+            "title": "Trace the system",
+            "details": [
+              "Architecture, Data Acquisition and Data Flow"
+            ]
+          },
+          {
+            "id": "admin",
+            "kind": "action",
+            "title": "Administer and deploy",
+            "details": [
+              "Configuration, Authentication and Installation"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "tools",
+            "kind": "data",
+            "title": "Task reference guides",
+            "details": [
+              "Racks, Nodes, Topology, Notifications and Reports"
+            ]
+          },
+          {
+            "id": "deploy",
+            "kind": "artifact",
+            "title": "Deployment and design guides",
+            "details": [
+              "COPS OS, database isolation and AI service"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "ops"
+        },
+        {
+          "from": "start",
+          "to": "eng"
+        },
+        {
+          "from": "start",
+          "to": "admin"
+        },
+        {
+          "from": "ops",
+          "to": "tools"
+        },
+        {
+          "from": "eng",
+          "to": "deploy"
+        },
+        {
+          "from": "admin",
+          "to": "deploy"
+        }
+      ]
+    },
+    {
+      "id": "architecture-action-flow",
+      "title": "Sensitive action flow",
+      "description": "The server revalidates the target and policy before a provider can act.",
+      "layers": [
+        [
+          {
+            "id": "intent",
+            "kind": "access",
+            "title": "Operator requests action",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "validate",
+            "kind": "service",
+            "title": "Validate session, capability and target",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "confirm",
+            "kind": "action",
+            "title": "Confirm nonce-bound intent",
+            "details": []
+          },
+          {
+            "id": "denied",
+            "kind": "state",
+            "title": "Reject request",
+            "details": [
+              "Return the reason"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "dispatch",
+            "kind": "service",
+            "title": "Recheck and dispatch",
+            "details": [
+              "Execute through the provider or background job"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "outcome",
+            "kind": "data",
+            "title": "Audit and show the result",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "intent",
+          "to": "validate"
+        },
+        {
+          "from": "validate",
+          "to": "confirm",
+          "label": "Authorized"
+        },
+        {
+          "from": "validate",
+          "to": "denied",
+          "label": "Denied"
+        },
+        {
+          "from": "confirm",
+          "to": "dispatch"
+        },
+        {
+          "from": "dispatch",
+          "to": "outcome"
+        }
+      ]
+    },
+    {
+      "id": "about-decision-flow",
+      "title": "Infrastructure evidence to action",
+      "description": "COPS brings authoritative evidence into an operator decision.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "data",
+            "title": "Collect infrastructure evidence",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "service",
+            "title": "Add operational context",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "access",
+            "title": "Investigate the finding",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "state",
+            "title": "Decide how to respond",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s4",
+            "kind": "action",
+            "title": "Take an authorized action",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        },
+        {
+          "from": "s3",
+          "to": "s4"
+        }
+      ]
+    },
+    {
+      "id": "about-investigation-flow",
+      "title": "Investigate a fleet issue",
+      "description": "Drill down through the system while keeping the surrounding context.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "access",
+            "title": "Open the data center and cluster view",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "access",
+            "title": "Find the rack and node",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "data",
+            "title": "Inspect component metrics and events",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "service",
+            "title": "Compare sources and history",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s4",
+            "kind": "state",
+            "title": "Decide what needs attention",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        },
+        {
+          "from": "s3",
+          "to": "s4"
+        }
+      ]
+    },
+    {
+      "id": "about-operational-cycle",
+      "title": "Research computing operations",
+      "description": "Review the outcome to guide the next round of observation.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "data",
+            "title": "Observe and detect",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "service",
+            "title": "Investigate and communicate",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "action",
+            "title": "Maintain the infrastructure",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "state",
+            "title": "Plan and learn",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        }
+      ]
+    },
+    {
+      "id": "about-future-roadmap",
+      "title": "Direction for assisted operations",
+      "description": "The later stages describe future capabilities.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "data",
+            "title": "Monitor infrastructure",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "service",
+            "title": "Analyze evidence",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "target",
+            "title": "Recommend an action",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "target",
+            "title": "Predict emerging issues",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s4",
+            "kind": "target",
+            "title": "Assist operators",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        },
+        {
+          "from": "s3",
+          "to": "s4"
+        }
+      ]
+    },
+    {
+      "id": "rule-editor-flow",
+      "title": "Create an incident rule",
+      "description": "Preview and validate the staged rule before enabling it.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "access",
+            "title": "Choose what to monitor and its scope",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "state",
+            "title": "Set trigger, persistence, recovery and severity",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "service",
+            "title": "Choose cooldown, batch timing and recipients",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "action",
+            "title": "Preview and run the appropriate test",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s4",
+            "kind": "data",
+            "title": "Save and enable",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        },
+        {
+          "from": "s3",
+          "to": "s4"
+        }
+      ]
+    },
+    {
+      "id": "development-verification-flow",
+      "title": "Validate a change",
+      "description": "Use isolated fixtures for integration and browser checks.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "service",
+            "title": "Run unit tests",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "service",
+            "title": "Run mock API and fixture integration tests",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "access",
+            "title": "Exercise the browser fixture",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "service",
+            "title": "Run regression and sanity checks",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        }
+      ]
+    },
+    {
+      "id": "admin-draft-flow",
+      "title": "Apply configuration edits",
+      "description": "The review step shows the pending changes and their source.",
+      "layers": [
+        [
+          {
+            "id": "s0",
+            "kind": "access",
+            "title": "Edit a configuration section",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s1",
+            "kind": "data",
+            "title": "Stage the pending changes",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s2",
+            "kind": "access",
+            "title": "Review values and provenance",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s3",
+            "kind": "action",
+            "title": "Apply the changes",
+            "details": []
+          }
+        ],
+        [
+          {
+            "id": "s4",
+            "kind": "data",
+            "title": "Confirm saved state",
+            "details": []
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "s0",
+          "to": "s1"
+        },
+        {
+          "from": "s1",
+          "to": "s2"
+        },
+        {
+          "from": "s2",
+          "to": "s3"
+        },
+        {
+          "from": "s3",
+          "to": "s4"
+        }
+      ]
     }
   ],
   "replacements": [

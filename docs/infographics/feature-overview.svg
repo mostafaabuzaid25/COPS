@@ -1,1 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc"><title id="title">COPS Feature Overview</title><desc id="desc">One operations platform built on normalized evidence and explicit action boundaries</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6a7c91"/></marker><style>text{font-family:Inter,Segoe UI,Arial,sans-serif}.t{fill:#0c1319}.m{fill:#3c4d60}.edge{stroke:#6a7c91;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.small{font-size:13px;fill:#3c4d60}</style></defs><text x="42" y="48" class="t" font-size="30" font-weight="700">COPS Feature Overview</text><text x="42" y="76" class="m" font-size="16">One operations platform built on normalized evidence and explicit action boundaries</text><path d="M305,220 H338 V485 H370" class="edge"/><path d="M495,310 V365 H652 V420" class="edge"/><path d="M810,310 V365 H652 V420" class="edge"/><path d="M1000,220 H968 V485 H935" class="edge"/><rect x="55" y="130" width="250" height="180" rx="16" fill="#c5dcef" stroke="#1589ba" stroke-width="2"/><text x="73" y="162" class="t" font-size="18" font-weight="700">Observe</text><text x="73" y="186" class="small">Rack + cluster workspaces</text><text x="73" y="206" class="small">Node hardware/GPU/network</text><text x="73" y="226" class="small">Hardware/Slurm/service evidence</text><rect x="370" y="130" width="250" height="180" rx="16" fill="#cdede4" stroke="#46c057" stroke-width="2"/><text x="388" y="162" class="t" font-size="18" font-weight="700">Manage</text><text x="388" y="186" class="small">Drain / UNDRAIN</text><text x="388" y="206" class="small">Node power with live interlock</text><text x="388" y="226" class="small">SEL / consoles / config</text><text x="388" y="246" class="small">Agent Updates rollout</text><text x="388" y="266" class="small">Users &amp; Workloads</text><rect x="685" y="130" width="250" height="180" rx="16" fill="#cfc4e2" stroke="#300073" stroke-width="2"/><text x="703" y="162" class="t" font-size="18" font-weight="700">Report</text><text x="703" y="186" class="small">Data Center + Network reports</text><text x="703" y="206" class="small">Lifecycle / retirement analysis</text><text x="703" y="226" class="small">Snapshot history / Time Machine</text><rect x="1000" y="130" width="225" height="180" rx="16" fill="#eddcc5" stroke="#b48518" stroke-width="2"/><text x="1018" y="162" class="t" font-size="18" font-weight="700">Notify</text><text x="1018" y="186" class="small">Metric + service incidents</text><text x="1018" y="206" class="small">Recovery / escalation</text><text x="1018" y="226" class="small">Durable email outbox</text><rect x="370" y="420" width="565" height="130" rx="16" fill="#c8e8ed" stroke="#2fc6ba" stroke-width="2"/><text x="388" y="452" class="t" font-size="18" font-weight="700">Shared Platform Boundaries</text><text x="388" y="476" class="small">Agent API · OOB FreeIPMI · authorization · audit · atomic snapshot</text><rect x="42" y="620" width="1196" height="52" rx="12" fill="#dce4ee" stroke="#a1b5cb"/><text x="60" y="648" class="small">SNMP infrastructure monitoring enters through the dedicated cops-snmp-poll collector without changing these consumer boundaries.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1158 841" role="img" aria-labelledby="title desc" data-theme="light" data-flowchart="feature-overview">
+<title id="title">COPS operator workflows</title>
+<desc id="desc">Shared evidence supports observation, action and reporting.. Published evidence: Inventory, agent, BMC, SNMP and scheduler sources. Inspect the fleet: Racks, VMs, Clusters, Nodes and Topology. Run authorized actions: Maintenance, power, SEL and agent updates. Review findings and alerts: Workload policy, service and hardware events. Use operational reports: Data Center, Network and snapshot history. Published evidence → Inspect the fleet. Inspect the fleet → Run authorized actions. Inspect the fleet → Review findings and alerts. Inspect the fleet → Use operational reports</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 Z" fill="#53677f"/></marker></defs>
+<rect width="1158" height="841" rx="14" fill="#f3f7fb"/>
+<g font-family="system-ui, Segoe UI, sans-serif" fill="#172638">
+<text x="32" y="38" font-size="27" font-weight="700">COPS operator workflows</text>
+<text x="32" y="72" font-size="17" fill="#4f6278">Shared evidence supports observation, action and reporting.</text>
+<path data-flow-from="snapshot" data-flow-to="inspect" d="M 579.0 266 V 320.0 H 579.0 V 374" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="inspect" data-flow-to="actions" d="M 579.0 520 V 574.0 H 215.0 V 628" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="inspect" data-flow-to="alerts" d="M 579.0 520 V 574.0 H 579.0 V 628" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<path data-flow-from="inspect" data-flow-to="reports" d="M 579.0 520 V 574.0 H 943.0 V 628" fill="none" stroke="#53677f" stroke-width="2" marker-end="url(#arrow)"/>
+<g data-flow-node="snapshot"><rect x="424.0" y="120" width="310" height="146" rx="10" fill="#e6f5ef" stroke="#137653" stroke-width="1.5"/>
+<rect x="424.0" y="132" width="4" height="122" rx="2" fill="#137653"/>
+<text x="444.0" y="144" font-size="11" letter-spacing="1.1" fill="#137653" font-weight="700">DATA</text>
+<text x="444.0" y="173" font-size="20" font-weight="650">Published evidence</text>
+<text x="444.0" y="202" font-size="17" fill="#4f6278">Inventory, agent, BMC, SNMP</text>
+<text x="444.0" y="225" font-size="17" fill="#4f6278">and scheduler sources</text>
+</g>
+<g data-flow-node="inspect"><rect x="424.0" y="374" width="310" height="146" rx="10" fill="#e9f1ff" stroke="#2463d8" stroke-width="1.5"/>
+<rect x="424.0" y="386" width="4" height="122" rx="2" fill="#2463d8"/>
+<text x="444.0" y="398" font-size="11" letter-spacing="1.1" fill="#2463d8" font-weight="700">ACCESS</text>
+<text x="444.0" y="427" font-size="20" font-weight="650">Inspect the fleet</text>
+<text x="444.0" y="456" font-size="17" fill="#4f6278">Racks, VMs, Clusters, Nodes</text>
+<text x="444.0" y="479" font-size="17" fill="#4f6278">and Topology</text>
+</g>
+<g data-flow-node="actions"><rect x="60.0" y="628" width="310" height="171" rx="10" fill="#fff0f2" stroke="#ac3457" stroke-width="1.5"/>
+<rect x="60.0" y="640" width="4" height="147" rx="2" fill="#ac3457"/>
+<text x="80.0" y="652" font-size="11" letter-spacing="1.1" fill="#ac3457" font-weight="700">CONTROL</text>
+<text x="80.0" y="681" font-size="20" font-weight="650">Run authorized</text>
+<text x="80.0" y="706" font-size="20" font-weight="650">actions</text>
+<text x="80.0" y="735" font-size="17" fill="#4f6278">Maintenance, power, SEL and</text>
+<text x="80.0" y="758" font-size="17" fill="#4f6278">agent updates</text>
+</g>
+<g data-flow-node="alerts"><rect x="424.0" y="628" width="310" height="171" rx="10" fill="#f0ebff" stroke="#6941b5" stroke-width="1.5"/>
+<rect x="424.0" y="640" width="4" height="147" rx="2" fill="#6941b5"/>
+<text x="444.0" y="652" font-size="11" letter-spacing="1.1" fill="#6941b5" font-weight="700">SERVICE</text>
+<text x="444.0" y="681" font-size="20" font-weight="650">Review findings and</text>
+<text x="444.0" y="706" font-size="20" font-weight="650">alerts</text>
+<text x="444.0" y="735" font-size="17" fill="#4f6278">Workload policy, service and</text>
+<text x="444.0" y="758" font-size="17" fill="#4f6278">hardware events</text>
+</g>
+<g data-flow-node="reports"><rect x="788.0" y="628" width="310" height="171" rx="10" fill="#edf1f6" stroke="#54657a" stroke-width="1.5"/>
+<rect x="788.0" y="640" width="4" height="147" rx="2" fill="#54657a"/>
+<text x="808.0" y="652" font-size="11" letter-spacing="1.1" fill="#54657a" font-weight="700">ARTIFACT</text>
+<text x="808.0" y="681" font-size="20" font-weight="650">Use operational</text>
+<text x="808.0" y="706" font-size="20" font-weight="650">reports</text>
+<text x="808.0" y="735" font-size="17" fill="#4f6278">Data Center, Network and</text>
+<text x="808.0" y="758" font-size="17" fill="#4f6278">snapshot history</text>
+</g>
+</g></svg>
