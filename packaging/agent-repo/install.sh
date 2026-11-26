@@ -617,6 +617,15 @@ if command -v ipmipower >/dev/null 2>&1 || command -v ipmi-power >/dev/null 2>&1
   FREEIPMI_STATE="already present"
 else
   if [ -z "$VPY" ] || [ ! -x "$VPY" ]; then VPY=$(command -v python3 2>/dev/null); fi
+  # Enrolled-node re-runs reach this step before the bootstrap session
+  # exports PIP_INDEX_URL — reconstruct it from the persisted repo key so
+  # the pip wheel stays the primary path (edge index, never PyPI).
+  if [ -z "$PIP_INDEX_URL" ] && [ -s /etc/cops-agent/repo.key ]; then
+    _FK=$(tr -d "[:space:]" < /etc/cops-agent/repo.key 2>/dev/null)
+    if [ -n "$_FK" ]; then
+      export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
+    fi
+  fi
   if [ -n "$VPY" ] && [ -x "$VPY" ]; then
     if "$VPY" -m pip install --quiet --no-input freeipmi-tools >/dev/null 2>&1; then
       VBIN=$(dirname "$VPY")
