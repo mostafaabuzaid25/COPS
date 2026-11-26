@@ -930,6 +930,32 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
     || bst_die PREFLIGHT "python3 >= 3.6 required"
 bst_stage PREFLIGHT_COMPLETE "python/pip prerequisites OK"
 
+# 1b. freeipmi tools on the target node — operator-directed.  The agent
+#    itself NEVER invokes IPMI: in-band IPMI stays purged (RULE.md), and
+#    nothing in the agent references these binaries.  They are installed
+#    so the management-side OOB plane and operators find a uniform
+#    toolset on every enrolled node.  Strictly best-effort: a missing
+#    package or broken repo must never block enrollment.
+if ! command -v ipmipower >/dev/null 2>&1; then
+    if command -v dnf >/dev/null 2>&1; then
+        dnf install -y freeipmi >/dev/null 2>&1 || :
+    elif command -v yum >/dev/null 2>&1; then
+        yum install -y freeipmi >/dev/null 2>&1 || :
+    elif command -v apt-get >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y freeipmi >/dev/null 2>&1 || {
+            apt-get update >/dev/null 2>&1 && \
+                DEBIAN_FRONTEND=noninteractive apt-get install -y freeipmi >/dev/null 2>&1
+        } || :
+    elif command -v zypper >/dev/null 2>&1; then
+        zypper -n install -y freeipmi >/dev/null 2>&1 || :
+    fi
+fi
+if command -v ipmipower >/dev/null 2>&1; then
+    bst_stage FREEIPMI_PRESENT "freeipmi tools available on node"
+else
+    bst_stage FREEIPMI_UNAVAILABLE "freeipmi tools unavailable (non-fatal)"
+fi
+
 # 2. Package install — the keyed private index only; there is no RPM
 #    fallback anywhere in this path.  When a proven edge address exists
 #    (the path probe, or the served arrival IP) the index URL uses the

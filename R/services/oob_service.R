@@ -342,6 +342,29 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
   }
   res <- cops_freeipmi_exec(binding, cred, freeipmi_op,
                             timeout = timeout, runner = runner)
+  # Automatic protocol fallback: a binding at the default ipmi20 policy
+  # that fails with a protocol/transport-class error retries once over
+  # the documented ipmi15 (LAN) compatibility path — BMCs that never
+  # implemented LAN_2_0 present exactly as ipmi20 timeouts/protocol
+  # errors.  Authentication and privilege failures never fall back: the
+  # credential verdict does not change with the wire protocol, and
+  # retrying would hammer the account against lockout policy.  An
+  # explicit per-asset protocol override is honoured as-is — fallback
+  # only engages from the default.
+  .cops_oob_fallback_codes <- c("ipmi_2_0_unavailable", "protocol_error",
+                                "unsupported_cipher_suite", "connection_timeout")
+  if (!isTRUE(res$ok) && identical(binding$protocol, "ipmi20") &&
+      !is.null(res$error_code) && res$error_code %in% .cops_oob_fallback_codes) {
+    binding15 <- binding
+    binding15$protocol <- "ipmi15"
+    res15 <- cops_freeipmi_exec(binding15, cred, freeipmi_op,
+                                timeout = timeout, runner = runner)
+    if (isTRUE(res15$ok)) {
+      res <- res15
+      res$protocol_used <- "ipmi15"
+      res$fallback <- "ipmi20->ipmi15"
+    }
+  }
   ep$cred$password <- NULL   # minimize secret lifetime in R memory
   if (!isTRUE(res$ok)) {
     return(list(ok = FALSE, error_code = res$error_code,

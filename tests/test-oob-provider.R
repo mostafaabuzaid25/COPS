@@ -770,4 +770,44 @@ expect(isTRUE(ep$ok) && identical(ep$binding_source, "assigned") &&
 .test_env$inventory$bmc_user[
   .test_env$inventory$hostname == "node340"] <- ""
 
+# 13. automatic protocol fallback: ipmi20 protocol-class failure retries
+#     once over the ipmi15 (LAN) compatibility path and succeeds; the LAN
+#     driver is tried only after LAN_2_0 has failed.
+proto_fallback_runner <- function(tool, argv, timeout) {
+  drv <- argv[which(argv == "-D") + 1L]
+  .test_env$drivers_seen <- c(.test_env$drivers_seen, drv)
+  cf <- argv[which(argv == "--config-file") + 1L]
+  if (length(cf) && file.exists(cf)) {
+    .test_env$last_conf_body <- paste(readLines(cf, warn = FALSE),
+                                      collapse = "\n")
+  }
+  if (identical(drv, "LAN_2_0")) {
+    list(rc = 1L, out = "", err = "bad rmcp plus packet checksum error")
+  } else {
+    list(rc = 0L, out = "10.0.0.40: ok", err = "")
+  }
+}
+.test_env$drivers_seen <- character(0)
+res <- cops_oob_power("node340", "on", actor = "op1",
+                      runner = proto_fallback_runner)
+expect(isTRUE(res$ok) &&
+       identical(.test_env$drivers_seen[1], "LAN_2_0") &&
+       "LAN" %in% .test_env$drivers_seen,
+       "ipmi20 protocol-class failure falls back to ipmi15 and succeeds")
+
+# 14. authentication failure NEVER falls back — the credential verdict does
+#     not change with the wire protocol, and retrying would hammer the
+#     account against BMC lockout policy.
+authfail_runner <- function(tool, argv, timeout) {
+  drv <- argv[which(argv == "-D") + 1L]
+  .test_env$drivers_seen <- c(.test_env$drivers_seen, drv)
+  list(rc = 1L, out = "", err = "authentication failed")
+}
+.test_env$drivers_seen <- character(0)
+res <- cops_oob_power("node340", "on", actor = "op1",
+                      runner = authfail_runner)
+expect(!isTRUE(res$ok) &&
+       identical(.test_env$drivers_seen, "LAN_2_0"),
+       "authentication failure never falls back — LAN driver never attempted")
+
 cat("OOB provider tests: OK\n")
