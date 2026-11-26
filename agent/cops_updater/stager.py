@@ -417,6 +417,48 @@ def _purge_state(state_dir, keep=("agent_id",)):
     return removed
 
 
+def _ensure_freeipmi(runner, env=None):
+    """Best-effort freeipmi toolset on the node — operator-directed uniform
+    tooling.  The agent itself NEVER invokes IPMI (in-band IPMI is purged);
+    the binaries serve the management-side OOB plane and operator use only.
+    Never fatal — returns (rc, detail) purely for the job journal.
+    """
+    rc, _out = runner(["sh", "-c", "command -v ipmipower >/dev/null 2>&1 || command -v ipmi-power >/dev/null 2>&1"],
+                      timeout=20)
+    if rc == 0:
+        return 0, "already present"
+    # Primary path: the freeipmi-tools wheel from the edge pip index —
+    # one distribution channel with the agent itself, no OS-repo
+    # dependency.  pip's script handling does not reliably preserve the
+    # exec bit across versions — chmod is unconditional afterwards.
+    pipbin = sys.executable
+    rc, out = runner([pipbin, "-m", "pip", "install", "freeipmi-tools",
+                      "--quiet", "--no-input"], timeout=600, env=env)
+    if rc == 0:
+        runner(["sh", "-c",
+                "chmod +x $(dirname $(command -v pip3 2>/dev/null || echo /usr/bin/pip3))/ipmi* 2>/dev/null; "
+                "chmod +x /usr/local/bin/ipmi* 2>/dev/null; true"], timeout=30)
+        rc2, _o = runner(["sh", "-c", "command -v ipmi-sel >/dev/null 2>&1 || command -v ipmipower >/dev/null 2>&1 || ls /usr/local/bin/ipmi-sel >/dev/null 2>&1"], timeout=15)
+        if rc2 == 0:
+            return 0, "installed via pip wheel freeipmi-tools"
+    # Fallback: OS package manager (original path).
+    for tool, cmd in (
+        ("dnf", ["dnf", "install", "-y", "freeipmi"]),
+        ("yum", ["yum", "install", "-y", "freeipmi"]),
+        ("apt-get", ["env", "DEBIAN_FRONTEND=noninteractive",
+                     "apt-get", "install", "-y", "freeipmi"]),
+        ("zypper", ["zypper", "-n", "install", "-y", "freeipmi"]),
+    ):
+        rc, _out = runner(["sh", "-c",
+                           "command -v %s >/dev/null 2>&1" % tool], timeout=15)
+        if rc != 0:
+            continue
+        rc, out = runner(cmd, timeout=300)
+        if rc == 0:
+            return 0, "installed via %s" % tool
+    return 1, "no working package-manager path (non-fatal)"
+
+
 def run_staged(request_id, package, desired_version, server,
                jobs_dir=JOBS_DIR, repo_key="", runner=None,
                fetch=None, site_roots=None, skip_restart=False,
