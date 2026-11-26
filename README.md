@@ -8,7 +8,7 @@ and Mr. Kelvin assistance share one authorization and evidence model.
 ## Current architecture
 
 This repository contains the COPS application and the COPS OS appliance tooling.
-The diagram reflects the **November 22, 2026** deployment record. The complete
+The diagram reflects the **November 25, 2026** production check. The complete
 appliance release remains in development.
 
 ![COPS application and appliance boundaries](docs/infographics/cops-current-architecture.svg)
@@ -21,16 +21,15 @@ appliance release remains in development.
 | Collection | Verified HTTPS/mTLS Target Agent, management-side FreeIPMI and read-only SNMP | Independent source status, timestamps and provenance |
 | COPS OS | Proxmox/LXC planner, first-boot tooling, integration libraries and lab provisioning | Container existence does not establish full isolation, release readiness or HA |
 
-The latest deployment handover records a **Proxmox host with COPS Core in LXC
-CT 100**, running `cops-app.service` on a private application address. The host
+The November 25 check found **HA-managed COPS Core CT 100** running on
+`cops-mgm1` with `cops-app.service` on a private application address. The host
 checkout and the container's `/opt/COPS` are separate deployment locations.
 Older `deploy/systemd/` units remain available for conventional installations;
 their service names and loopback bindings must not be assumed for every site.
 
-The recorded consolidation keeps the application, collection, workers and
-primary SQLite stores in CT 100. CT 110 is the disaster recovery backup target
-and also hosts the inventory domain service. CT 160 hosts optional private
-inference. The appliance specification describes the separate service roles
+Core CT 100 runs the application, management API, collection, console gateway,
+local SQLite stores and Ollama inference. Notification and backup timers also
+run inside Core. The appliance specification describes separate service roles
 and their release gates.
 See [Architecture](docs/architecture.md) and
 [COPS OS & Deployment](docs/deployment-architecture.md).

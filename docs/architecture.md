@@ -2,7 +2,7 @@
 
 > [← Back to README](../README.md)
 
-This guide describes the application boundaries and the **November 22, 2026**
+This guide describes the application boundaries and the **November 25, 2026**
 deployment record. The [COPS OS specification](architecture/cops-os-1.0-design.md)
 describes the target appliance.
 
@@ -20,10 +20,12 @@ describes the target appliance.
 | Infrastructure | Target Agents, Slurm heads, BMCs, SNMP devices | Independent providers |
 | Appliance host | Proxmox/LXC planning, first boot, storage/network integration | `cops-os/` |
 
-The latest handover records Core in CT 100 (`cops-core`) on a Proxmox host,
+The November 25 check found HA-managed Core CT 100 (`cops-core`) running on
+`cops-mgm1`,
 with `cops-app.service` listening on a private container address. Host and
 container `/opt/COPS` paths are separate trees. Conventional systemd templates
-remain available; establish the actual service, listener, checkout and proxy
+remain available. Ollama, the API, refresh and console services run inside Core.
+Confirm the actual service, listener, checkout and proxy
 mapping before release. Bare-host loopback Shiny is one configuration pattern,
 not a universal topology.
 

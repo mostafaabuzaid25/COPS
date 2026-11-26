@@ -1893,7 +1893,7 @@
     {
       "id": "cops-current-architecture",
       "title": "COPS runtime and deployment",
-      "description": "Recorded deployment after the November 22 consolidation.",
+      "description": "Production snapshot checked November 25, 2026. Core is managed by Proxmox HA.",
       "layers": [
         [
           {
@@ -1919,8 +1919,10 @@
             "kind": "service",
             "title": "Core LXC · CT 100",
             "details": [
-              "Shiny, REST API, collection and workers",
-              "Private listener through the reverse tunnel"
+              "Observed on cops-mgm1",
+              "Shiny, API, collection and noVNC",
+              "Ollama inference",
+              "Notification and backup timers"
             ]
           }
         ],
@@ -1950,24 +1952,6 @@
               "FreeIPMI OOB and read-only SNMP"
             ]
           }
-        ],
-        [
-          {
-            "id": "dr",
-            "kind": "artifact",
-            "title": "CT 110 disaster recovery",
-            "details": [
-              "Inventory service boundary and backup target"
-            ]
-          },
-          {
-            "id": "ai",
-            "kind": "target",
-            "title": "CT 160 optional inference",
-            "details": [
-              "Private Mr. Kelvin service"
-            ]
-          }
         ]
       ],
       "edges": [
@@ -1991,16 +1975,6 @@
         {
           "from": "core",
           "to": "infra"
-        },
-        {
-          "from": "db",
-          "to": "dr",
-          "label": "Verified backup path"
-        },
-        {
-          "from": "core",
-          "to": "ai",
-          "label": "When configured"
         }
       ]
     },

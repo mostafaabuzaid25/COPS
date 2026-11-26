@@ -1,24 +1,10 @@
 # COPS OS database isolation assessment
 
-Status: source audit, 2026-11-05; updated 2026-11-22. **Decision
-(2026-11-22): consolidated** — production stays all-in-one on CT 100.
-CT-level availability is already provided by the shared NFS rootfs +
-HA migration; the split was judged to add partial-failure modes and
-cross-CT PKI/identity cost without enough isolation payoff for this
-deployment size.  `data_service_url` stays empty; all registry writers
-remain local.  The dedicated Database LXC service is still **deployed
-and verified** on CT 110 (`cops-database-domain` + `cops-database-tls`;
-typed ops `inventory.row.read/save/remove` +
-`inventory.live.dirty/sync/maintenance` exercised over TLS; session and
-daemon credential tiers both verified) and remains a ready boundary if
-isolation requirements change.  CT 110's live role is the off-CT DR
-replica: `bin/cops-backup-mirror` + `cops-hpc-ops-backup.timer` ship
-`rollback_ready` verified backups into copsdata-owned
-`/var/lib/cops-data/backups`.  Complete Core-to-database integration is
-**NOT DONE** and is no longer on the critical path: the Python
-`bin/cops-api` heartbeat hot path, retirement workflow, CLIs and all
-remaining registry readers still open the store directly — acceptable
-under the consolidated model since nothing consumes remote mode.
+The November 25, 2026 production check found local SQLite in Core CT 100
+and an unset remote inventory service URL. CT 110 is absent from the current
+cluster inventory. Previous CT 110 tests demonstrated typed inventory row
+and live inventory operations over verified TLS. The design below describes
+the proposed database boundary.
 
 ## Current engine and consumers
 

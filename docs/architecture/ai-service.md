@@ -5,8 +5,9 @@ no AI image, GPU passthrough, inference runtime, or container lifecycle exists
 yet. The allocation planner emits intent only; dispatch, host operations and
 physical installation require separate explicit authorization.
 
-Mr. Kelvin AI is deployed as an isolated, Proxmox-managed unprivileged LXC
-container. It never runs directly on the Proxmox host and a dedicated KVM
+The November 25, 2026 production check found Ollama running inside Core
+CT 100. The target design below places Mr. Kelvin in an isolated Proxmox-managed
+unprivileged LXC container. It never runs directly on the Proxmox host and a dedicated KVM
 virtual machine is not the default deployment mechanism. COPS OS consists of
 six isolated LXC service roles; CT 140 is the mandatory deployment mechanism
 whenever local Mr. Kelvin AI is enabled and its hardware compatibility
