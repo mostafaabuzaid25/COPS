@@ -36,7 +36,8 @@ The November 22 deployment record places the application, workers and primary
 SQLite stores in Core CT 100. CT 110 holds the inventory service boundary and
 is the disaster recovery backup target. CT 160 serves optional private inference.
 See [COPS OS & Deployment](deployment-architecture.md) for the recorded placement
-and release gates.
+and release gates. See [Target Agent](target-agent.md#management-edge-connectivity)
+for the Agent 1.3.5 rollout and direct fabric policy.
 
 ## Operations and infrastructure library
 

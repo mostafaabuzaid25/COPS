@@ -4070,6 +4070,67 @@
           "to": "s4"
         }
       ]
+    },
+    {
+      "id": "agent-edge-connectivity",
+      "title": "Agent connectivity to the management edge",
+      "description": "The November 25 policy uses direct fabric connectivity with verified HTTPS.",
+      "layers": [
+        [
+          {
+            "id": "agent",
+            "kind": "node",
+            "title": "Target Agent",
+            "details": [
+              "Enrollment, heartbeats and optional telemetry push"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "probe",
+            "kind": "service",
+            "title": "Verify an eligible direct fabric path",
+            "details": [
+              "Check advertised endpoint reachability and TLS identity"
+            ]
+          }
+        ],
+        [
+          {
+            "id": "edge",
+            "kind": "service",
+            "title": "Management edge",
+            "details": [
+              "Use the verified endpoint while reachable"
+            ]
+          },
+          {
+            "id": "failure",
+            "kind": "state",
+            "title": "Connectivity failure",
+            "details": [
+              "Report the failure when no eligible path verifies"
+            ]
+          }
+        ]
+      ],
+      "edges": [
+        {
+          "from": "agent",
+          "to": "probe"
+        },
+        {
+          "from": "probe",
+          "to": "edge",
+          "label": "Verified"
+        },
+        {
+          "from": "probe",
+          "to": "failure",
+          "label": "Unavailable"
+        }
+      ]
     }
   ],
   "replacements": [

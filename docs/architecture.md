@@ -34,6 +34,11 @@ host/path, redirects, cookies and WebSocket upgrades behind a reverse proxy.
 
 ## Evidence providers
 
+Management pulls evidence from registered Target Agent APIs. Enrollment,
+heartbeats and optional telemetry push use a separate connection from the agent
+to the management edge. The November 25 deployment policy uses a direct fabric
+path for that connection. See [Target Agent](target-agent.md#management-edge-connectivity).
+
 | Domain | Transport | Execution location | Failure boundary |
 | --- | --- | --- | --- |
 | OS and GPU | Target Agent verified HTTPS/mTLS | Managed node: `/proc`, `/sys`, DMI, bounded tools, `nvidia-smi` | Missing trust, route or agent yields unavailable evidence |
