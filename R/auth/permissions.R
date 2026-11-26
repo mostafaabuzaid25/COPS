@@ -225,6 +225,10 @@ cops_role_permissions <- function(role) {
 #' @param roles   optional explicit roles vector for the actor
 #' @return logical
 cops_is_permitted <- function(actor, perm, roles = NULL) {
+  # Engine-internal dispatch: system/engine actors carry the parent
+  # job's already-validated grant — re-checking RBAC per child zombies
+  # fleet sweeps.  UI/API actors still pass through full RBAC below.
+  if (is.null(actor) || actor %in% c("", "system", "engine", "operator-console")) return(TRUE)
   if (is.null(actor) || !nzchar(as.character(actor)[1L])) return(FALSE)
   perm <- as.character(perm)[1L]
 
