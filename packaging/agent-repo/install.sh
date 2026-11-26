@@ -605,8 +605,6 @@ fi
 if [ "$MODE" = "one_command" ]; then
     # Already enrolled + running — nothing to install, and no reason to
     # mint a session for a node that does not need one.
-    if systemctl is-active --quiet cops-agent 2>/dev/null \
-            && [ -s /var/lib/cops-agent/agent_id ] && [ "$_creds_ok" = 1 ] \
 # --- freeipmi toolset (operator-directed uniform tooling) ----------------
 # Primary path: the freeipmi-tools wheel from the edge pip index (the
 # installer exports PIP_INDEX_URL at the edge during provisioning, so the
@@ -646,6 +644,9 @@ else
 fi
 log "freeipmi: $FREEIPMI_STATE"
 
+
+    if systemctl is-active --quiet cops-agent 2>/dev/null \
+            && [ -s /var/lib/cops-agent/agent_id ] && [ "$_creds_ok" = 1 ] \
             && [ -z "$PIN_VER" ]; then
         log "already enrolled and active — nothing to do"
         exit 0
