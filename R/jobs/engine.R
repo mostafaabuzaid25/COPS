@@ -1103,10 +1103,19 @@ cops_worker_run_job <- function(con, job_row) {
   }
   jc <- cops_job_context(con, job_row)
   t0 <- proc.time()[["elapsed"]]
+  # Hard execution budget — a hung handler (dead node socket, stuck
+  # subprocess, wedged network call) must fail terminally instead of
+  # zombifying the job forever.  setTimeLimit raises an error at the
+  # budget, which flows through the normal failure path: retryable
+  # timeouts requeue up to max_attempts, then fail — never infinite.
+  budget <- as.numeric(Sys.getenv("COPS_JOB_TIMEOUT_SECS", "1800"))
   res <- tryCatch({
     fn <- get(spec$handler, mode = "function")
+    setTimeLimit(elapsed = budget, transient = TRUE)
+    on.exit(setTimeLimit(elapsed = Inf, transient = TRUE), add = TRUE)
     fn(jc)
   }, error = function(e) e)
+  setTimeLimit(elapsed = Inf, transient = TRUE)
   exec_ms <- (proc.time()[["elapsed"]] - t0) * 1000
   if (inherits(res, "error")) {
     msg <- cops_job_sanitize(conditionMessage(res))
