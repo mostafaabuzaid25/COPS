@@ -1640,6 +1640,45 @@ if [ "$UPGRADE" = 1 ] || [ -n "$ROLE" ]; then
         "running cops-agent ${RUN_A:-unreachable} != installed $WANT_A"
     [ "$RUN_U" = "$WANT_U" ] || bst_die VERIFY_MISMATCH \
         "running cops-updater ${RUN_U:-unreachable} != installed $WANT_U"
+
+# --- freeipmi toolset (operator-directed uniform tooling) ----------------
+# Primary path: the freeipmi-tools wheel from the edge pip index (the
+# installer exports PIP_INDEX_URL at the edge during provisioning, so the
+# same channel carries it).  OS package manager is the fallback.  Strictly
+# best-effort: never blocks enrollment.  Binaries land in the agent venv —
+# copy them into /usr/local/sbin so operators and the OOB plane find them.
+log "installing freeipmi toolset (pip wheel primary, os-package fallback)"
+FREEIPMI_STATE="unavailable"
+if command -v ipmipower >/dev/null 2>&1 || command -v ipmi-power >/dev/null 2>&1; then
+  FREEIPMI_STATE="already present"
+else
+  if [ -n "$VPY" ] && [ -x "$VPY" ]; then
+    if "$VPY" -m pip install --quiet --no-input freeipmi-tools >/dev/null 2>&1; then
+      VBIN=$(dirname "$VPY")
+      mkdir -p /usr/local/sbin 2>/dev/null
+      for fb in "$VBIN"/ipmi* "$VBIN"/bmc-*; do
+        [ -f "$fb" ] && cp -f "$fb" /usr/local/sbin/ 2>/dev/null
+      done
+      chmod +x /usr/local/sbin/ipmi* /usr/local/sbin/bmc-* 2>/dev/null
+      if command -v ipmi-sel >/dev/null 2>&1 || [ -x /usr/local/sbin/ipmi-sel ]; then
+        FREEIPMI_STATE="pip wheel freeipmi-tools"
+      fi
+    fi
+  fi
+  if [ "$FREEIPMI_STATE" = "unavailable" ]; then
+    if command -v dnf >/dev/null 2>&1; then
+      dnf install -y freeipmi >/dev/null 2>&1 && FREEIPMI_STATE="os-package dnf"
+    elif command -v yum >/dev/null 2>&1; then
+      yum install -y freeipmi >/dev/null 2>&1 && FREEIPMI_STATE="os-package yum"
+    elif command -v apt-get >/dev/null 2>&1; then
+      DEBIAN_FRONTEND=noninteractive apt-get install -y freeipmi >/dev/null 2>&1 && FREEIPMI_STATE="os-package apt"
+    elif command -v zypper >/dev/null 2>&1; then
+      zypper -n install -y freeipmi >/dev/null 2>&1 && FREEIPMI_STATE="os-package zypper"
+    fi
+  fi
+fi
+log "freeipmi: $FREEIPMI_STATE"
+
     log "running versions verified: agent=$RUN_A updater=$RUN_U"
 fi
 
