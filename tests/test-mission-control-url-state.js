@@ -19,7 +19,7 @@ async function accordionRegression(browser,theme){
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
   const groups=scope=>['assets','appearance-status'].map(key=>`<li class="cops-admin-nav-group"><details open class="cops-admin-nav-group-details" data-group="${key}"><summary>${key==='assets'?'Infrastructure':'Appearance'}</summary><a href="?tab=Config&admin=${key}" data-admin-section="${key}">${scope} ${key}</a></details></li>`).join('');
-  await page.route('https://cops-accordion-fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="${theme}"><head><style>
+  await page.route('https://cops-accordion-fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="${theme}"><head><link rel="icon" href="data:,"><style>
     .cops-admin-nav-drawer{display:none}@media(max-width:700px){.cops-admin-nav{display:none}.cops-admin-nav-drawer{display:block}}
     </style></head><body><div id="main_nav"><ul><li class="active"><a data-value="Config" href="#Config">Config</a></li></ul></div>
     <div class="cops-admin-root"><nav class="cops-admin-nav"><ul>${groups('Desktop')}</ul></nav>
@@ -74,7 +74,7 @@ async function accordionRegression(browser,theme){
       const page=await browser.newPage();
       page.on('pageerror',error=>errors.push(error.message));
       page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
-      await page.route('https://cops-url-fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="${theme}"><body>
+      await page.route('https://cops-url-fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="${theme}"><head><link rel="icon" href="data:,"></head><body>
         <div id="main_nav"><ul class="nav-tabs"><li class="active"><a data-toggle="tab" data-value="Config" href="#Config">Config</a></li><li><a data-toggle="tab" data-value="Racks" href="#Racks">Racks</a></li></ul></div>
         <div class="cops-admin-root"><nav class="cops-admin-nav">
           <a href="?tab=Config&admin=assets" data-admin-section="assets" data-admin-legacy="Infrastructure"><span id="assets-nav-label">Assets</span></a>

@@ -357,7 +357,10 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   }
   bin <- switch(op, get = "snmpget", getnext = "snmpgetnext",
                 bulkwalk = "snmpbulkwalk")
-  if (!nzchar(Sys.which(bin))) {
+  # Preflight the real binary only when the real exec will run — an
+  # injected exec_fn replaces the shell-out entirely and must not depend
+  # on host Net-SNMP being installed.
+  if (is.null(exec_fn) && !nzchar(Sys.which(bin))) {
     return(list(ok = FALSE, error = sprintf("%s_not_found", bin)))
   }
   args <- c(args, "-Oqn", "-r", "1", "-t",

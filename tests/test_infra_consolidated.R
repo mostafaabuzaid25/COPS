@@ -222,6 +222,7 @@ check(!isTRUE(http_called),
 # -- 8. Drawer renders an HTTP-sourced snapshot -------------------------------
 suppressPackageStartupMessages(library(shiny))
 source(file.path(base, "R", "ui_components.R"))
+source(file.path(base, "R", "display_labels.R"))  # cops_display_label — severity/state labels
 source(file.path(base, "R", "node_ui.R"))
 source(file.path(base, "R", "pdu_ui.R"))
 {

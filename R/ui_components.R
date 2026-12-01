@@ -146,6 +146,26 @@ cops_ds_pill_state <- function(state, text = NULL) {
   cops_ds_pill(text, cops_ds_state_kind(as.character(state)))
 }
 
+#' Status pill with text (never colour alone).
+cops_pill <- function(text, kind = "neutral", color = NULL, ...) {
+  style <- if (is.null(color)) "" else sprintf("background:%s;border-color:%s;color:#fff;", color, color)
+  span(class = paste0("cops-pill cops-pill-", kind),
+       style = if (nzchar(style)) style else NULL,
+       ...,
+       text)
+}
+
+#' Vectorized pill HTML for large table cells.
+#'
+#' Produces the same markup as `as.character(cops_pill(text, kind))` for
+#' unstyled pills without building an htmltools tag object per cell —
+#' important when rendering thousands of DT cells.
+cops_pill_html <- function(text, kind = "neutral") {
+  kind <- ifelse(is.na(kind) | !nzchar(kind), "neutral", as.character(kind))
+  paste0('<span class="cops-pill cops-pill-', kind, '">',
+         htmltools::htmlEscape(as.character(text)), '</span>')
+}
+
 # ---------------------------------------------------------------------------
 # KPIs
 # ---------------------------------------------------------------------------

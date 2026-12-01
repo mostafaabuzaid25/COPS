@@ -188,9 +188,20 @@ check(length(bad_http) == 0,
       sprintf("17. plaintext curls limited to bootstrap surface (%d suspects)",
               length(bad_http)))
 
-# -- 18. no profile detection — assignment-only --------------------------
-check(!grepl("profile-detect|PROFILE_DETECTED|PROFILE_DETECTING", inst_txt),
-      "18. install.sh runs no profile detection")
+# -- 18. profile detection runs on the auto path only ----------------------
+# f7c3075b restored hardware auto-detection: ROLE=auto resolves through
+# `cops-agent profile-detect` inside the auto branch; an explicit operator
+# role always wins and auto never bakes into a lock.
+auto_m <- regexpr('if \\[ "\\$ROLE" = "auto" \\]; then[\\s\\S]*?\\n[ \\t]*fi\\b',
+                  inst_txt, perl = TRUE)
+auto_block <- if (auto_m[1] > 0) regmatches(inst_txt, auto_m)[[1]] else ""
+check(nzchar(auto_block) &&
+      grepl("profile-detect", auto_block, fixed = TRUE) &&
+      grepl("PROFILE_DETECTING", auto_block, fixed = TRUE) &&
+      grepl("PROFILE_DETECTED", auto_block, fixed = TRUE),
+      "18. install.sh detects the profile inside the ROLE=auto branch")
+check(grepl("profile mode remains auto", inst_txt, fixed = TRUE),
+      "18. auto stays auto — detection resolves per-load, never locks")
 stages <- get("COPS_AGENT_INSTALL_STAGES", envir = .GlobalEnv)
 check(!is.null(stages) && "PROFILE_UNASSIGNED" %in% stages,
       "18. install stage list includes PROFILE_UNASSIGNED")

@@ -136,7 +136,8 @@ check("topology SVG retains generated viewBox and fluid width",
       grepl(sprintf('viewBox="0 0 %s %s"', layout$W, layout$H), svg_html, fixed = TRUE) &&
       grepl('width="100%"', svg_html, fixed = TRUE))
 check("topology SVG uses CSS auto height, not an invalid SVG length",
-      !grepl('height="auto"', svg_html, fixed = TRUE) && grepl('style="height:auto;"', svg_html, fixed = TRUE))
+      !grepl('height="auto"', svg_html, fixed = TRUE) &&
+      grepl('style="height:auto;min-width:', svg_html, fixed = TRUE))
 non_title_components <- sum(vapply(layout$components,
   function(component) !identical(component$type, "title"), logical(1)))
 check("interactive topology components retain metadata and gain keyboard semantics",

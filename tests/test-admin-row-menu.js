@@ -15,7 +15,7 @@ function check(name,ok,detail=''){results.push({name,ok:!!ok,detail});console.lo
     const prefix=theme+'/'+(fallback?'fallback':'popover');
     const page=await browser.newPage({viewport:{width:1440,height:900}});
     page.on('pageerror',error=>errors.push(error.message));page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});
-    await page.route('https://cops-menu.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="'+theme+'"><body><header style="position:fixed;inset:0 0 auto;height:110px;z-index:1000;background:gray">Sticky app navigation</header><button id="outside" style="position:fixed;left:0;bottom:0">Outside</button><main style="padding:160px 24px"><div id="fixture"></div></main></body></html>'}));
+    await page.route('https://cops-menu.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="'+theme+'"><head><link rel="icon" href="data:,"></head><body><header style="position:fixed;inset:0 0 auto;height:110px;z-index:1000;background:gray">Sticky app navigation</header><button id="outside" style="position:fixed;left:0;bottom:0">Outside</button><main style="padding:160px 24px"><div id="fixture"></div></main></body></html>'}));
     await page.goto('https://cops-menu.invalid/');
     if(fallback)await page.evaluate(()=>{HTMLElement.prototype.showPopover=undefined;HTMLElement.prototype.hidePopover=undefined;});
     for(const css of ['design-system.css','styles.css','brand/cops-brand.css','theme.css','admin-center.css'])await page.addStyleTag({path:path.join(SOURCE,'www',css)});

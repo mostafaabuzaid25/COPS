@@ -383,6 +383,16 @@
     });
   }
   // Menu keyboard roving + click-out close (delegated once).
+  // A <details> opened in this task does not render its items until the next
+  // style/layout update — focusing synchronously right after `open = true`
+  // is a silent no-op, so defer the focus one task (the queued 'toggle'
+  // event runs openRowMenu before then; setTimeout does not depend on frame
+  // production the way requestAnimationFrame does).
+  function focusRowMenuItem(menu, item) {
+    if (menu.open) { item.focus(); return; }
+    menu.open = true;   // 'toggle' handler calls openRowMenu
+    setTimeout(function () { item.focus(); }, 0);
+  }
   document.addEventListener('keydown', function (ev) {
     var menu = ev.target && ev.target.closest
       ? ev.target.closest('.cops-row-menu') : null;
@@ -392,12 +402,10 @@
     var idx = Array.prototype.indexOf.call(items, ev.target);
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
-      if (!menu.open) menu.open = true;   // 'toggle' handler calls openRowMenu
-      items[(idx + 1) % items.length].focus();
+      focusRowMenuItem(menu, items[(idx + 1) % items.length]);
     } else if (ev.key === 'ArrowUp') {
       ev.preventDefault();
-      if (!menu.open) menu.open = true;
-      items[idx <= 0 ? items.length - 1 : idx - 1].focus();
+      focusRowMenuItem(menu, items[idx <= 0 ? items.length - 1 : idx - 1]);
     } else if (ev.key === 'Escape') {
       closeRowMenu(menu, true);
     }

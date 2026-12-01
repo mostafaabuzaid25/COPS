@@ -15,6 +15,16 @@ if (is.null(snapshot) || is.null(snapshot$nodes) || length(snapshot$nodes) == 0L
   q("no", 0, FALSE)
 }
 
+# The flow/tree model is built from agent-reported NIC inventory.  A merged
+# snapshot whose ssh domain failed collection (e.g. agent_ca_unavailable)
+# carries no inventory$nics at all — there is no network data to verify.
+has_nics <- any(vapply(snapshot$nodes, function(n)
+  length(n$inventory$nics %||% list()) > 0L, logical(1)))
+if (!has_nics) {
+  cat("SKIP: merged snapshot carries no interface inventory\n")
+  q("no", 0, FALSE)
+}
+
 structure_id <- cops_network_snapshot_id(snapshot)
 flow_structure_id <- cops_network_flow_snapshot_id(snapshot)
 layout_snapshot <- unserialize(serialize(snapshot, NULL))

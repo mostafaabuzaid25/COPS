@@ -317,25 +317,9 @@ cops_section <- function(title, ...) {
   div(class = "cops-section", div(class = "cops-section-title", title), ...)
 }
 
-#' Status pill with text (never colour alone).
-cops_pill <- function(text, kind = "neutral", color = NULL, ...) {
-  style <- if (is.null(color)) "" else sprintf("background:%s;border-color:%s;color:#fff;", color, color)
-  span(class = paste0("cops-pill cops-pill-", kind),
-       style = if (nzchar(style)) style else NULL,
-       ...,
-       text)
-}
-
-#' Vectorized pill HTML for large table cells.
-#'
-#' Produces the same markup as `as.character(cops_pill(text, kind))` for
-#' unstyled pills without building an htmltools tag object per cell —
-#' important when rendering thousands of DT cells.
-cops_pill_html <- function(text, kind = "neutral") {
-  kind <- ifelse(is.na(kind) | !nzchar(kind), "neutral", as.character(kind))
-  paste0('<span class="cops-pill cops-pill-', kind, '">',
-         htmltools::htmlEscape(as.character(text)), '</span>')
-}
+# cops_pill / cops_pill_html live in R/ui_components.R (design-system
+# helpers) so every surface — and lightweight unit fixtures — share one
+# definition; see cops_action_button above for the same convention.
 
 COPS_STATUS_KIND <- c(
   "ok" = "good", "collected" = "good", "COLLECTED" = "good",

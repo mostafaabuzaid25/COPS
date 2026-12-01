@@ -137,6 +137,27 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
   # (the aiscii/lab fleet shares one), so only hardware-rooted evidence
   # (product_uuid, serial) may collapse two assets.
   strong_phys <- evidence %in% c("product_uuid", "serial")
+  if (!strong_phys && !is.null(phys_id)) {
+    # Selection order checks machine_id_hash first, but it can only SELECT
+    # — never merge.  When independent hardware-rooted facts
+    # (product_uuid, strong serial) resolve to the SAME selected asset and
+    # none resolve to a different asset, several distinct physical facts
+    # agreeing on one machine is conclusive: upgrade to merge-grade.
+    hw_ids <- unique(unlist(lapply(
+      list(list(col = "product_uuid", val = puuid,
+                ok = !is.na(puuid)),
+               list(col = "serial", val = serial,
+                ok = cops_serial_is_strong(serial))),
+      function(spec) {
+        if (!isTRUE(spec$ok)) return(NULL)
+        rows <- cops_registry_find_asset(spec$col, spec$val, con)
+        if (!length(rows)) return(NULL)
+        ids <- vapply(rows, function(r)
+          cops_registry_str(r$asset_id), character(1))
+        ids[!is.na(ids) & nzchar(ids)]
+      })))
+    strong_phys <- length(hw_ids) > 0L && isTRUE(all(hw_ids == phys_id))
+  }
   if (!is.null(phys_id) && !is.null(agent_holder) &&
       !identical(phys_id, agent_holder) && strong_phys &&
       exists("cops_asset_merge", mode = "function")) {

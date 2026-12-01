@@ -129,6 +129,7 @@ check(identical(res_badval$quality, "unavailable") &&
 # -- 7. Drawer renders with a metric family missing -------------------------
 suppressPackageStartupMessages(library(shiny))
 source(file.path(base, "R", "ui_components.R"))
+source(file.path(base, "R", "display_labels.R"))  # cops_display_label — severity/state labels
 source(file.path(base, "R", "node_ui.R"))   # cops_kv / cops_pill helpers
 source(file.path(base, "R", "pdu_ui.R"))
 snap_partial <- list(
@@ -181,11 +182,13 @@ check(isTRUE(cred_lb$ok) &&
       "8. liebert_ro resolves to a v2c credential")
 
 # -- 9. Private snmp.conf carries the secret; argv/result never do -----------
-# Stub the local exec so we can inspect SNMPCONFPATH dir + argv mid-call
-# without touching a real device.
+# Inject the exec double through the exec_fn seam so we can inspect
+# SNMPCONFPATH dir + argv mid-call without touching a real device — the
+# suite must not depend on host Net-SNMP binaries being installed.
 captured <- new.env()
-orig_exec <- exec_local_bash
-exec_local_bash <- function(cmd) {
+exec_res <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
+                           cred = cred_lb,
+                           exec_fn = function(cmd) {
   captured$cmd <- cmd
   dir <- sub("^SNMPCONFPATH=([^ ]+).*", "\\1", cmd)
   dir <- gsub("^'|'$", "", dir)
@@ -202,10 +205,7 @@ exec_local_bash <- function(cmd) {
   list(ok = TRUE,
        stdout = ".1.3.6.1.2.1.1.1.0 Vertiv Liebert test\n",
        stderr = "")
-}
-exec_res <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
-                           cred = cred_lb)
-exec_local_bash <- orig_exec
+})
 check(isTRUE(exec_res$ok), "9. stubbed exec returned ok")
 check(grepl("^SNMPCONFPATH=", captured$cmd),
       "9. Net-SNMP invoked via SNMPCONFPATH env prefix")
@@ -229,14 +229,13 @@ check(!any(grepl(FAKE, unlist(exec_res), fixed = TRUE)),
 # -- 10. Net-SNMP stderr never leaks the secret ------------------------------
 # Simulate a tool error that echoes the config line — the scrub must
 # redact the literal value before it becomes res$error.
-exec_local_bash <- function(cmd) {
+leak_res <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
+                           cred = cred_lb,
+                           exec_fn = function(cmd) {
   list(ok = FALSE, stdout = "",
        stderr = paste0("snmpget: error in config: defCommunity ",
                        FAKE))
-}
-leak_res <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
-                           cred = cred_lb)
-exec_local_bash <- orig_exec
+})
 check(!isTRUE(leak_res$ok) &&
       !grepl(FAKE, cops_or_dash(leak_res$error, ""), fixed = TRUE) &&
       grepl("[REDACTED]", cops_or_dash(leak_res$error, ""),
