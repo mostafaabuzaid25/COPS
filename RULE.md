@@ -51,7 +51,7 @@
 
 - Redfish is retired.
 - Agent-local collection is OS-native ONLY (`/proc`, `/sys`, DMI, hwmon) —
-  the agent runs zero IPMI of any kind (in-band IPMI is purged).
+  the agent runs zero IPMI of any kind .
 - BMC telemetry (sensors/FRU/chassis/identity/power) comes from the
   management-side OOB FreeIPMI read-only sweep
   (`R/services/oob_collect_service.R`, `COPS_FREEIPMI_READ_OPS`,
