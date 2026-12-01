@@ -905,7 +905,7 @@
       return '<tr>' +
         '<td>' + user + '</td>' +
         '<td>' + esc(s(r.node, '')) + '</td>' +
-        '<td>' + esc(s(r.sessions, '0')) + '</td>' +
+        '<td>' + esc(s(r.sessions, '—')) + '</td>' +
         '<td>' + esc(s(r.processes, '0')) + '</td>' +
         '<td>' + esc(cpu.toFixed(0)) + '%</td>' +
         '<td>' + esc((cpu / 100).toFixed(1)) + '</td>' +

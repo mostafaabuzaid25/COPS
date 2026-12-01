@@ -99,14 +99,15 @@ def collect_user_activity(cfg):
         u["mem_pct"] += p["mem_pct"]
         u["rss_bytes"] += p["rss_bytes"]
     users = sorted(per.values(), key=lambda x: -x["cpu_pct"])
-    for u in users:
-        u["cpu_pct"] = round(u["cpu_pct"], 1)
-        u["mem_pct"] = round(u["mem_pct"], 2)
     sessions = _sessions()
     by_user_sessions = {}
     for s in sessions:
         e = by_user_sessions.setdefault(s["user"], 0)
         by_user_sessions[s["user"]] = e + 1
+    for u in users:
+        u["cpu_pct"] = round(u["cpu_pct"], 1)
+        u["mem_pct"] = round(u["mem_pct"], 2)
+        u["sessions"] = by_user_sessions.get(u["user"], 0)
     return {
         "active_users": sorted(by_user_sessions.keys()),
         "sessions": sessions,

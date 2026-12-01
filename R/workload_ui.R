@@ -73,6 +73,7 @@ cops_workload_ui <- function(id) {
         "thresholds.")),
     shiny::tabsetPanel(id = ns("workload_tabs"), type = "tabs",
       shiny::tabPanel("Overview", value = "overview",
+        shiny::uiOutput(ns("workload_overview_bar")),
         shiny::uiOutput(ns("workload_overview_body"))),
       shiny::tabPanel("Active Users", value = "users",
         shiny::uiOutput(ns("workload_users_body"))),
@@ -94,7 +95,6 @@ cops_workload_server <- function(id, authenticated, session_user,
     ns <- session$ns
     who <- function() cops_or_dash(
       if (is.reactive(session_user)) session_user() else session_user, "")
-    can_view <- function() session_capability_cached("workload:view")
     can_manage <- function() session_capability_cached("workload:policy:manage")
     can_reveal <- function()
       session_capability_cached("user:activity:read") ||
@@ -138,6 +138,58 @@ cops_workload_server <- function(id, authenticated, session_user,
     }
 
     # -- Overview -------------------------------------------------------------
+    # The toolbar (node/window selects, freshness, scope) renders in its own
+    # output that never subscribes to the filter inputs.  A select inside
+    # the renderUI it feeds is destroyed and rebuilt on every change, and
+    # selectize's re-init feedback looped the whole overview render
+    # (~3 renders/sec of full service calls).  `selected` reads the live
+    # inputs under isolate() so re-renders still preserve the operator's
+    # choices without re-triggering on them.
+    output$workload_overview_bar <- shiny::renderUI({
+      req(input$workload_tabs == "overview")
+      nodes <- nodes_for()
+      pol <- tryCatch(cops_svc_workload_policies(who()),
+                      error = function(e) NULL)
+      cfg <- if (isTRUE(pol$ok)) pol$data$policies else list()
+      poll_s <- suppressWarnings(as.integer(cfg$poll_interval_s %||% 120L))
+      if (!is.finite(poll_s) || poll_s < 30L) poll_s <- 120L
+      freshness <- if (is.data.frame(nodes) && nrow(nodes))
+        tagList(lapply(seq_len(nrow(nodes)), function(i) tagList(
+          span(class = "cops-workload-fresh-node", nodes$node[i]),
+          cops_workload_freshness_pill(as.list(nodes[i, , drop = FALSE]),
+                                       poll_s))))
+      else cops_ds_pill("NO DATA", "muted")
+      scope <- cfg$scope %||% list()
+      scope_parts <- c(
+        if (length(scope$protected_profiles))
+          sprintf("profiles: %s",
+                  paste(scope$protected_profiles, collapse = ", ")),
+        if (length(scope$protected_nodes))
+          sprintf("nodes: %s",
+                  paste(scope$protected_nodes, collapse = ", ")),
+        if (length(scope$excluded_nodes))
+          sprintf("excluded: %s",
+                  paste(scope$excluded_nodes, collapse = ", ")))
+      scope_txt <- if (length(scope_parts))
+        paste(scope_parts, collapse = " · ") else "scope: all profiles"
+      tagList(
+        div(class = "cops-workload-toolbar",
+          selectInput(ns("workload_node"), "Node",
+                      choices = node_choices(),
+                      selected = isolate(cops_or_dash(input$workload_node, "")),
+                      width = "220px"),
+          selectInput(ns("workload_overview_hours"), "Window",
+                      choices = c("6 hours" = 6L, "24 hours" = 24L,
+                                  "7 days" = 168L),
+                      selected = isolate(input$workload_overview_hours %||% 24L),
+                      width = "130px"),
+          div(class = "cops-workload-freshness", freshness)),
+        cops_ds_alert(
+          "CPU % is ps lifetime-average of one core — 400 % ≈ 4 cores averaged over the process lifetime, not an instantaneous reading",
+          "info"),
+        div(class = "cops-muted cops-workload-scope", scope_txt))
+    })
+
     output$workload_overview_body <- shiny::renderUI({
       req(input$workload_tabs == "overview")
       nodes <- nodes_for()
@@ -147,11 +199,6 @@ cops_workload_server <- function(id, authenticated, session_user,
         latest <- latest[latest$node == sel_node, , drop = FALSE]
       ov <- tryCatch(cops_svc_workload_overview(who()),
                      error = function(e) NULL)
-      pol <- tryCatch(cops_svc_workload_policies(who()),
-                      error = function(e) NULL)
-      cfg <- if (isTRUE(pol$ok)) pol$data$policies else list()
-      poll_s <- suppressWarnings(as.integer(cfg$poll_interval_s %||% 120L))
-      if (!is.finite(poll_s) || poll_s < 30L) poll_s <- 120L
 
       # KPI aggregates over the selected scope's latest samples.
       ok_rows <- if (is.data.frame(latest) && nrow(latest))
@@ -186,55 +233,21 @@ cops_workload_server <- function(id, authenticated, session_user,
       mem_vals <- mem_vals[is.finite(mem_vals)]
       kpi_mem <- if (length(mem_vals))
         sprintf("%.0f %%", mean(mem_vals)) else "—"
-      freshness <- if (is.data.frame(latest) && nrow(latest))
-        tagList(lapply(seq_len(nrow(latest)), function(i) tagList(
-          span(class = "cops-workload-fresh-node", latest$node[i]),
-          cops_workload_freshness_pill(as.list(latest[i, , drop = FALSE]),
-                                       poll_s))))
-      else cops_ds_pill("NO DATA", "muted")
-      scope <- cfg$scope %||% list()
-      scope_parts <- c(
-        if (length(scope$protected_profiles))
-          sprintf("profiles: %s",
-                  paste(scope$protected_profiles, collapse = ", ")),
-        if (length(scope$protected_nodes))
-          sprintf("nodes: %s",
-                  paste(scope$protected_nodes, collapse = ", ")),
-        if (length(scope$excluded_nodes))
-          sprintf("excluded: %s",
-                  paste(scope$excluded_nodes, collapse = ", ")))
-      scope_txt <- if (length(scope_parts))
-        paste(scope_parts, collapse = " · ") else "scope: all profiles"
 
-      hdr <- tagList(
-        div(class = "cops-workload-toolbar",
-          selectInput(ns("workload_node"), "Node",
-                      choices = node_choices(), selected = sel_node,
-                      width = "220px"),
-          selectInput(ns("workload_overview_hours"), "Window",
-                      choices = c("6 hours" = 6L, "24 hours" = 24L,
-                                  "7 days" = 168L),
-                      selected = input$workload_overview_hours %||% 24L,
-                      width = "130px"),
-          div(class = "cops-workload-freshness", freshness)),
-        cops_ds_alert(
-          "CPU % is ps lifetime-average of one core — 400 % ≈ 4 cores averaged over the process lifetime, not an instantaneous reading",
-          "info"),
-        div(class = "cops-muted cops-workload-scope", scope_txt),
-        div(class = "cops-ds-kpi-grid",
-          cops_ds_kpi("Load", kpi_load, kind = "neutral"),
-          cops_ds_kpi("Memory used", kpi_mem, kind = "neutral"),
-          cops_ds_kpi("Active sessions",
-                      if (nrow(ok_rows)) sum(ok_rows$session_count,
-                                             na.rm = TRUE) else "—"),
-          cops_ds_kpi("Active users",
-                      if (nrow(ok_rows)) sum(ok_rows$user_count,
-                                             na.rm = TRUE) else "—"),
-          cops_ds_kpi("High-resource workloads", hi,
-                      kind = if (hi > 0) "warn" else "good"),
-          cops_ds_kpi("Active violations", active_viol,
-                      kind = if (active_viol > 0) "bad" else "good")))
-        # Per-node cards — descriptive stats over the selected window
+      kpi_grid <- div(class = "cops-ds-kpi-grid",
+        cops_ds_kpi("Load", kpi_load, kind = "neutral"),
+        cops_ds_kpi("Memory used", kpi_mem, kind = "neutral"),
+        cops_ds_kpi("Active sessions",
+                    if (nrow(ok_rows)) sum(ok_rows$session_count,
+                                           na.rm = TRUE) else "—"),
+        cops_ds_kpi("Active users",
+                    if (nrow(ok_rows)) sum(ok_rows$user_count,
+                                           na.rm = TRUE) else "—"),
+        cops_ds_kpi("High-resource workloads", hi,
+                    kind = if (hi > 0) "warn" else "good"),
+        cops_ds_kpi("Active violations", active_viol,
+                    kind = if (active_viol > 0) "bad" else "good"))
+      # Per-node cards — descriptive stats over the selected window
         # (capped at 8 nodes; Processes & Workloads carries the full
         # fleet).  Window applies to the trend-derived figures; "now"
         # values come from each node's latest sample.
@@ -400,7 +413,7 @@ cops_workload_server <- function(id, authenticated, session_user,
                         if (as.integer(r$findings) == 1L)
                           "violation" else "violations"),
                 label_key = "subject"))))
-        tagList(hdr, boards)
+        tagList(kpi_grid, boards)
     })
 
     # -- Active Users ----------------------------------------------------------
@@ -524,8 +537,12 @@ cops_workload_server <- function(id, authenticated, session_user,
       parts <- strsplit(key, ":", fixed = TRUE)[[1L]]
       if (length(parts) < 2L) return(NULL)
       node <- parts[1L]; pid <- suppressWarnings(as.integer(parts[2L]))
+      if (!is.finite(pid)) return(NULL)
+      # Targeted lookup — scanning only the first page reported live
+      # processes past the page limit as "no longer in latest sample".
       pg <- tryCatch(cops_workload_processes_page(
-        params = list(node = node), reveal_users = can_reveal()),
+        params = list(node = node, pid = pid, limit = 1L),
+        reveal_users = can_reveal()),
         error = function(e) NULL)
       row <- NULL
       if (!is.null(pg) && nrow(pg$rows)) {
@@ -899,7 +916,8 @@ cops_workload_server <- function(id, authenticated, session_user,
       scope <- cfg$scope %||% list()
       ex <- cfg$exemptions %||% list()
       fleet <- tryCatch({
-        fl <- cops_agent_fleet()
+        fl <- if (exists("cops_workload_fleet", mode = "function"))
+          cops_workload_fleet() else cops_agent_fleet()
         col <- intersect(c("inventory_name", "hostname", "canonical_hostname",
                            "os_hostname"), names(fl))[1L]
         if (length(col)) sort(unique(as.character(fl[[col]])))
@@ -1225,33 +1243,44 @@ cops_workload_server <- function(id, authenticated, session_user,
       res0 <- cops_svc_workload_policies(who())
       if (!isTRUE(res0$ok)) return()
       cfg <- collect_policy_cfg(res0$data$policies)
-      node <- cops_or_dash(input$workload_node, "")
+      # Dry-run every in-scope ok sample — the old code read
+      # input$workload_node, which only exists while the Overview tab is
+      # mounted, so the test silently ran against an arbitrary node.
       nodes <- nodes_for()
-      if (!nzchar(node) && is.data.frame(nodes) && nrow(nodes))
-        node <- as.character(nodes$node[1L])
-      latest <- if (is.data.frame(nodes) && nrow(nodes)) {
-        m <- nodes[nodes$node == node & nodes$ok == 1L, , drop = FALSE]
-        if (nrow(m)) as.list(m[1L, , drop = FALSE]) else NULL
-      } else NULL
+      ok_nodes <- if (is.data.frame(nodes))
+        nodes[!is.na(nodes$ok) & nodes$ok == 1L, , drop = FALSE]
+      else data.frame()
       policy_test(tryCatch({
-        if (is.null(latest))
-          list(ok = FALSE, msg = sprintf("no ok sample for %s", node))
+        if (!nrow(ok_nodes))
+          list(ok = FALSE, msg = "no ok samples in protected scope")
         else {
-          payload <- cops_workload_sample_payload(latest$sample_id)
-          payload$exemptions_uid_below <-
-            cfg$exemptions$system_uid_below %||% 1000L
-          gpu <- tryCatch(jsonlite::fromJSON(
-            cops_or_dash(latest$gpu_json, "null")), error = function(e) NULL)
-          hits <- lapply(cfg$policies %||% list(), function(p) {
-            if (!isTRUE(p$enabled)) return(NULL)
-            d <- cops_workload_candidates(p, payload, node_gpu = gpu)
-            if (!nrow(d)) return(NULL)
-            d$policy_id <- p$id; d
-          })
-          findings <- if (length(hits))
-            do.call(rbind, hits) else data.frame()
+          hits_all <- list()
+          con <- cops_workload_db()
+          on.exit(tryCatch(DBI::dbDisconnect(con),
+                           error = function(e) NULL), add = TRUE)
+          for (i in seq_len(nrow(ok_nodes))) {
+            nd <- as.list(ok_nodes[i, , drop = FALSE])
+            payload <- cops_workload_sample_payload(nd$sample_id,
+                                                    con = con)
+            payload$exemptions_uid_below <-
+              cfg$exemptions$system_uid_below %||% 1000L
+            gpu <- tryCatch(jsonlite::fromJSON(
+              cops_or_dash(nd$gpu_json, "null")), error = function(e) NULL)
+            for (p in cfg$policies %||% list()) {
+              if (!isTRUE(p$enabled)) next
+              d <- cops_workload_candidates(p, payload, node_gpu = gpu)
+              if (nrow(d)) {
+                d$policy_id <- p$id
+                d$node <- nd$node
+                hits_all[[length(hits_all) + 1L]] <- d
+              }
+            }
+          }
+          findings <- if (length(hits_all))
+            do.call(rbind, hits_all) else data.frame()
           list(ok = TRUE, msg = sprintf(
-            "%d would-be finding(s) on %s", nrow(findings), node),
+            "%d would-be finding(s) across %d node(s)",
+            nrow(findings), nrow(ok_nodes)),
             rows = findings)
         }
       }, error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
@@ -1263,7 +1292,10 @@ cops_workload_server <- function(id, authenticated, session_user,
       if (!isTRUE(r$ok)) return(cops_ds_alert(r$msg, "warn"))
       cops_ds_alert(paste0(r$msg,
         if (nrow(r$rows %||% data.frame()))
-          paste0(": ", paste(utils::head(r$rows$user, 10), collapse = ", "))
+          paste0(": ", paste(utils::head(
+            if ("node" %in% names(r$rows))
+              paste(r$rows$user, r$rows$node, sep = "@")
+            else r$rows$user, 8), collapse = ", "))
         else ""), "info")
     })
 

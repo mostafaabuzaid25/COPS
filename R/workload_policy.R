@@ -269,12 +269,50 @@ cops_workload_policies_save <- function(cfg, actor = "system") {
   list(ok = TRUE, errors = character(0), path = path)
 }
 
+#' Memoized agent fleet for workload read paths.  cops_agent_fleet()
+#' costs a full registry scan plus a per-row status-label pass (~0.7s at
+#' fleet scale) and every Overview render / nodes API call / Policies
+#' render paid it — often twice per page.  Scope resolution only reads
+#' hostname/profile/exclusion columns, which change on enrollment or
+#' policy edits, never on heartbeat: a short TTL collapses repeat calls
+#' without hiding real scope changes for long.  Callers needing live
+#' liveness labels keep using cops_agent_fleet() directly.
+.cops_workload_fleet_cache <- new.env(parent = emptyenv())
+.cops_workload_fleet_ttl_s <- 60
+
+cops_workload_fleet <- function(ttl_s = NULL) {
+  ttl <- suppressWarnings(as.numeric(ttl_s %||%
+    .cops_workload_fleet_ttl_s))
+  if (!is.finite(ttl) || ttl < 0) ttl <- .cops_workload_fleet_ttl_s
+  if (exists("entry", envir = .cops_workload_fleet_cache,
+             inherits = FALSE)) {
+    ent <- get("entry", envir = .cops_workload_fleet_cache)
+    age <- as.numeric(difftime(Sys.time(), ent$at, units = "secs"))
+    if (is.finite(age) && age < ttl) return(ent$fleet)
+  }
+  fleet <- if (exists("cops_agent_fleet", mode = "function"))
+    tryCatch(cops_agent_fleet(), error = function(e) NULL) else NULL
+  if (is.data.frame(fleet)) {
+    assign("entry", list(fleet = fleet, at = Sys.time()),
+           envir = .cops_workload_fleet_cache)
+  }
+  fleet
+}
+
+#' Test/ops hook — drop the memoized fleet so the next read re-scans.
+cops_workload_fleet_reset <- function() {
+  if (exists("entry", envir = .cops_workload_fleet_cache,
+             inherits = FALSE))
+    rm("entry", envir = .cops_workload_fleet_cache)
+  invisible(NULL)
+}
+
 #' Resolve protected nodes from the registered agent fleet: canonical
 #' profile membership ∪ protected_nodes − excluded_nodes.  `fleet` may be
 #' injected for tests; it must carry at least asset_id/hostname/profile.
 cops_workload_scope <- function(cfg, fleet = NULL) {
   if (is.null(fleet) && exists("cops_agent_fleet", mode = "function"))
-    fleet <- tryCatch(cops_agent_fleet(), error = function(e) NULL)
+    fleet <- cops_workload_fleet()
   if (is.null(fleet) || !is.data.frame(fleet) || !nrow(fleet)) {
     return(data.frame(asset_id = character(0), hostname = character(0),
                       profile = character(0), stringsAsFactors = FALSE))
@@ -344,7 +382,7 @@ cops_workload_latest_dedupe <- function(df) {
 cops_workload_scope_hosts <- function(cfg = NULL, fleet = NULL) {
   if (is.null(fleet)) {
     if (!exists("cops_agent_fleet", mode = "function")) return(NULL)
-    fleet <- tryCatch(cops_agent_fleet(), error = function(e) NULL)
+    fleet <- cops_workload_fleet()
     if (!is.data.frame(fleet)) return(NULL)
   }
   if (is.null(cfg)) {

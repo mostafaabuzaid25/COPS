@@ -40,6 +40,10 @@ cops_workload_init_db <- function(con) {
            "memory_used_pct REAL, session_count INTEGER, ",
            "user_count INTEGER, gpu_json TEXT)"),
     "CREATE INDEX IF NOT EXISTS idx_ws_node ON workload_samples(node, collected_at)",
+    # Every paged users/processes read joins on MAX(sample_id) per node
+    # over ok=1 — at retention scale that subquery scans all history
+    # per page turn.  This index keeps it an index-only range scan.
+    "CREATE INDEX IF NOT EXISTS idx_ws_ok_node_sid ON workload_samples(ok, node, sample_id)",
     paste0("CREATE TABLE IF NOT EXISTS workload_users (",
            "sample_id INTEGER, node TEXT, collected_at TEXT, ",
            "user TEXT, uid INTEGER, processes INTEGER, ",
@@ -137,18 +141,36 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
                  as.character(jsonlite::toJSON(g, auto_unbox = TRUE)) },
              error = function(e) NA_character_)))
   sid <- DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[1]
+  # Per-user session tallies: agents report `sessions` as a flat list of
+  # {user, tty, ...} objects and (older builds) no per-user count at all.
+  # Tally the list so the Sessions column carries real data; only applied
+  # when the payload actually carries the sessions key — a missing key
+  # stays NA ("not reported"), never a fabricated 0.
+  sess_known <- !is.null(user_activity$sessions)
+  sess_tally <- list()
+  if (sess_known && length(user_activity$sessions)) {
+    sn <- vapply(user_activity$sessions, function(s)
+      cops_or_dash(s$user %||% s$username %||% "", ""), character(1))
+    sn <- sn[nzchar(sn)]
+    if (length(sn)) {
+      tb <- table(sn)
+      sess_tally <- as.list(setNames(as.integer(tb), names(tb)))
+    }
+  }
   for (u in users) {
+    uname <- cops_or_dash(u$user %||% u$username, "")
     DBI::dbExecute(con, paste0(
       "INSERT INTO workload_users ",
       "(sample_id, node, collected_at, user, uid, processes, ",
       "cpu_pct, rss_bytes, sessions) VALUES (?,?,?,?,?,?,?,?,?)"),
-      params = list(sid, as.character(node), at,
-        cops_or_dash(u$user %||% u$username, ""),
+      params = list(sid, as.character(node), at, uname,
         suppressWarnings(as.integer(u$uid %||% NA)),
         suppressWarnings(as.integer(u$processes %||% u$nproc %||% NA)),
         suppressWarnings(as.numeric(u$cpu_pct %||% NA)),
         suppressWarnings(as.numeric(u$rss_bytes %||% u$mem_bytes %||% NA)),
-        suppressWarnings(as.integer(u$sessions %||% NA))))
+        suppressWarnings(as.integer(
+          u$sessions %||%
+          (if (sess_known) sess_tally[[uname]] %||% 0L else NA)))))
   }
   procs <- processes %||% list()
   if (is.data.frame(procs)) procs <- split(procs, seq_len(nrow(procs)))
@@ -239,7 +261,10 @@ cops_workload_prune <- function(cfg = NULL, con = NULL, now = NULL) {
   invisible(list(samples_pruned = length(old)))
 }
 
-#' Latest ok=1 sample per protected node (one row per node).
+#' Latest sample per node — ok and failed rows alike, so freshness
+#' surfaces can show UNREACHABLE instead of silently reverting to the
+#' last good sample.  Per-user/process readers join their own
+#' MAX(sample_id) WHERE ok=1 subquery for the last *good* sample.
 cops_workload_latest_nodes <- function(con = NULL, nodes = NULL) {
   own <- is.null(con)
   if (own) {
@@ -336,6 +361,11 @@ cops_workload_processes_page <- function(con = NULL, node = NULL,
   if (nzchar(classification)) {
     wh <- paste0(wh, " AND p.classification = ?")
     pr <- c(pr, list(as.character(classification)))
+  }
+  pid_f <- suppressWarnings(as.integer(params$pid %||% NA))
+  if (is.finite(pid_f)) {
+    wh <- paste0(wh, " AND p.pid = ?")
+    pr <- c(pr, list(pid_f))
   }
   q <- trimws(cops_or_dash(params$q, ""))
   if (nzchar(q)) {
