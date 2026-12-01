@@ -91,6 +91,15 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                       error = function(e) NULL)
       if (isTRUE(res$ok)) res$data else NULL
     })
+    # One catalog fetch per refresh, shared by the send selector and the
+    # auto/manual toggle list.
+    warn_templates <- shiny::reactive({
+      refresh()
+      res <- tryCatch(cops_svc_warn_templates(who()),
+                      error = function(e) NULL)
+      if (isTRUE(res$ok) && is.data.frame(res$data$templates))
+        res$data$templates else NULL
+    })
 
     kv <- function(k, v) shiny::tags$tr(
       shiny::tags$th(k), shiny::tags$td(cops_or_dash(as.character(v), "—")))
@@ -113,6 +122,15 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                         incidents$policy_name, incidents$policy_id)))
         incident_choices <- c(incident_choices,
                               stats::setNames(incidents$incident_id, lbl))
+      }
+      tpls <- if (can_send()) warn_templates() else NULL
+      tpl_choices <- character(0)
+      if (is.data.frame(tpls) && nrow(tpls)) {
+        lbl <- vapply(as.character(tpls$name),
+                      function(x) tryCatch(cops_humanize_id(x),
+                                           error = function(e) x),
+                      character(1))
+        tpl_choices <- stats::setNames(tpls$template_id, lbl)
       }
       name <- if (exists("cops_uwarn_friendly_name", mode = "function"))
         cops_uwarn_friendly_name(u$display_name, u$network_id)
@@ -190,7 +208,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
           div(class = "cops-usercard-actions",
             if (can_send())
               shiny::selectInput(ns("userdir_tpl"), NULL,
-                choices = character(0), width = "220px")
+                choices = tpl_choices, width = "220px")
             ,
             if (can_send())
               shiny::selectInput(ns("userdir_warn_inc"), NULL,
@@ -358,29 +376,12 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     shiny::observeEvent(input$userdir_adjust_cancel, {
       adjust_pending(NULL)
     }, ignoreInit = TRUE)
-    # Template catalog fills the send selector when a profile opens —
-    # the dropdown ships empty and is populated server-side per actor.
-    shiny::observeEvent(selected(), {
-      if (!can_send() || is.null(selected())) return()
-      res <- tryCatch(cops_svc_warn_templates(who()), error = function(e) NULL)
-      if (!isTRUE(res$ok) || !is.data.frame(res$data$templates)) return()
-      tpls <- res$data$templates
-      lbl <- vapply(as.character(tpls$name),
-                    function(x) tryCatch(cops_humanize_id(x),
-                                         error = function(e) x),
-                    character(1))
-      shiny::updateSelectInput(session, "userdir_tpl",
-        choices = stats::setNames(tpls$template_id, lbl))
-    }, ignoreInit = TRUE)
     # Per-template auto/manual toggles — the auto engine only dispatches
     # templates in "automatic"; manual ones wait for an operator send.
     output$userdir_auto_toggles <- shiny::renderUI({
       if (!can_send() || is.null(selected())) return(NULL)
-      refresh()
-      res <- tryCatch(cops_svc_warn_templates(who()), error = function(e) NULL)
-      if (!isTRUE(res$ok) || !is.data.frame(res$data$templates) ||
-          !nrow(res$data$templates)) return(NULL)
-      tpls <- res$data$templates
+      tpls <- warn_templates()
+      if (!is.data.frame(tpls) || !nrow(tpls)) return(NULL)
       div(class = "cops-usercard-sec", "EMAIL MODE",
         shiny::tags$table(class = "table cops-table",
           shiny::tags$tbody(lapply(seq_len(nrow(tpls)), function(i) {
@@ -459,9 +460,6 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       else warn_preview(list(cuid = cuid, error = cops_or_dash(
         res$error$message, "preview failed")))
     }
-    shiny::observeEvent(input$userdir_warn, {
-      fire_preview()
-    })
     output$userdir_send_panel <- shiny::renderUI({
       pv <- warn_preview()
       if (is.null(pv) || !identical(pv$cuid, selected())) return(NULL)

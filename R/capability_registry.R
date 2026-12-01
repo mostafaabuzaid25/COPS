@@ -171,7 +171,7 @@ COPS_CAPABILITY_REGISTRY <- list(
   list(id = "user.warning.send", user_facing = TRUE,
        permission = "user.warning.send",
        ui_surface = "workloads/userdir",
-       control = "userdir_warn",
+       control = "userdir_go_warn",
        browser_test = "workloads-basic"),
   list(id = "reputation.credit.reset", user_facing = TRUE,
        permission = "reputation.credit.reset",
