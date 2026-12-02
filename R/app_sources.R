@@ -89,6 +89,7 @@ COPS_R_SOURCES <- c(
 "R/network.R",
 "R/network_ui.R",
 "R/network_tree.R",
+"R/network_switch.R",
 "R/docs_ui.R",
 "R/docs_public.R",
 

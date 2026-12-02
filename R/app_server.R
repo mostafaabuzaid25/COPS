@@ -11520,6 +11520,61 @@ server <- function(input, output, session) {
 
   outputOptions(output, "network_tree_detail", suspendWhenHidden = TRUE)
 
+  output$network_fabric <- renderUI({
+    if (!session_data_allowed("nodes:view")) return(NULL)
+    m <- network_model()
+    req(input$main_nav == "Network Topology")
+    assets <- tryCatch(cops_registry_list_assets(), error = function(e) NULL)
+    fabric <- cops_switch_fabric(m, assets)
+    st <- fabric$stats
+    inv_switches <- fabric$inventory_only
+    inv_list_ui <- if (length(inv_switches) > 0L)
+      tagList(
+        tags$h4(class = "cops-sw-inv-title",
+                sprintf("Registered switches in inventory (%d)", length(inv_switches))),
+        div(class = "cops-sw-inv-grid",
+          lapply(inv_switches, function(a) {
+            label <- trimws(paste(cops_switch_sw_or(a$vendor) %||% cops_switch_sw_or(a$manufacturer),
+                                  cops_switch_sw_or(a$model)))
+            div(class = "cops-sw-inv-card",
+              div(class = "cops-sw-inv-name", cops_switch_sw_or(a$inventory_name)),
+              div(class = "cops-sw-inv-meta",
+                  paste(cops_switch_sw_or(a$profile) %||% "",
+                        if (nzchar(label)) label else "")),
+              div(class = "cops-sw-inv-state", "registered \u00b7 no link evidence yet"))
+          })))
+      else NULL
+    if (is.null(m) || length(fabric$edges) == 0L) {
+      return(tagList(
+        div(class = "cops-network-empty",
+          shiny::icon("sitemap"),
+          tags$h3("No peer-verified switch links"),
+          tags$p(if (is.null(m)) "Run a full refresh to build the discovery model."
+                 else sprintf("%s of %s collected interfaces carry LLDP/IB peer evidence.",
+                              format(st$verified_links, big.mark = ","),
+                              format(st$interfaces, big.mark = ","))),
+          tags$p(class = "cops-network-empty-hint",
+                 "Nodes report switch neighbors when lldpd/lldpad is installed; ",
+                 "InfiniBand links appear when cops-ib-collect runs on a host with fabric access.")),
+        inv_list_ui))
+    }
+    inv_note <- if (st$inventory_only > 0L)
+      sprintf("%d registered switch asset(s) carried no link evidence", st$inventory_only)
+      else ""
+    tagList(
+      div(class = "cops-sw-stats",
+        cops_config_badge(sprintf("%s verified link%s", format(st$verified_links, big.mark = ","),
+                                  if (st$verified_links == 1L) "" else "s"), "link", "good"),
+        cops_config_badge(sprintf("%s switches (%d in inventory)", st$switches, st$inventory_matched),
+                          "sitemap", if (st$inventory_matched > 0L) "info" else "warn"),
+        cops_config_badge(sprintf("%s%% interfaces verified", st$coverage_pct),
+                          "shield-alt", if (st$coverage_pct >= 50) "good" else "warn"),
+        if (nzchar(inv_note)) cops_config_badge(inv_note, "exclamation-triangle", "warn")),
+      cops_switch_fabric_svg(fabric, cops_switch_fabric_layout(fabric)))
+  })
+
+  outputOptions(output, "network_fabric", suspendWhenHidden = TRUE)
+
   observeEvent(input$cops_network_tree_expand, {
     if (!session_data_allowed("nodes:view")) return()
     m <- network_model()

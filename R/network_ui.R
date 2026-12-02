@@ -110,6 +110,11 @@ cops_network_main_ui <- function() {
           "Expand a subnet into hardware groups and clusters, then select a node to open its topology drawer and interface details.",
           "project-diagram", uiOutput("network_infographic"), class = "cops-network-topology-panel")
       ),
+      tabPanel("Fabric",
+        cops_network_panel_ui("Switch fabric",
+          "Peer-verified switch links collected from node LLDP and InfiniBand neighbors — switches identified against the asset inventory.",
+          "sitemap", uiOutput("network_fabric"), class = "cops-network-fabric-panel")
+      ),
       tabPanel("Subnets",
         cops_network_panel_ui("Subnet inventory",
           "Discovered network ranges, classifications, capacity, gateways, and node coverage.",
