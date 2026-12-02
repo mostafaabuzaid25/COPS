@@ -2822,3 +2822,20 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Payload: `R/collect.R` — sha256 `1b70ae77…` verified inside CT 100; backup `CT100:/var/backups/cops-docpub/collect-pre-10a9e81f.R`
 - Restart: `cops-app.service` + `cops-refresh` — both active, :3838 listening
 - Verified live: 23:31 sweep `total=400` (was 389), `ssh/cops.json` written (155KB), merged record now carries inventory/os/hardware/utilization — `ssh_status=reachable`, `health=HEALTHY`, `sources.ssh=collected`
+
+## 2026-12-02 — Agent 1.3.6 release published + fleet rollout dispatched
+
+- Operator authorized fleet rollout ("roll out"). Release source `main` `33674bf6`:
+  `packaging/pypi/cops-agent` bumped 1.3.5→1.3.6 + CHANGELOG entry.
+- Deployed 8 stale files into CT100 `/opt/COPS` (agent BMC-provisioning era:
+  `bmc_provision.py` [new], `bmc_detect.py`, `cli.py`, `heartbeat.py`,
+  `collectors/{hardware,user_activity}.py`, `cops-agent.sh`, pyproject) —
+  8/8 sha256 matched. Backup `cops-mgm1:/var/backups/cops-docpub/cops-rel136-20261202T234626Z/`.
+- `release-publish`: `cops_agent-1.3.6` + `cops_updater-1.3.7` wheels added,
+  index rebuilt; verified `___NET_LLDPAD___` + lldpctl fallback inside the
+  published wheel payload.
+- `release-register`: 1.3.6 production AVAILABLE (one malformed empty-version
+  row from a quoting error was deleted immediately — registry clean).
+- `agent-update-all` group `job-agent-update-all-09bd37ebb2` dispatched at
+  ~23:52 UTC; jobs_total=268; children verify via heartbeat.
+  Verification pending — do not call rollout complete until children finish.
