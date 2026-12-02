@@ -36,6 +36,24 @@ expect_equal(summary$records[[1L]]$first_ts, "2026-08-31 01:00:00", "first times
 expect_equal(summary$records[[1L]]$last_ts, "2026-08-31 01:05:00", "last timestamp must be preserved")
 expect_equal(summary$stale_node_count, 0L, "healthy fixture nodes must not be marked stale")
 
+# FreeIPMI ipmi-sel emits "%b-%d-%Y %H:%M:%S" stamps that do not sort
+# lexicographically ("Dec-02" < "Nov-29" as strings) — grouping must order
+# chronologically or First detected lands AFTER Last detected.
+skew_fixture <- list(nodes = list(
+  compt337 = list(sel = list(events = list(
+    list(severity = "Critical", timestamp = "Dec-02-2026 12:09:14", sensor = "Processor 1 Temp", description = "Upper Critical"),
+    list(severity = "Critical", timestamp = "Nov-29-2026 20:10:12", sensor = "Processor 1 Temp", description = "Upper Critical"),
+    list(severity = "Critical", timestamp = "11/30/2026 06:00:00", sensor = "Processor 1 Temp", description = "Upper Critical")
+  )))
+))
+skew <- cops_hardware_issues_summary(skew_fixture)
+expect_equal(skew$records[[1L]]$first_ts, "Nov-29-2026 20:10:12",
+             "first detected must be the chronologically earliest event")
+expect_equal(skew$records[[1L]]$last_ts, "Dec-02-2026 12:09:14",
+             "last detected must be the chronologically latest event")
+expect(is.null(skew$records[[1L]]$first_ord) && is.null(skew$records[[1L]]$last_ord),
+       "internal ordering fields must not leak into emitted records")
+
 live_result <- cops_sel_live_result(c(
   "progress",
   "[cops-sel-live] RESULT action=clear targets=269 succeeded=250 failed=19 patched=250 events=3 discovery_failures=0"

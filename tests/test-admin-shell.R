@@ -165,10 +165,10 @@ expect(grepl('id="inventory_view"',
 expect(grepl("agent_mgmt", html(cops_admin_section_body("agents-fleet")),
              fixed = TRUE),
        "Agents sections mount the agent management UI")
-expect(grepl("bmc_cred_table",
+expect(grepl("bmc_cred_view",
              html(cops_admin_section_body("bmc-profiles")), fixed = TRUE),
        "BMC profiles mounts the credential table")
-expect(grepl("bmc_cred_bindings",
+expect(grepl("bmc_cred_bind_view",
              html(cops_admin_section_body("bmc-bindings")), fixed = TRUE),
        "Bindings mounts the bindings table")
 expect(grepl("cfg_ipmi_summary",

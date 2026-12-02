@@ -10,6 +10,20 @@
 # connections, no bulk harvesting — one (uid=...) equality search per call.
 # =============================================================================
 
+#' Directory URI from the raw site block: ldaps:// for tls=ldaps,
+#' ldap:// for tls=ldap/starttls (StartTLS upgrades the connection in
+#' flight — the URI scheme stays ldap://).  An explicit `uri:` key in
+#' the site block wins, so unusual deployments are still expressible.
+.cops_ldap_uri <- function(cfg) {
+  explicit <- cops_or_dash(cfg$uri, "")
+  if (nzchar(explicit)) return(explicit)
+  host <- cops_or_dash(cfg$host, "ldap.case.edu")
+  port <- suppressWarnings(as.integer(cops_or_dash(cfg$port, 636L)))
+  scheme <- if (identical(tolower(cops_or_dash(cfg$tls, "ldaps")),
+                          "ldaps")) "ldaps" else "ldap"
+  sprintf("%s://%s:%d", scheme, host, port)
+}
+
 #' Resolved directory configuration (site `directory:` block + env creds).
 cops_directory_cfg <- function() {
   cfg <- tryCatch(cops_site()$directory, error = function(e) NULL)
@@ -22,6 +36,10 @@ cops_directory_cfg <- function() {
     host = cops_or_dash(cfg$host, "ldap.case.edu"),
     port = suppressWarnings(as.integer(cops_or_dash(cfg$port, 636L))),
     tls = tolower(cops_or_dash(cfg$tls, "ldaps")),
+    # Single URI derivation for BOTH callers — the agent path used to
+    # re-derive it from nonexistent cfg keys and silently queried
+    # ldap://host:636 (plain LDAP on the LDAPS port) under tls=ldaps.
+    uri = .cops_ldap_uri(cfg),
     base_dn = cops_or_dash(cfg$base_dn, "ou=People,o=cwru.edu,o=isp"),
     bind_dn = Sys.getenv(dn_env, ""),
     bind_password = Sys.getenv(pw_env, ""),
@@ -100,7 +118,9 @@ cops_ldap_run <- function(args, stdin = NULL, timeout = 5L) {
   if (is.character(stdin) && nzchar(stdin)) {
     stdin_file <- tempfile("cops-ldap-")
     on.exit(unlink(stdin_file), add = TRUE)
-    writeLines(stdin, stdin_file, useBytes = TRUE)
+    # Byte-exact, no trailing newline: -y reads the file raw and a
+    # writeLines-appended LF can become part of the password.
+    writeBin(charToRaw(stdin), stdin_file)
   }
   tryCatch({
     res <- processx::run(cmd, args, timeout = timeout,
@@ -116,12 +136,13 @@ cops_ldap_run <- function(args, stdin = NULL, timeout = 5L) {
 cops_ldap_search <- function(filter, attrs, run_fn = NULL) {
   cfg <- cops_directory_cfg()
   if (!cfg$enabled) return(cops_lookup_fail("directory_disabled"))
-  url <- if (identical(cfg$tls, "ldaps"))
-    sprintf("ldaps://%s:%d", cfg$host, cfg$port)
-  else sprintf("ldap://%s:%d", cfg$host, cfg$port)
   args <- c("-x", "-LLL", "-o", "nettimeout=3",
-            "-H", url, "-b", cfg$base_dn, "-s", "sub",
-            filter, attrs)
+            "-H", cfg$uri, "-b", cfg$base_dn, "-s", "sub")
+  # tls=starttls upgrades ldap:// in flight (-ZZ = required, matching
+  # the documented ldapmodify flag) — protects bound-search creds where
+  # only port 389 is reachable.
+  if (identical(cfg$tls, "starttls")) args <- c(args, "-ZZ")
+  args <- c(args, filter, attrs)
   stdin <- NULL
   if (nzchar(cfg$bind_dn) && nzchar(cfg$bind_password)) {
     args <- c(args, "-D", cfg$bind_dn, "-y", "/dev/stdin")
@@ -152,17 +173,12 @@ cops_directory_lookup_agent <- function(asset, username,
     return(cops_lookup_fail("invalid_username"))
   cfg <- cops_directory_cfg()
   if (!cfg$enabled) return(cops_lookup_fail("directory_disabled"))
-  uri <- cops_or_dash(cfg$uri, "")
-  if (!nzchar(uri))
-    uri <- if (isTRUE(cfg$ldaps))
-      sprintf("ldaps://%s:%d", cfg$host, cfg$port)
-    else sprintf("ldap://%s:%d", cfg$host, cfg$port)
   want <- intersect(cfg$attrs, c("uid", "cn", "displayName", "givenName",
                                  "sn", "mail", "title", "department", "ou"))
   path <- paste0(
     "/api/v1/agent/directory-lookup?username=",
     utils::URLencode(uname, reserved = TRUE),
-    "&uri=", utils::URLencode(uri, reserved = TRUE),
+    "&uri=", utils::URLencode(cfg$uri, reserved = TRUE),
     "&base=", utils::URLencode(cops_or_dash(cfg$base_dn, ""),
                               reserved = TRUE),
     "&attrs=", utils::URLencode(paste(want, collapse = ","),

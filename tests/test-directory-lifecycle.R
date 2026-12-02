@@ -111,6 +111,27 @@ expect_equal(cops_ldap_escape("a(b)"), "a\\28b\\29", "parens escaped")
 expect_equal(cops_ldap_escape("a\\b"), "a\\5cb", "backslash escaped")
 ok("RFC4515 escaping")
 
+# --- 2b. URI derivation + tls=starttls upgrades ldap:// in flight ------
+st_args <- NULL
+assign("COPS_SITE", modifyList(COPS_SITE, list(directory = modifyList(
+  COPS_SITE$directory, list(tls = "starttls", port = 389L)))),
+  envir = .GlobalEnv)
+cops_ldap_search("(uid=zzz9)", c("uid", "mail"),
+                 run_fn = function(a, s, t) { st_args <<- a
+                                             ldap_ok(a, s, t) })
+expect(any(st_args == "-ZZ"), "tls=starttls adds the -ZZ flag")
+expect(any(st_args == "ldap://ldap.case.edu:389"),
+       "starttls keeps the ldap:// URI scheme")
+expect(identical(cops_directory_cfg()$uri, "ldap://ldap.case.edu:389"),
+       "cfg uri derives ldap:// under starttls")
+assign("COPS_SITE", modifyList(COPS_SITE, list(directory = modifyList(
+  COPS_SITE$directory, list(tls = "ldaps", port = 636L)))),
+  envir = .GlobalEnv)
+expect(identical(cops_directory_cfg()$uri,
+                 "ldaps://ldap.case.edu:636"),
+       "cfg uri derives ldaps:// under tls=ldaps")
+ok("uri derivation + starttls flag")
+
 # --- 3. Sync merge: unix identity + directory provenance --------------------
 cops_users_init()
 fake_agent <- list(username = "zzz9", uid = 4242, gid = 4242,
@@ -162,10 +183,14 @@ node_dir <- list(ok = TRUE, data = list(
               department = "EECS",
               ldap_dn = "uid=zzz11,ou=People,o=cwru.edu,o=isp")))
 local_ran <- FALSE
+agent_path <- ""
 res3 <- cops_user_sync("zzz11",
   asset = list(hostname = "hpc5"),
   fetch_fn = function(a, p) {
-    if (grepl("directory-lookup", p)) return(node_dir)
+    if (grepl("directory-lookup", p)) {
+      agent_path <<- p
+      return(node_dir)
+    }
     list(ok = TRUE, data = list(status = "ok",
       user = list(username = "zzz11", uid = 5555, gid = 5555,
                   primary_group = "zzz11", groups = "zzz11")))
@@ -179,6 +204,14 @@ expect_equal(res3$user$email, "zzz11@case.edu",
 expect_equal(res3$user$title, "Graduate Student",
              "title came from the node-side directory search")
 expect(!local_ran, "management-host ldapsearch not needed")
+# Under tls=ldaps the node must receive the LDAPS URI — the cfg used to
+# re-derive it from nonexistent keys and always sent ldap://...:636.
+expect(grepl("uri=ldaps%3A%2F%2Fldap.case.edu%3A636", agent_path,
+             fixed = TRUE),
+       sprintf("agent path carries the ldaps URI (got: %s)", agent_path))
+expect(grepl("base=ou%3DPeople%2Co%3Dcwru.edu%2Co%3Disp", agent_path,
+             fixed = TRUE),
+       "agent path carries the People base DN")
 
 # A response that is not a node_ldap record (e.g. an NSS-shaped payload
 # on the wrong route) must fall back to the local ldapsearch.

@@ -7256,11 +7256,17 @@ server <- function(input, output, session) {
     }
 
     # API health — the same payload the API Health section renders.
-    payload <- tryCatch(cops_api_metrics_payload(), error = function(e) NULL)
-    api_card <- if (is.null(payload) || !is.null(payload$error)) {
+    # NB: payload[["error"]] must use [[ — $ partial-matches the `errors`
+    # count field, which made this card report ERROR unconditionally.
+    payload <- tryCatch(cops_api_metrics_payload(),
+                        error = function(e) list(error = conditionMessage(e)))
+    api_card <- if (is.null(payload) || !is.null(payload[["error"]])) {
       card("API health", icon_name = "heart-pulse",
         cops_ds_pill("ERROR", "bad"),
-        div(class = "cops-muted", "Metrics payload unavailable."))
+        div(class = "cops-muted",
+            paste0("Metrics payload unavailable",
+                   if (!is.null(payload[["error"]]))
+                     paste0(": ", payload[["error"]]) else ".")))
     } else {
       card("API health", icon_name = "heart-pulse",
         cops_ds_pill("UP", "good"),
@@ -7382,7 +7388,7 @@ server <- function(input, output, session) {
     payload <- tryCatch(cops_api_metrics_payload(),
                         error = function(e)
                           list(error = conditionMessage(e)))
-    if (!is.null(payload$error)) {
+    if (!is.null(payload[["error"]])) {
       # Phase B state kit: name the failed subsystem, give a timestamp,
       # never fabricate the metrics — the raw failure rides a disclosure.
       return(cops_config_workspace(
@@ -7398,7 +7404,7 @@ server <- function(input, output, session) {
             "read-path failure, not evidence of API downtime. Retry to ",
             "re-run the payload collector."),
           retry_input = "api_health_refresh",
-          raw = payload$error)))
+          raw = payload[["error"]])))
     }
     cops_api_health_ui(payload)
   })

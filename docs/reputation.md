@@ -74,14 +74,17 @@ Two read-only sources, each with its own provenance:
   group membership, Slurm context. This is the only NSS path; the
   management host's own NSS is a dev/test escape hatch behind
   `COPS_USERS_LOCAL_NSS`.
-- **CWRU LDAP** (`ldap.case.edu`, LDAPS, server-side via `ldapsearch`)
-  enriches the profile with `displayName`, `mail`, `title`, and
+- **CWRU LDAP** (`ldap.case.edu`, server-side via `ldapsearch`; `tls:
+  ldaps` | `ldap` | `starttls` — starttls upgrades ldap:// in flight
+  with `-ZZ` for deployments where only port 389 is reachable) enriches
+  the profile with `displayName`, `mail`, `title`, and
   `department`/`ou`. Anonymous bind serves the public attributes; if a
   bound search is ever required, set `COPS_LDAP_BIND_DN` /
-  `COPS_LDAP_BIND_PASSWORD` — the secret travels on stdin, never argv,
-  and is never committed to the repository. Filters are RFC4515-escaped,
-  responses are limited to the configured attribute allowlist, and
-  results cache for `cache_ttl_seconds`.
+  `COPS_LDAP_BIND_PASSWORD` — the secret travels on stdin (a byte-exact
+  `-y` password file), never argv, and is never committed to the
+  repository. Filters are RFC4515-escaped, responses are limited to the
+  configured attribute allowlist, and results cache for
+  `cache_ttl_seconds`.
 
 Provenance rows (`user_identities`) record which source supplied what.
 COPS never guesses email addresses: a `mail` attribute provided by the

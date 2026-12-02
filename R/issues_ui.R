@@ -47,6 +47,19 @@ cops_sel_live_result <- function(lines) {
   values
 }
 
+#' SEL event timestamps arrive in producer-native shapes — FreeIPMI ipmi-sel
+#' ("%b-%d-%Y %H:%M:%S"), ipmitool elist ("%m/%d/%Y %H:%M:%S"), or collector
+#' ISO.  None sort lexicographically ("Dec-02" < "Nov-29" as strings), so
+#' first/last grouping must order chronologically; unparseable stamps fall
+#' back to string order rather than dropping evidence.
+.cops_sel_event_time <- function(ts) {
+  if (!nzchar(ts)) return(as.POSIXct(NA, tz = "UTC"))
+  suppressWarnings(as.POSIXct(ts, tz = "UTC", tryFormats = c(
+    "%Y-%m-%dT%H:%M:%OS", "%Y-%m-%d %H:%M:%OS",
+    "%b-%d-%Y %H:%M:%S", "%m/%d/%Y %H:%M:%S",
+    "%b %d %Y %H:%M:%S", "%m-%d-%Y %H:%M:%S")))
+}
+
 #' Collapse repeated SEL events by node, severity, sensor, and description.
 #'
 #' The returned summary keeps both raw occurrence counts and unique grouped
@@ -86,6 +99,7 @@ cops_hardware_issues_summary <- function(data) {
       key <- paste(nm, severity, sensor, description, sep = "\u0001")
       current <- grouped[[key]]
       if (is.null(current)) {
+        ord <- .cops_sel_event_time(timestamp)
         grouped[[key]] <- list(
           node = nm,
           severity = severity,
@@ -93,13 +107,24 @@ cops_hardware_issues_summary <- function(data) {
           description = description,
           count = 1L,
           first_ts = timestamp,
-          last_ts = timestamp
+          last_ts = timestamp,
+          first_ord = ord,
+          last_ord = ord
         )
       } else {
         current$count <- current$count + 1L
         if (nzchar(timestamp)) {
-          if (!nzchar(current$first_ts) || timestamp < current$first_ts) current$first_ts <- timestamp
-          if (!nzchar(current$last_ts) || timestamp > current$last_ts) current$last_ts <- timestamp
+          ord <- .cops_sel_event_time(timestamp)
+          earlier <- if (!nzchar(current$first_ts)) TRUE else {
+            fo <- current$first_ord
+            if (!is.na(ord) && !is.na(fo)) ord < fo else timestamp < current$first_ts
+          }
+          later <- if (!nzchar(current$last_ts)) TRUE else {
+            lo <- current$last_ord
+            if (!is.na(ord) && !is.na(lo)) ord > lo else timestamp > current$last_ts
+          }
+          if (earlier) { current$first_ts <- timestamp; current$first_ord <- ord }
+          if (later)   { current$last_ts  <- timestamp; current$last_ord  <- ord }
         }
         grouped[[key]] <- current
       }
@@ -108,6 +133,9 @@ cops_hardware_issues_summary <- function(data) {
 
   severity_order <- c(critical = 1L, warning = 2L, recovered = 3L, info = 4L, other = 5L)
   records <- if (length(grouped)) {
+    grouped <- lapply(grouped, function(record) {
+      record$first_ord <- NULL; record$last_ord <- NULL; record
+    })
     unname(grouped[order(
       vapply(grouped, function(record) severity_order[[record$severity]], integer(1)),
       -vapply(grouped, function(record) record$count, integer(1)),

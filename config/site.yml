@@ -68,6 +68,8 @@ directory:
   provider: cwru_ldap
   host: ldap.case.edu
   port: 636
+  # ldaps | ldap | starttls  — starttls upgrades ldap://:port in flight
+  # (-ZZ); use it where only port 389 is reachable and binds carry creds.
   tls: ldaps
   base_dn: ou=People,o=cwru.edu,o=isp
   bind_dn_env: COPS_LDAP_BIND_DN
