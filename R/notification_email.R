@@ -840,21 +840,26 @@ cops_email_build_access_pending <- function(data) {
 }
 
 cops_email_build_access_approved <- function(data) {
+  steps <- data$next_steps %||% character(0)
+  if (!length(steps)) {
+    steps <- strsplit(cops_or_dash(data$login_instructions,
+      "Open the COPS dashboard and sign in."), "\n", fixed = TRUE)[[1L]]
+  }
   msg <- cops_email_message(
     kind = "access_approved",
     title = "COPS access approved",
     tone = "security",
     summary = paste0("Hello ", cops_or_dash(data$username, ""), ", your COPS access request has been approved."),
     meta = list(User = data$username),
-    sections = list(
-      cops_email_section("Server certificate", kv = list(
-        `CA file` = data$ca_filename,
-        `SHA-256 fingerprint` = data$ca_fingerprint,
-        `CA expires` = data$ca_expires)),
-      cops_email_section("Next steps", bullets = c(
-        "Open the COPS dashboard and choose \"Sign In with CWRU CAS\" — your CWRU network ID is your COPS identity.",
-        "COPS never issues a separate password.",
-        "If a CA certificate is attached, verify the fingerprint above before installing it."))),
+    sections = c(
+      # The certificate section only exists in local-auth mode — under
+      # CAS/SSO the mail is login instructions only, no attachment.
+      if (!isTRUE(data$sso)) list(cops_email_section("Server certificate",
+        kv = list(
+          `CA file` = data$ca_filename,
+          `SHA-256 fingerprint` = data$ca_fingerprint,
+          `CA expires` = data$ca_expires))),
+      list(cops_email_section("Next steps", bullets = steps))),
     link = cops_email_link(data$cops_url),
     footnote = NULL)
   msg$subject <- "COPS Access Approved"

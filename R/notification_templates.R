@@ -11,7 +11,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "",
       "Your COPS access request has been approved.",
       "",
-      "Open the COPS dashboard and choose \"Sign In with CWRU CAS\" — your CWRU network ID is your COPS identity. COPS never issues a separate password.",
+      "{{login_instructions}}",
       "",
       "COPS Cluster Operations",
       sep = "\n"

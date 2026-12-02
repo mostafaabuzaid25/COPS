@@ -111,6 +111,44 @@ expect(!grepl("fingerprint", tolower(r$subject)) &&
        "sensitive identifier in subject")
 cat("secret-free subjects/preheaders: OK\n")
 
+# --- access_approved: SSO (CAS) vs local-auth variants -----------------------
+# SSO configured -> login instructions only, NO certificate section and no
+# attachment fields; local mode -> CA certificate section is rendered.
+sso_steps <- c(
+  "Open the COPS dashboard and choose \"Sign In with CWRU CAS\" — your CWRU network ID is your COPS identity.",
+  "COPS never issues a separate password.")
+r <- cops_notification_render("access_approved", list(
+  username = "u1", sso = TRUE, next_steps = sso_steps,
+  login_instructions = paste(sso_steps, collapse = "\n"),
+  ca_filename = "SHOULD-NOT-RENDER.pem",
+  ca_fingerprint = "AA:BB:CC", ca_expires = "2035-01-01"), html = TRUE)
+expect(grepl("Sign In with CWRU CAS", r$text, fixed = TRUE) &&
+       grepl("Sign In with CWRU CAS", r$html, fixed = TRUE),
+       "sso: CAS login instructions missing from approval mail")
+expect(!grepl("Server certificate|fingerprint|SHOULD-NOT-RENDER",
+              r$html),
+       "sso: certificate section leaked into the approval mail")
+expect(!grepl("SHOULD-NOT-RENDER|fingerprint", r$text),
+       "sso: certificate details leaked into the text body")
+
+local_steps <- c(
+  "Open the COPS dashboard and sign in with your COPS account.",
+  "The server CA certificate is attached — verify the fingerprint above before installing it.")
+r <- cops_notification_render("access_approved", list(
+  username = "u1", next_steps = local_steps,
+  login_instructions = paste(local_steps, collapse = "\n"),
+  ca_filename = "cops-root-ca.pem", ca_fingerprint = "AA:BB:CC",
+  ca_expires = "2035-01-01"), html = TRUE)
+local_html <- gsub("&#8203;", "", r$html, fixed = TRUE)
+expect(grepl("Server certificate", local_html, fixed = TRUE) &&
+       grepl("cops-root-ca.pem", local_html, fixed = TRUE),
+       "local: certificate section missing from approval mail")
+expect(grepl("sign in with your COPS account", r$text, fixed = TRUE),
+       "local: login instructions missing from text body")
+expect(!grepl("Sign In with CWRU CAS", r$text, fixed = TRUE),
+       "local: CAS instructions leaked into a non-SSO approval mail")
+cat("access_approved sso/local variants: OK\n")
+
 # --- Dashboard link: https + configured host --------------------------------
 r <- cops_notification_render("critical_alert", samples$critical_alert, html = TRUE)
 host <- as.character(cops_site()$fnd)[1L]

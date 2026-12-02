@@ -288,13 +288,35 @@ cops_send_access_pending_email <- function(username) {
 cops_send_access_approved_email <- function(username) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  # The approval mail walks the user through trusting the server CA, so the
-  # certificate is attached and its identity fields rendered — when no CA is
-  # configured the mail still sends with an explicit "not attached" note.
+  # SSO provider (CAS): the approval mail carries IdP login instructions
+  # only — no CA certificate is attached.  Local provider: the mail
+  # still walks the user through trusting the server CA, so the
+  # certificate is attached and its identity fields rendered — when no
+  # CA is configured it sends with an explicit "not attached" note.
+  # Detection mirrors the login page exactly: cops_auth_provider() is
+  # the EFFECTIVE provider (the runtime control file can override
+  # configured auth.mode), so the mail never advertises a button the
+  # user won't see.
+  sso <- isTRUE(tryCatch(
+    exists("cops_auth_provider", mode = "function") &&
+      identical(cops_auth_provider(), "cas"),
+    error = function(e) FALSE))
   ca <- tryCatch(cops_mgmt_ca_paths()$ca_crt, error = function(e) "")
-  have_ca <- nzchar(ca) && file.exists(ca)
+  have_ca <- !sso && nzchar(ca) && file.exists(ca)
+  next_steps <- if (sso) c(
+    "Open the COPS dashboard and choose \"Sign In with CWRU CAS\" — your CWRU network ID is your COPS identity.",
+    "COPS never issues a separate password.")
+  else c(
+    "Open the COPS dashboard and sign in with your COPS account.",
+    if (have_ca)
+      "The server CA certificate is attached — verify the fingerprint above before installing it."
+    else
+      "No CA certificate is configured on the server — contact the administrator if your browser warns about the connection.")
   data <- list(
     username = username,
+    sso = sso,
+    next_steps = next_steps,
+    login_instructions = paste(next_steps, collapse = "\n"),
     ca_filename = if (have_ca) basename(ca) else "(no CA attached — request it from the administrator)",
     ca_fingerprint = if (have_ca) cops_cert_fingerprint(ca) else "—",
     ca_expires = if (have_ca) cops_cert_expiry(ca) else "—"
