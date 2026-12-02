@@ -6,6 +6,10 @@ for (f in sort(list.files(file.path(repo, "R"), pattern = "\\.R$", full.names = 
   if (identical(basename(f), "startup_guard.R")) cops_fixture_guard()
   source(f)
 }
+for (f in sort(list.files(file.path(repo, "R", "services"),
+                        pattern = "\\.R$", full.names = TRUE))) {
+  source(f)
+}
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_equal <- function(actual, expected, message) {
@@ -164,5 +168,76 @@ expect(is.null(cops_switch_fabric_svg(f, NULL)), "NULL layout -> NULL svg")
 # Edge tooltip carries evidence kind for audit.
 expect(grepl("lldp", html, fixed = TRUE), "lldp evidence in tooltip")
 expect(grepl("ib_sm", html, fixed = TRUE), "ib_sm evidence in tooltip")
+
+# --- SNMP FDB evidence --------------------------------------------------------
+
+# dot1q parse: <vlan>.<m1..m6> index -> port value, bp->ifIndex->ifName join
+qvals <- list()
+qvals[[".1.3.6.1.2.1.1.5.0"]] <- "hpcc-leaf-22"
+qvals[[".1.3.6.1.2.1.17.1.4.1.2.9"]]  <- "1001"   # bridge port 9 -> ifIndex 1001
+qvals[[".1.3.6.1.2.1.31.1.1.1.1.1001"]] <- "swp12" # ifIndex 1001 -> swp12
+qvals[[".1.3.6.1.2.1.17.7.1.2.2.1.2.177.170.187.204.0.0.1"]] <- "9"
+parsed <- cops_switch_fdb_parse(qvals)
+expect_equal(parsed$sysname, "hpcc-leaf-22", "fdb sysname parsed")
+expect_equal(length(parsed$entries), 1L, "one dot1q fdb entry")
+expect_equal(parsed$entries[[1]]$mac, "aa:bb:cc:00:00:01", "fdb mac decoded")
+expect_equal(parsed$entries[[1]]$if_name, "swp12", "fdb ifName joined")
+expect_equal(parsed$entries[[1]]$vlan, "177", "fdb vlan decoded")
+
+# dot1d fallback only when Q-BRIDGE empty
+dvals <- list()
+dvals[[".1.3.6.1.2.1.17.4.3.1.2.170.187.204.0.0.2"]] <- "14"
+dvals[[".1.3.6.1.2.1.17.4.3.1.1.170.187.204.0.0.2"]] <- "0xaabbcc000002"
+dvals[[".1.3.6.1.2.1.17.1.4.1.2.14"]] <- "2014"
+dvals[[".1.3.6.1.2.1.31.1.1.1.1.2014"]] <- "Gi1/0/14"
+dp <- cops_switch_fdb_parse(dvals)
+expect_equal(length(dp$entries), 1L, "dot1d fallback entry")
+expect_equal(dp$entries[[1]]$if_name, "Gi1/0/14", "dot1d ifName joined")
+expect_equal(dp$entries[[1]]$mac, "aa:bb:cc:00:00:02", "dot1d mac normalized")
+# Q-BRIDGE present -> dot1d ignored entirely
+both <- c(qvals, dvals)
+bp <- cops_switch_fdb_parse(both)
+expect_equal(length(bp$entries), 1L, "dot1q wins over dot1d when both exist")
+
+# fixture fdb dir: known mac -> edge, unknown mac -> unresolved, lldp-overlap
+# -> corroborated not duplicated
+fdb_dir <- file.path(tempdir(), "cops-fdb-fixture")
+dir.create(fdb_dir, showWarnings = FALSE, recursive = TRUE)
+jsonlite::write_json(list(
+  asset_id = "hpcc_leaf_22", hostname = "hpcc_leaf_22",
+  sysname = "hpcc-leaf-22", ok = TRUE, error = "", latency_ms = 12,
+  entries = list(
+    list(mac = "aa:bb:cc:00:00:01", bridge_port = "9",
+         if_index = "1001", if_name = "swp12", vlan = "177"),  # comp101 — lldp also claims
+    list(mac = "AA-BB-CC-00-00-01", bridge_port = "9",
+         if_index = "1001", if_name = "swp12", vlan = "177"),  # dup mac, sep differs
+    list(mac = "de:ad:be:ef:00:99", bridge_port = "20",
+         if_index = "1020", if_name = "swp20", vlan = "177")   # no owner
+  ), collected_at = "2026-12-02T00:00:00+0000", source = "snmp_fdb"),
+  file.path(fdb_dir, "hpcc_leaf_22.json"), auto_unbox = TRUE)
+
+fdb <- cops_switch_fdb_edges(fdb_dir, fabric_model$interfaces)
+expect_equal(fdb$sources, 1L, "one fdb source file")
+expect(fdb$unresolved_macs >= 1L, "ownerless MAC counted unresolved")
+expect(length(fdb$edges) >= 1L, "owned MAC produced an edge")
+expect_equal(fdb$edges[[1]]$evidence, "snmp_fdb", "fdb edge evidence kind")
+expect_equal(fdb$edges[[1]]$switch_port, "swp12", "fdb edge port label")
+
+# fabric consumes the fdb dir: comp101's link is lldp-corroborated -> not
+# duplicated; comp104 gains its first edge from FDB only.
+ff <- cops_switch_fabric(fabric_model, assets, fdb_dir = fdb_dir)
+sw22e <- Filter(function(e) e$host == "comp101" && e$switch_key == "hpcc_leaf_22",
+                ff$edges)
+expect_equal(length(sw22e), 1L, "lldp+fdb same link drawn once")
+expect(ff$stats$fdb_corroborated >= 1L, "corroboration counted")
+expect(ff$stats$fdb_unresolved >= 1L, "unresolved counted in stats")
+expect(ff$stats$fdb_sources == 1L, "fdb source counted in stats")
+
+# missing dir -> zero fdb edges, model still builds
+ff2 <- cops_switch_fabric(fabric_model, assets,
+                          fdb_dir = file.path(tempdir(), "no-such-dir"))
+expect_equal(ff2$stats$fdb_sources, 0L, "missing fdb dir -> zero sources")
+expect_equal(ff2$stats$verified_links, f$stats$verified_links,
+             "missing fdb dir changes nothing else")
 
 cat("network switch fabric tests: OK\n")

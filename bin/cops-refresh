@@ -146,6 +146,23 @@ run_snmp_cycle() {
   ) 200>"$SNMP_LOCK" &
 }
 
+# Switch FDB sweep: bridge MAC-table walk over enrolled switch/fabric/router
+# snmp_assets rows — the zero-agent path to server<->switch link evidence.
+# Same detached-flock discipline; collapses onto the IB lock family so an
+# unreachable switch can never block the node cycle.
+FDB_LOCK="${COPS_FDB_LOCK:-/run/cops-fdb-collect.lock}"
+FDB_LOG="${COPS_FDB_POLL_LOG:-/var/log/cops-hpc-ops/fdb-collect.log}"
+
+run_fdb_cycle() {
+  if [ ! -x "$BASE/bin/cops-switch-fdb-collect" ]; then
+    return 0
+  fi
+  (
+    flock -n 200 || exit 0
+    "$BASE/bin/cops-switch-fdb-collect" >>"$FDB_LOG" 2>&1
+  ) 200>"$FDB_LOCK" &
+}
+
 # Login-node workload cycle: the poller honours poll_interval_s from
 # config/workload_policies.yml through its own stamp file.  Detached
 # under a separate flock so unreachable/slow agents can never block the
@@ -211,6 +228,7 @@ run_node_cycle() {
     # share a transport.
     run_oob_cycle
     run_ib_cycle
+    run_fdb_cycle
     return 0
   fi
   echo "$(date -Iseconds) [cops-refresh] node cycle failed" >&2

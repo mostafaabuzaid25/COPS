@@ -111,6 +111,7 @@ COPS_R_SOURCES <- c(
 "R/services/sel_service.R",
 "R/services/bmc_creds_service.R",
 "R/services/snmp_service.R",
+"R/services/switch_fdb_service.R",
 "R/services/infra_poll_service.R",
 "R/services/console_service.R",
 "R/api/api_server.R",

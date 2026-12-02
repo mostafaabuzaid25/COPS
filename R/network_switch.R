@@ -51,18 +51,87 @@ cops_switch_edge <- function(iface, peer, switch_name, switch_port, evidence) {
   )
 }
 
+# MAC normalization shared by the FDB join — switch tables and node
+# inventories disagree on case/separators, never on the 12 hex digits.
+cops_switch_mac_norm <- function(x) {
+  x <- tolower(trimws(as.character(x %||% "")))
+  if (!length(x)) return("")
+  gsub("[^0-9a-f]", "", x)
+}
+
+#' Join the per-switch bridge tables written by bin/cops-switch-fdb-collect
+#' back onto collected node interfaces.  Every enrolled switch contributes
+#' edges for the MACs it learned; a MAC with no owner in the interface
+#' inventory is counted unresolved — never turned into a fabricated host.
+#'
+#' @param fdb_dir directory of <asset_id>.json records (or character(0)/NULL)
+#' @param interfaces model$interfaces rows (mac + host/interface identity)
+#' @return list(edges = [...], unresolved_macs = n, sources = n)
+cops_switch_fdb_edges <- function(fdb_dir, interfaces) {
+  out <- list(edges = list(), unresolved_macs = 0L, sources = 0L)
+  if (is.null(fdb_dir) || !length(fdb_dir) ||
+      !dir.exists(fdb_dir) || !length(interfaces)) return(out)
+
+  mac2iface <- new.env(parent = emptyenv())
+  for (iface in interfaces) {
+    if (is.null(iface)) next
+    host <- cops_net_or(iface$hostname, "")
+    ifname <- cops_net_or(iface$interface, "")
+    mk <- cops_switch_mac_norm(iface$mac)
+    if (!nzchar(host) || !nzchar(ifname) || nchar(mk) != 12L) next
+    if (!exists(mk, envir = mac2iface, inherits = FALSE))
+      assign(mk, iface, envir = mac2iface)
+  }
+  if (!length(ls(mac2iface))) return(out)
+
+  files <- list.files(fdb_dir, pattern = "\\.json$", full.names = TRUE)
+  files <- files[!grepl("fdb-status", basename(files))]
+  for (f in files) {
+    rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
+                    error = function(e) NULL)
+    rec_ok <- isTRUE(rec$ok) ||
+      identical(isTRUE(as.logical(cops_switch_sw_or(rec$ok))), TRUE)
+    if (!is.list(rec) || !rec_ok || !length(rec$entries)) next
+    out$sources <- out$sources + 1L
+    sw_name <- cops_or_dash(rec$sysname, cops_or_dash(rec$hostname,
+                          cops_or_dash(rec$asset_id, "")))
+    if (!nzchar(sw_name)) next
+    for (entry in rec$entries) {
+      if (!is.list(entry)) next
+      mk <- cops_switch_mac_norm(entry$mac)
+      if (nchar(mk) != 12L) next
+      iface <- if (exists(mk, envir = mac2iface, inherits = FALSE))
+        get(mk, envir = mac2iface) else NULL
+      if (is.null(iface)) {
+        out$unresolved_macs <- out$unresolved_macs + 1L
+        next
+      }
+      out$edges[[length(out$edges) + 1L]] <- cops_switch_edge(
+        iface, entry, sw_name,
+        cops_switch_sw_or(entry$if_name) %||%
+          cops_switch_sw_or(entry$if_index) %||%
+          cops_switch_sw_or(entry$bridge_port),
+        "snmp_fdb")
+    }
+  }
+  out
+}
+
 #' Build the switch fabric model from a cops_network_build() model.
 #'
 #' @param model normalized network model (uses model$interfaces -> $raw peers)
 #' @param assets registered asset records (cops_registry_list_assets() rows);
 #'   NULL or empty skips inventory matching honestly.
-cops_switch_fabric <- function(model, assets = NULL) {
+#' @param fdb_dir optional switch-fdb evidence directory written by
+#'   bin/cops-switch-fdb-collect; NULL reads the default collection path.
+cops_switch_fabric <- function(model, assets = NULL, fdb_dir = NULL) {
   empty <- list(switches = list(), edges = list(),
                 inventory_only = list(),
                 stats = list(interfaces = 0L, verified_links = 0L,
                              verified_hosts = 0L, switches = 0L,
                              inventory_matched = 0L, inventory_only = 0L,
-                             coverage_pct = 0))
+                             fdb_sources = 0L, fdb_corroborated = 0L,
+                             fdb_unresolved = 0L, coverage_pct = 0))
   if (is.null(model) || !is.list(model$interfaces)) return(empty)
   empty$stats$interfaces <- length(model$interfaces)
 
@@ -119,6 +188,28 @@ cops_switch_fabric <- function(model, assets = NULL) {
     }
   }
 
+  # SNMP FDB evidence: learned-MAC -> owner join.  A link already covered
+  # by LLDP/IB on the same (switch, host, interface) triple is counted as
+  # corroborated instead of drawn twice — two evidence kinds can disagree
+  # on lag or VLAN scoping and both stories stay honest.
+  fdb_dir <- fdb_dir %||% file.path(
+    tryCatch(COPS_COLLECTION_DIR, error = function(e) ""),
+    "switch-fdb")
+  fdb <- cops_switch_fdb_edges(fdb_dir, model$interfaces)
+  corroborated <- 0L
+  have <- new.env(parent = emptyenv())
+  for (e in edges)
+    assign(paste(e$switch_key, e$host, e$interface), TRUE, envir = have)
+  for (e in fdb$edges) {
+    if (exists(paste(e$switch_key, e$host, e$interface), envir = have,
+               inherits = FALSE)) {
+      corroborated <- corroborated + 1L
+      next
+    }
+    edges[[length(edges) + 1L]] <- e
+    add_sw(e)
+  }
+
   switches <- lapply(ls(sw_map), function(k) {
     rec <- get(k, envir = sw_map)
     rec$ports <- unname(lapply(ls(rec$ports), function(pk) get(pk, envir = rec$ports)))
@@ -154,6 +245,9 @@ cops_switch_fabric <- function(model, assets = NULL) {
   stats$switches <- length(switches)
   stats$inventory_matched <- matched
   stats$inventory_only <- length(inventory_only)
+  stats$fdb_sources <- fdb$sources
+  stats$fdb_corroborated <- corroborated
+  stats$fdb_unresolved <- fdb$unresolved_macs
   stats$coverage_pct <- if (stats$interfaces > 0L)
     round(100 * stats$verified_links / stats$interfaces, 1) else 0
 
@@ -338,8 +432,11 @@ cops_switch_fabric_svg <- function(fabric, layout) {
   for (ex in layout$edges) {
     e <- ex$edge
     down <- identical(e$state, "down")
-    cls <- paste("cops-sw-edge",
-                 if (e$evidence == "ib_sm") "cops-sw-edge-ib" else "cops-sw-edge-lldp",
+    ev_cls <- switch(e$evidence,
+                     ib_sm = "cops-sw-edge-ib",
+                     snmp_fdb = "cops-sw-edge-fdb",
+                     "cops-sw-edge-lldp")
+    cls <- paste("cops-sw-edge", ev_cls,
                  if (down) "cops-sw-edge-down" else "")
     mid_x <- (ex$x1 + ex$x2) / 2
     mid_y <- (ex$y1 + ex$y2) / 2

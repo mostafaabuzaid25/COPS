@@ -11555,7 +11555,8 @@ server <- function(input, output, session) {
                               format(st$interfaces, big.mark = ","))),
           tags$p(class = "cops-network-empty-hint",
                  "Nodes report switch neighbors when lldpd/lldpad is installed; ",
-                 "InfiniBand links appear when cops-ib-collect runs on a host with fabric access.")),
+                 "InfiniBand links appear when cops-ib-collect runs on a host with fabric access; ",
+                 "SNMP-discovered links appear when switches are enrolled in snmp_assets.csv.")),
         inv_list_ui))
     }
     inv_note <- if (st$inventory_only > 0L)

@@ -1,0 +1,114 @@
+#!/usr/bin/env Rscript
+# cops-switch-fdb-collect — bridge MAC-table sweep across enrolled switches.
+#
+# For every enabled snmp_assets.csv row whose device_class is a forwarding
+# class (switch / fabric / router) one bulkwalk resolves learned MAC ->
+# bridge port -> ifName and writes the per-switch table to
+# <collection_dir>/switch-fdb/<asset_id>.json — the fabric model joins each
+# MAC back to the node interface that reported it, producing peer-verified
+# edges without any agent or lldpd on the servers.
+#
+# All SNMP access goes through cops_snmp_exec: credentials resolve
+# server-side from the credential store and every op is a read.
+#
+# Usage:
+#   cops-switch-fdb-collect              run one sweep (default)
+#   cops-switch-fdb-collect --status     print last-run summary, exit
+#
+# Cancellation: create $COPS_FDB_COLLECT_CANCEL (default
+# <collection_dir>/switch-fdb/CANCEL) to refuse the next run.
+
+args <- commandArgs(trailingOnly = TRUE)
+mode <- "full"
+if ("--status" %in% args) mode <- "status"
+
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg))
+  sub("^--file=", "", file_arg[1]) else
+  file.path(getwd(), "bin", "cops-switch-fdb-collect")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "startup_guard.R"))
+cops_production_guard()
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "profile_registry.R"))
+source(file.path(base, "R", "rack_config.R"))
+source(file.path(base, "R", "snmp_profiles.R"))
+source(file.path(base, "R", "snmp_normalize.R"))
+source(file.path(base, "R", "services", "snmp_service.R"))
+source(file.path(base, "R", "services", "switch_fdb_service.R"))
+
+fdb_dir <- file.path(
+  tryCatch(cops_site()$collection_dir,
+           error = function(e) Sys.getenv("COPS_COLLECTION_DIR",
+                                          "/etc/cops-hpc-ops/collection")),
+  "switch-fdb")
+dir.create(fdb_dir, showWarnings = FALSE, recursive = TRUE)
+status_file <- file.path(fdb_dir, "fdb-status.json")
+
+write_status <- function(state, reason = "", switches = 0L,
+                         entries = 0L, failed = 0L) {
+  cops_write_json_atomic(list(
+    state = state, reason = reason, switches = switches,
+    entries = entries, failed = failed,
+    checked_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  ), status_file)
+}
+
+if (mode == "status") {
+  if (file.exists(status_file)) {
+    cat(readLines(status_file, warn = FALSE), sep = "\n")
+  } else cat("no fdb collection has run yet\n")
+  quit("no", 0)
+}
+
+cancel_file <- Sys.getenv("COPS_FDB_COLLECT_CANCEL",
+                          file.path(fdb_dir, "CANCEL"))
+if (file.exists(cancel_file)) {
+  write_status("cancelled", "cancel marker present")
+  quit("no", 0)
+}
+
+assets <- cops_snmp_load_assets()
+if (is.null(assets) || !nrow(assets)) {
+  write_status("unavailable", "no snmp_assets.csv rows")
+  quit("no", 0)
+}
+enabled_ok <- tolower(trimws(as.character(assets$enabled))) %in%
+  c("1", "true", "yes")
+forwarding <- tolower(trimws(as.character(assets$device_class))) %in%
+  c("switch", "fabric", "router")
+targets <- assets[enabled_ok & forwarding, , drop = FALSE]
+if (!nrow(targets)) {
+  write_status("unavailable", "no enabled switch/fabric/router rows in snmp_assets.csv")
+  quit("no", 0)
+}
+
+swept <- 0L; failed <- 0L; total_entries <- 0L
+for (i in seq_len(nrow(targets))) {
+  asset <- as.list(targets[i, , drop = FALSE])
+  id <- cops_or_dash(asset$asset_id, cops_or_dash(asset$hostname, ""))
+  if (!nzchar(id)) next
+  res <- cops_switch_fdb_collect(asset)
+  if (isTRUE(res$ok)) swept <- swept + 1L else failed <- failed + 1L
+  total_entries <- total_entries + length(res$entries)
+  cops_write_json_atomic(list(
+    asset_id = id,
+    hostname = cops_or_dash(asset$hostname, id),
+    sysname = res$sysname,
+    ok = isTRUE(res$ok),
+    error = cops_or_dash(res$error, ""),
+    latency_ms = res$latency_ms %||% 0L,
+    entries = res$entries,
+    collected_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    source = "snmp_fdb"
+  ), file.path(fdb_dir, paste0(id, ".json")))
+}
+
+write_status("ok", "", switches = swept, entries = total_entries,
+             failed = failed)
+cat(sprintf("fdb sweep: %d switch(es), %d entr(ies), %d failed -> %s\n",
+            swept, total_entries, failed, fdb_dir))
