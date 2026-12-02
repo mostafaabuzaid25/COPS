@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.6 — lldpad link evidence, BMC-provisioned credentials, fabric map
+
+- `___NET_LLDPAD___` section: per-interface `lldptool -V` TLV queries
+  (chassisID/portID/sysName/sysDesc/portDesc/mngAddr) emit link evidence
+  on lldpad-only hosts where `lldpd` is absent (RHEL fcoe-utils path).
+  `___NET_LLDP___` gains an `lldpctl` fallback alongside `lldpcli`.
+- NIC→switch detection: `___NET_NEIGH___` ARP neighbor capture and
+  InfiniBand sysfs fabric-map fields feed verified switch attachments.
+- BMC credential management moves to agent-provisioned accounts:
+  `bmc_provision.py` + heartbeat acknowledgment binding to provisioned
+  credentials (`0f8fe442`, `d0ca2ed2`).
+
 ### Agent 1.3.5 — verified edge failover and canonical management endpoint
 
 - `cops-agent`/`cops-updater` 1.3.5 carries the verified-heartbeat
