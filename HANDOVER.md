@@ -2780,3 +2780,29 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   SNMP bridge-table walk is the zero-agent-change alternative but
   needs switch SNMP enrollment (no snmp_assets.csv on prod).
 - PUBLISHED / ACTIVATED.
+
+## Deploy — SNMP FDB evidence path (2026-12-02)
+
+- **Commit:** `9445926e` + `f4c4e32d` (post-deploy source fix: source
+  collect.R for cops_write_json_atomic — caught by live smoke run).
+  `R/services/switch_fdb_service.R`: FDB walk through cops_snmp_exec —
+  dot1qTpFdbPort (<vlan>.<m1..m6> index) + dot1dTpFdb* fallback,
+  bridge-port -> ifIndex -> ifName join, sysName read; reads only,
+  creds via the 0600 conf boundary. `bin/cops-switch-fdb-collect`
+  sweeps enabled switch/fabric/router snmp_assets.csv rows into
+  `collection/switch-fdb/<asset>.json` + fdb-status.json; scheduled by
+  `run_fdb_cycle()` in cops-refresh (detached flock, own lock/log).
+  Fabric model joins learned MAC -> owning node interface
+  (evidence "snmp_fdb"), corroboration-dedups vs LLDP/IB edges, counts
+  ownerless MACs unresolved — never fabricates links.
+- **Deploy:** CT 100 `cops-core` on cops-mgm1; `pct push` of 7 files —
+  sha256 matched (service file initially pushed to R/ root, moved to
+  R/services/ — verified). Rollback:
+  `CT100:/var/backups/cops-docpub/cops-fdb-9445926e-20261202T225744Z/`
+- **Restart:** cops-app.service + cops-refresh.service (bin changed).
+- **Live-verified:** collector executed in CT100 — honest status
+  written: `unavailable / no enabled switch/fabric/router rows`.
+  Activates the moment the operator adds switch rows + a switch cred
+  ref to snmp_creds.json. Classic-Cisco per-VLAN community indexing
+  is a documented scope note (base-context walk only in v1).
+- PUBLISHED / ACTIVATED (inert until switch enrollment).
