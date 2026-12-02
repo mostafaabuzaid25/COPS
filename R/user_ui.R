@@ -123,6 +123,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         incident_choices <- c(incident_choices,
                               stats::setNames(incidents$incident_id, lbl))
       }
+      credit_val <- cops_credit_clamp(u$reputation_credit)
+      credit_cat <- cops_reputation_category(u$reputation_credit)
       tpls <- if (can_send()) warn_templates() else NULL
       tpl_choices <- character(0)
       if (is.data.frame(tpls) && nrow(tpls)) {
@@ -174,22 +176,57 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                    if (length(groups)) paste(groups, collapse = ", ")
                    else "Pending sync"),
               cell("Department", cops_or_dash(u$department, "Pending sync")))),
-          div(class = "cops-usercard-panel",
-            div(class = "cops-usercard-sec", "VIOLATIONS"),
-            if (is.data.frame(incidents) && nrow(incidents)) {
+          if (can_reset())
+          div(class = "cops-usercard-credit",
+            div(class = "cops-usercard-credit-top",
+              div(class = "cops-usercard-credit-left",
+                div(class = "cops-usercard-credit-big",
+                  shiny::tags$b(credit_val),
+                  shiny::span(class = "cops-usercard-credit-max", " /100")),
+                div(class = "cops-usercard-cat-sub", "REPUTATION CREDIT")),
+              div(class = "cops-usercard-cat",
+                div(class = "cops-usercard-cat-name", credit_cat),
+                div(class = "cops-usercard-cat-sub",
+                    sprintf("%d%%", credit_val)))),
+            div(class = "cops-usercard-bar",
+              div(class = "cops-usercard-bar-fill",
+                  style = sprintf("width:%d%%;", credit_val))),
+            if (is.data.frame(p$credits) && nrow(p$credits)) {
               shiny::tags$table(class = "table cops-table",
                 shiny::tags$thead(shiny::tags$tr(
-                  shiny::tags$th("Incident"), shiny::tags$th("Severity"),
-                  shiny::tags$th("Status"), shiny::tags$th("When"))),
-                shiny::tags$tbody(lapply(seq_len(min(nrow(incidents), 10)),
+                  shiny::tags$th("When"), shiny::tags$th("Kind"),
+                  shiny::tags$th("Delta"), shiny::tags$th("Credit"),
+                  shiny::tags$th("Reason"))),
+                shiny::tags$tbody(lapply(seq_len(min(nrow(p$credits), 10)),
                   function(i) {
-                    r <- incidents[i, ]
+                    r <- p$credits[i, ]
                     shiny::tags$tr(
-                      shiny::tags$td(cops_or_dash(r$incident_id, "—")),
-                      shiny::tags$td(cops_or_dash(r$severity, "—")),
-                      shiny::tags$td(cops_humanize_id(cops_or_dash(r$status, "—"))),
-                      shiny::tags$td(cops_or_dash(r$created_at, "—")))})))
-            } else div(class = "cops-muted", "No incidents."),
+                      shiny::tags$td(cops_or_dash(r$created_at, "—")),
+                      shiny::tags$td(cops_humanize_id(
+                        cops_or_dash(r$kind, "—"))),
+                      shiny::tags$td(sprintf("%+d", suppressWarnings(
+                        as.integer(cops_or_dash(r$points, 0L))))),
+                      shiny::tags$td(paste0(cops_or_dash(r$credit_before, "—"),
+                        " → ", cops_or_dash(r$credit_after, "—"))),
+                      shiny::tags$td(cops_or_dash(r$reason, "—")))})))
+            } else div(class = "cops-muted", "No credit transactions."),
+            if (can_reset())
+              div(class = "cops-usercard-actions",
+                shiny::textInput(ns("userdir_credit_reason"), NULL,
+                  placeholder = "Reason (required)", width = "170px"),
+                shiny::numericInput(ns("userdir_reset_target"), NULL,
+                  100, min = 0, max = 100, step = 1, width = "80px"),
+                cops_action_button(ns("userdir_reset"), "Reset",
+                  class = "cops-usercard-btn",
+                  title = "Reset credit to the target value"),
+                shiny::numericInput(ns("userdir_adj_delta"), NULL,
+                  0, min = -100, max = 100, step = 1, width = "80px"),
+                cops_action_button(ns("userdir_adjust"), "Adjust",
+                  class = "cops-usercard-btn",
+                  title = "Apply a signed credit delta"))),
+          div(class = "cops-usercard-panel",
+            div(class = "cops-usercard-sec", "VIOLATIONS"),
+            shiny::uiOutput(ns("userdir_incidents")),
             div(class = "cops-usercard-sec", "WARNING EMAILS"),
             if (is.data.frame(p$notices) && nrow(p$notices)) {
               shiny::tags$table(class = "table cops-table",
@@ -278,7 +315,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     reset_pending <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$userdir_reset, {
       if (!svc_guard("reputation:credit:reset")) return()
-      reason <- trimws(cops_or_dash(input$userdir_reset_reason, ""))
+      reason <- trimws(cops_or_dash(input$userdir_credit_reason, ""))
       if (!nzchar(reason)) {
         shiny::showNotification("Reset reason is required.", type = "error")
         return()
@@ -326,7 +363,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     adjust_pending <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$userdir_adjust, {
       if (!svc_guard("reputation:credit:reset")) return()
-      reason <- trimws(cops_or_dash(input$userdir_adj_reason, ""))
+      reason <- trimws(cops_or_dash(input$userdir_credit_reason, ""))
       if (!nzchar(reason)) {
         shiny::showNotification("Adjustment reason is required.",
                                 type = "error")

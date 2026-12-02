@@ -117,10 +117,11 @@ testServer(cops_user_dir_server, args = list(
   expect(as.integer(profile()$user$reputation_credit) == 83L,
          "refresh edge re-fetches the profile (post-action card is fresh)")
   body <- paste(as.character(output$userdir_modal_body), collapse = "")
-  # Simple-card contract: identity only — credit standing never renders.
-  expect(!grepl("<b>83</b>", body, fixed = TRUE) &&
-           !grepl("Reputation Credit", body, fixed = TRUE),
-         "card renders no credit standing")
+  # Capable-actor contract: credit standing + ledger render for actors
+  # holding reputation:credit:reset (this fixture grants all caps).
+  expect(grepl("<b>83</b>", body, fixed = TRUE) &&
+           grepl("REPUTATION CREDIT", body, fixed = TRUE),
+         "card renders credit standing for a capable actor")
   expect(grepl("University email", body, fixed = TRUE) &&
            grepl("Unix groups", body, fixed = TRUE),
          "card carries user + groups + email")

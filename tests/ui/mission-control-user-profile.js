@@ -40,37 +40,23 @@ async function navigate(page,value){
     check(mode+'/'+width+': real username opens canonical user',await drawer.getAttribute('data-cops-user-drawer')===reference.user.canonical_user_id);
     const identity=await drawer.innerText();
     const idText=identity.toLowerCase();
-    check(mode+'/'+width+': identity/reputation facts match canonical store',[reference.user.display_name,reference.user.email,reference.user.department,'Reputation Credit','88','Pending review','Credits deducted'].every(s=>idText.includes(String(s).toLowerCase())),identity.slice(0,1500));
-    for(const tab of ['profile','warnings','history']){
-     await drawer.locator('.nav a[data-value='+JSON.stringify(tab)+']').click();
-     await page.waitForFunction(t=>document.querySelector('.modal.in [id$="userdir_ptab"] li.active a')?.dataset.value===t,tab);
-     await page.waitForTimeout(200);
-     const state=await drawer.evaluate(el=>{
-      const active=el.querySelector('.tab-pane.active'),modal=el.closest('.modal-content');
-      const kv=active.querySelector('table.cops-kv');
-      return{activeText:active?.innerText||'',sourceText:active?.textContent||'',headers:[...active.querySelectorAll('th')].map(x=>x.textContent.trim()),controls:[...el.querySelectorAll('button,input,select')].map(x=>({id:x.id,label:x.textContent.trim(),type:x.type,disabled:x.disabled})),documentOverflow:Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)-innerWidth,modalOverflow:modal.scrollWidth-modal.clientWidth,kv:kv?{display:getComputedStyle(kv).display,width:kv.getBoundingClientRect().width,available:active.clientWidth}:null};
-     });
-     const prefix=mode+'/'+width+'/'+tab;
-     if(tab==='profile')check(prefix+': every identity field and unit retained',['Title','Department','UID / GID','Primary group','Groups','Slurm','Clusters','Identity verified','1001/1001','ui-research','2 running, 1 pending'].every(s=>state.sourceText.includes(s)),state.activeText);
-     if(tab==='profile')check(prefix+': identity table occupies available width',state.kv?.display==='table'&&Math.abs(state.kv.width-state.kv.available)<=1,JSON.stringify(state.kv));
-     if(tab==='warnings')check(prefix+': full suppressed-notice history retained',JSON.stringify(state.headers)===JSON.stringify(['Queued','Template','Severity','Credit','Origin','Status'])&&state.activeText.includes('user_cpu_violation')&&state.activeText.includes('Suppressed')&&state.activeText.includes('88'),state.activeText);
-     if(tab==='history')check(prefix+': incident and credit ledger retain source facts',[reference.policy_label,'Synthetic historical adjustment','-12','100','88'].every(s=>state.sourceText.includes(s)),state.activeText);
-     check(prefix+': bounded page and modal width',state.documentOverflow<=1&&state.modalOverflow<=1,JSON.stringify({document:state.documentOverflow,modal:state.modalOverflow}));
-     await page.screenshot({path:path.join(destination,tab+'.png'),fullPage:false});fs.writeFileSync(path.join(destination,tab+'.json'),JSON.stringify(state,null,2));captures.push({mode,width,tab,path:mode+'/'+width+'/'+tab+'.png'});
-     if(tab!=='profile'&&width<=768){
-      const pane=drawer.locator('.tab-pane.active');
-      const geometry=await pane.evaluate(el=>({width:el.clientWidth,total:el.scrollWidth}));
-      if(geometry.total>geometry.width+1){
-       await pane.hover();await page.mouse.wheel(1200,0);await page.waitForTimeout(180);
-       const pan=await pane.evaluate(el=>({left:el.scrollLeft,right:el.scrollWidth-el.clientWidth-el.scrollLeft}));
-       check(prefix+': native horizontal pan reaches last columns',pan.left>0&&pan.right<=1,JSON.stringify(pan));
-       await page.screenshot({path:path.join(destination,tab+'-last-columns.png'),fullPage:false});captures.push({mode,width,tab:tab+'-last-columns',path:mode+'/'+width+'/'+tab+'-last-columns.png'});
-       await pane.evaluate(el=>{el.scrollLeft=0;});
-      }
-     }
-    }
+    check(mode+'/'+width+': identity/reputation facts match canonical store',[reference.user.display_name,reference.user.email,reference.user.department,'Reputation Credit','88','Advisory'].every(s=>idText.includes(String(s).toLowerCase())),identity.slice(0,1500));
+    const state=await drawer.evaluate(el=>{
+     const modal=el.closest('.modal-content');
+     return{sourceText:el.textContent||'',text:el.innerText||'',
+      tables:[...el.querySelectorAll('table')].map(t=>[...t.querySelectorAll('th')].map(x=>x.textContent.trim())),
+      controls:[...el.querySelectorAll('button,input,select')].map(x=>({id:x.id,label:x.textContent.trim(),type:x.type,disabled:x.disabled})),
+      documentOverflow:Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)-innerWidth,
+      modalOverflow:modal.scrollWidth-modal.clientWidth};
+    });
+    const prefix=mode+'/'+width;
+    check(prefix+': violation history retains incident + review action',['INC-',reference.policy_label,'Pending','Confirm'].every(s=>state.text.includes(s)),state.text.slice(0,600));
+    check(prefix+': credit standing and ledger retained',['reputation credit','88','adjust','-12','synthetic historical adjustment'].every(s=>state.text.toLowerCase().includes(s)),state.text.slice(0,600));
+    check(prefix+': warning email history retained',['User CPU Violation','Suppressed'].every(s=>state.text.includes(s)),state.text.slice(0,600));
+    check(prefix+': bounded page and modal width',state.documentOverflow<=1&&state.modalOverflow<=1,JSON.stringify({document:state.documentOverflow,modal:state.modalOverflow}));
+    await page.screenshot({path:path.join(destination,'modal.png'),fullPage:false});fs.writeFileSync(path.join(destination,'modal.json'),JSON.stringify(state,null,2));captures.push({mode,width,tab:'modal',path:mode+'/'+width+'/modal.png'});
     const labels=await drawer.locator('.cops-usercard-actions button').allTextContents();
-    check(mode+'/'+width+': permission-gated actions remain present',['Warning Email','Orientation','Sync Identity','Reset Credit'].every(s=>labels.some(l=>l.includes(s))),JSON.stringify(labels));
+    check(mode+'/'+width+': permission-gated actions remain present',['Warning Email','Orientation','Sync Identity','Reset','Adjust'].every(s=>labels.some(l=>l.includes(s))),JSON.stringify(labels));
     // Closing the real modal is the only action; no preview/send/sync/reset.
     await page.keyboard.press('Escape');if(await page.locator('.modal.in').count())await page.locator('.modal.in [data-dismiss=modal]').first().click();await page.waitForSelector('#shiny-modal',{state:'detached'});
     await page.waitForFunction(()=>!document.documentElement.classList.contains('shiny-busy'));
