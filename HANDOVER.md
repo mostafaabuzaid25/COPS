@@ -2750,3 +2750,33 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - **Restart:** only `cops-app.service`; ~90s R-load window then
   :3838 listening, cops-api/cops-refresh untouched and active.
 - PUBLISHED / ACTIVATED.
+
+## Deploy — switch fabric diagram (2026-12-02)
+
+- **Commit:** `6db41ee5` (operator-authored) — peer-verified switch
+  fabric view. New `R/network_switch.R`: `cops_switch_fabric()` builds
+  switch nodes/edges only from peer evidence (nic$lldp remote_system/
+  port_id, nic$ib peer_switch/peer_port — links never inferred),
+  normalizes switch identities (FQDN/hyphen/underscore fold) and
+  matches them to registry assets by inventory_name/os_hostname/fqdn;
+  `cops_switch_fabric_layout()` + `cops_switch_fabric_svg()` render a
+  Cisco-style two-tier diagram (switches top, hosts grouped below,
+  LLDP solid / IB dashed edges with port labels). New "Fabric" pane
+  under Network Topology. With zero peer evidence the pane honestly
+  reports coverage and lists registered switch assets (59 on prod,
+  profile "network") as "registered · no link evidence yet".
+- **Deploy:** CT 100 `cops-core` on cops-mgm1; `pct push` of
+  `R/network_switch.R` (new), `R/app_server.R`, `R/network_ui.R`,
+  `R/app_sources.R`, `www/network-topology.css` — 5/5 sha256 matched.
+  Rollback: `CT100:/var/backups/cops-docpub/cops-fabric-6db41ee5-20261202T220344Z/`
+  (note: network_switch.R is new — delete it to fully revert).
+- **Restart:** only `cops-app.service`; ~100s R-load window then
+  :3838 listening; journal clean (benign locale warnings only).
+- **Live-verified:** deployed module executed in CT100's R env with a
+  fixture — fabric/edges/inventory-match/layout/SVG all correct
+  (edges:1 switches:1 matched:1, svg ok).
+- **Data gap:** prod merged collection carries 0 lldp/ib peer records
+  across 1306 NICs — nodes don't run lldpd; the empty state says so.
+  SNMP bridge-table walk is the zero-agent-change alternative but
+  needs switch SNMP enrollment (no snmp_assets.csv on prod).
+- PUBLISHED / ACTIVATED.
