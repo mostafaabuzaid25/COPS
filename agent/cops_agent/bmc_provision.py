@@ -23,6 +23,7 @@ provisioning tools simply reports no account — the OOB lane stays
 
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import re
@@ -80,7 +81,10 @@ def _find_slot():
     slot — never touched."""
     for slot in USER_SLOTS:
         rec = _checkout_user(slot)
-        if rec is not None and rec.get("Username", "") == ACCOUNT_NAME:
+        # Case-fold: firmware echoes vary (cops/COPS) — a case-sensitive
+        # match would mint a duplicate account in a second slot.
+        if rec is not None and \
+                rec.get("Username", "").lower() == ACCOUNT_NAME:
             return slot, rec
     for slot in USER_SLOTS:
         rec = _checkout_user(slot)
@@ -110,24 +114,45 @@ def _commit(slot, password):
     lines.append("EndSection")
     fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir="/run" if
                                 os.path.isdir("/run") else None)
+    rc = -1
     try:
         os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
-        run(["ipmi-config", "--commit", "--filename=%s" % path,
+        rc, _out, _err = run(
+            ["ipmi-config", "--commit", "--filename=%s" % path,
              "--lan-channel-number=%s" % LAN_CHANNEL], timeout=20)
     finally:
         try:
             os.unlink(path)
         except OSError:
             pass
+    # A nonzero commit rc means the section did not apply cleanly —
+    # firmwares differ on whether a rejected key aborts the commit or
+    # just skips the key; treat any nonzero as failure rather than trust
+    # a partial commit.
+    if rc != 0:
+        return False
     rec = _checkout_user(slot)
     if not rec or rec.get("Username") != ACCOUNT_NAME:
         return False
     if rec.get("Enable_User", "").lower() not in ("yes", "true", "1"):
         return False
-    echoed = rec.get("Password")
-    if echoed is not None and echoed != password:
+    # Privilege echo: when the firmware reports it, it must be
+    # Administrator — a committed-but-Operator user would authenticate
+    # yet fail every OOB action as insufficient_privilege while the UI
+    # reads "configured".  An absent/blank key is tolerated (firmwares
+    # that omit it still honored the commit).
+    priv = (rec.get("Lan_Privilege_Limit") or "").strip()
+    if priv and priv.lower() != "administrator":
+        return False
+    # Password echo: many firmwares blank or mask it ("", "*****") in
+    # checkouts — only a different PLAINTEXT echo is a real failure.
+    # Rejecting masked echoes would loop: the commit landed but provision
+    # reports None, no state file is written, and every service start
+    # rotates a never-reported password.
+    echoed = (rec.get("Password") or "").strip()
+    if echoed and echoed.strip("*") and echoed != password:
         return False
     return True
 
@@ -168,6 +193,11 @@ def _provision_locked(cfg):
     rec = {
         "username": ACCOUNT_NAME,
         "password": password,
+        # Credential-bound ack token: management echoes the STORED
+        # record's account_id in bmc_account_stored, so an ack that races
+        # a rotation can never mark a different password as reported.
+        "account_id": hashlib.sha256(password.encode("utf-8"))
+        .hexdigest()[:12],
         "slot": slot,
         "channel": int(LAN_CHANNEL),
         "provisioned_at": now_iso(),
@@ -215,20 +245,36 @@ def pending_account(cfg):
 
 
 def sync_reported(cfg, stored):
-    """Apply the mgmt-side ``bmc_account_stored`` reply flag to the state
-    file.  True -> stop re-sending; False -> resume (a wiped/rotated
-    store self-heals on the next beat)."""
+    """Apply the mgmt-side ``bmc_account_stored`` reply to the state
+    file.  ``stored`` is the store's copy of the credential's
+    ``account_id`` (truthy legacy flags coerce to "stored"): the record
+    is acked only when that id matches THIS record's — a reply that
+    raced a rotation acknowledges the old password and must not mark
+    the new one reported.  A wiped/rotated store echoes "" -> reported
+    stays False -> the account keeps riding the beat (self-healing).
+    Flock-serialized against provision's whole-file replace."""
     path = _state_path(cfg)
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            rec = json.load(fh)
-        if rec.get("reported") is bool(stored):
-            return
-        rec["reported"] = bool(stored)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(rec, fh)
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp, path)
+        lock_path = os.path.join(os.path.dirname(path), LOCK_FILE)
+        with open(lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    rec = json.load(fh)
+                if stored is True:
+                    stored = rec.get("account_id") or ""
+                elif not isinstance(stored, str):
+                    stored = ""
+                acked = bool(stored) and stored == rec.get("account_id")
+                if rec.get("reported") is acked:
+                    return
+                rec["reported"] = acked
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+                os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+                os.replace(tmp, path)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
     except Exception:
         pass

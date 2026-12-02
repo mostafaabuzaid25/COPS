@@ -1598,14 +1598,20 @@ _BMC_CREDS_CACHE = {"mtime_ns": None, "records": {}}
 
 
 def _bmc_cred_recorded(hostname):
-    """True when the root-only credential store holds a direct (list)
-    record for this hostname — the agent-provisioned account.  Read-only,
-    mtime-cached: beats only re-parse the JSON when the file changed."""
+    """The credential-bound ack token: the account_id of the stored
+    direct (list) record for this hostname — "" when absent.  The agent
+    only stops re-sending when the echoed id matches the credential it
+    holds, so a stale ack can never mark a rotated password reported and
+    a wiped store re-arms the beat.  Read-only, mtime-cached: beats only
+    re-parse the JSON when the file changed."""
     if not hostname:
-        return False
-    path = (os.environ.get("COPS_BMC_CREDS_FILE")
+        return ""
+    # Path precedence must match the R store (site.yml first) — if the
+    # two readers disagree, the flag is computed against a file the R
+    # drain never writes and the account rides every beat forever.
+    path = (_site_conf("bmc_creds_file", "")
+            or os.environ.get("COPS_BMC_CREDS_FILE")
             or os.environ.get("COPS_BMC_CREDS")
-            or _site_conf("bmc_creds_file", "")
             or "/etc/cops-hpc/bmc_creds.json")
     try:
         st = os.stat(path)
@@ -1614,10 +1620,11 @@ def _bmc_cred_recorded(hostname):
                 data = json.load(fh)
             _BMC_CREDS_CACHE["records"] = data.get("node_credentials") or {}
             _BMC_CREDS_CACHE["mtime_ns"] = st.st_mtime_ns
-        return isinstance(
-            _BMC_CREDS_CACHE["records"].get(str(hostname).lower()), dict)
+        rec = _BMC_CREDS_CACHE["records"].get(str(hostname).lower())
+        return str(rec.get("account_id") or "") if isinstance(rec, dict) \
+            else ""
     except Exception:
-        return False
+        return ""
 
 
 def _edge_heartbeat(payload, peer_fp=""):

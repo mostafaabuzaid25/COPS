@@ -283,26 +283,63 @@ cops_bmc_creds_path <- function() creds_path
 hb4 <- cops_agent_heartbeat(list(
   agent_id = "agent-hb1", hostname = "rhel-prod-a",
   bmc_account = list(username = "cops", password = "gen-secret-a",
+                     account_id = "acct-hb1-a",
                      slot = 4L, channel = 1L,
                      provisioned_at = "2026-12-02T16:00:00Z")))
 expect(isTRUE(hb4$ok), "heartbeat carrying bmc_account is accepted")
-expect(isTRUE(hb4$data$bmc_account_stored),
-       "the reply acknowledges the stored account (send-until-acked)")
+expect(identical(hb4$data$bmc_account_stored, "acct-hb1-a"),
+       "the reply echoes the stored account_id (credential-bound ack)")
 stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
 rec <- stored$node_credentials$`rhel-prod-a`
 expect(identical(rec$username, "cops") &&
        identical(rec$password, "gen-secret-a") &&
+       identical(rec$account_id, "acct-hb1-a") &&
        identical(rec$source, "agent_provisioned"),
        "bmc_account lands as a direct per-node credential record")
+# Steady-state beats still report the stored id so a wiped store
+# re-arms the agent's reporting ("" = absent).
+hb_ss <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a", version = "1.0.1"))
+expect(identical(hb_ss$data$bmc_account_stored, "acct-hb1-a"),
+       "steady-state beats echo the stored account_id")
+# A beat carrying a DIFFERENT credential overwrites the record — the
+# reply then echoes the new id, never the stale one.
+hb_rot <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a",
+  bmc_account = list(username = "cops", password = "gen-secret-b",
+                     account_id = "acct-hb1-b")))
+expect(identical(hb_rot$data$bmc_account_stored, "acct-hb1-b"),
+       "a rotated credential's ack echoes the new account_id")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(stored$node_credentials$`rhel-prod-a`$password,
+                 "gen-secret-b"), "rotation replaced the stored secret")
 # The store key is the enrolled asset's canonical hostname — a forged
 # payload hostname cannot rewrite another node's credential record.
 hb_spoof <- cops_agent_heartbeat(list(
   agent_id = "agent-hb1", hostname = "victim-node",
-  bmc_account = list(username = "cops", password = "attacker-secret")))
+  bmc_account = list(username = "cops", password = "attacker-secret",
+                     account_id = "acct-hb1-c")))
 expect(isTRUE(hb_spoof$ok), "spoofed-hostname beat still merges")
 stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
 expect(is.null(stored$node_credentials$`victim-node`),
        "a forged hostname never keys the credential store")
+# NA-canonical fall-through: a pre-migration row can hold
+# canonical_hostname=NA with os_hostname set — the store key must fall
+# through to os_hostname, never the self-reported payload field.
+cops_registry_upsert_asset(list(asset_id = "node-hb9",
+                                agent_id = "agent-hb9",
+                                os_hostname = "os-real-9",
+                                status = "registered"))
+hb9 <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb9", hostname = "claimed-name-9",
+  bmc_account = list(username = "cops", password = "pw-9",
+                     account_id = "acct-9")))
+expect(isTRUE(hb9$ok), "NA-canonical beat still merges")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(stored$node_credentials$`os-real-9`$password, "pw-9"),
+       "NA canonical falls through to os_hostname for the store key")
+expect(is.null(stored$node_credentials$`claimed-name-9`),
+       "the claimed name never keys the credential store")
 # An unsafe account payload is refused by the store but never rejects the
 # heartbeat itself.
 hb5 <- cops_agent_heartbeat(list(

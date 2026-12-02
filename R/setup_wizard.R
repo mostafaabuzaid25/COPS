@@ -580,7 +580,13 @@ cops_setup_review <- function(setup_token = "") {
   }
   bmc <- tryCatch(cops_bmc_creds_list("setup", setup_token = setup_token),
                   error = function(e) NULL)
-  n_bmc <- if (isTRUE(bmc$ok)) length(bmc$data$profiles %||% list()) else 0L
+  # Provisioned per-node accounts are the BMC credential count now;
+  # profiles and legacy bindings only describe the retiring scheme.
+  n_bmc <- if (isTRUE(bmc$ok))
+    length(bmc$data$accounts %||% list()) +
+      length(bmc$data$legacy_bindings %||% list()) +
+      length(bmc$data$profiles %||% list())
+  else 0L
   clusters <- tryCatch(cops_load_clusters(), error = function(e) NULL)
   cl_names <- vapply(clusters$clusters %||% list(), function(c)
     cops_or_dash(c$name, ""), character(1))
@@ -1142,7 +1148,7 @@ cops_setup_wizard_server <- function(input, output, session,
         cops_kv("SNMP credentials",
           if (length(rv$snmp_refs)) paste(rv$snmp_refs, collapse = ", ")
           else "none stored"),
-        cops_kv("BMC profiles", sprintf("%d stored", rv$bmc_profiles)),
+        cops_kv("BMC credentials", sprintf("%d stored", rv$bmc_profiles)),
         cops_kv("Slurm clusters",
           if (length(rv$clusters)) paste(rv$clusters, collapse = ", ")
           else "none"),

@@ -421,17 +421,19 @@ def post_heartbeat(cfg, identity_fn, health_fn, server=None, pin=True):
         reply = json.loads(raw) if raw.strip() else {}
     except Exception:
         return {}
-    # bmc_account acknowledgment — send-until-acked.  The flag rides the
+    # bmc_account acknowledgment — send-until-acked.  The value rides the
     # reply's data envelope (edge fast path and R fallback both set it):
-    # True stops re-sending; False clears the flag so a wiped store
-    # self-heals on the next beat.
+    # it is the STORE's copy of the credential's account_id ("" = absent;
+    # a legacy boolean True coerces to "stored").  sync_reported only
+    # marks the record reported when the id matches the credential the
+    # agent holds — a stale ack can never forge a rotation's receipt.
     if isinstance(reply, dict):
         data = reply.get("data") or {}
         stored = data.get("bmc_account_stored",
                           reply.get("bmc_account_stored"))
         if stored is not None:
             try:
-                bmc_provision.sync_reported(cfg, bool(stored))
+                bmc_provision.sync_reported(cfg, stored)
             except Exception:
                 pass
     return reply

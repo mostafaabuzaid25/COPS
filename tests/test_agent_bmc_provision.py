@@ -28,12 +28,14 @@ class _Cfg(object):
         self.state_dir = state_dir
 
 
-def _checkout(username="", enable="No", password=None):
+def _checkout(username="", enable="No", password=None, priv=None):
     lines = ["Section User2"]
     lines.append("\tUsername\t\t%s" % username)
     lines.append("\tEnable_User\t\t%s" % enable)
     if password is not None:
         lines.append("\tPassword\t\t%s" % password)
+    if priv is not None:
+        lines.append("\tLan_Privilege_Limit\t%s" % priv)
     lines.append("EndSection")
     return "\n".join(lines)
 
@@ -164,16 +166,57 @@ class BmcProvisionTest(unittest.TestCase):
         self.assertIsNone(bmc_provision.provision(self.cfg))
         self.assertFalse(os.path.exists(self.state))
 
+    def test_masked_password_echo_is_not_a_failure(self):
+        # Firmware that blanks/masks Password in checkout must still
+        # verify — only a different PLAINTEXT echo means failure.
+        for masked in ("", "*****", "********"):
+            self.checkout = {}
+            real = self._fake_run
+            def run_masked(argv, timeout=0, _m=masked, **kw):
+                if "--commit" in argv:
+                    rc, out, err = real(argv, timeout, **kw)
+                    self.checkout = {"User2": _checkout(
+                        "cops", "Yes", _m if _m else None)}
+                    return rc, out, err
+                return real(argv, timeout, **kw)
+            bmc_provision.run.side_effect = run_masked
+            rec = bmc_provision.provision(self.cfg)
+            self.assertIsNotNone(rec, "masked echo %r rejected" % masked)
+            os.unlink(self.state)
+
+    def test_plaintext_password_mismatch_is_a_failure(self):
+        self.checkout = {}
+        real = self._fake_run
+        def run_bad(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = real(argv, timeout, **kw)
+                self.checkout = {"User2": _checkout(
+                    "cops", "Yes", "DIFFERENT-pw")}
+                return rc, out, err
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_bad
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+
     def test_pending_and_reported_flag_roundtrip(self):
         with open(self.state, "w", encoding="utf-8") as fh:
             json.dump({"username": "cops", "password": "abc123",
-                       "reported": False}, fh)
+                       "account_id": "id-abc", "reported": False}, fh)
+        self.assertIsNotNone(bmc_provision.pending_account(self.cfg))
+        # Credential-bound ack: matching account_id marks reported.
+        bmc_provision.sync_reported(self.cfg, "id-abc")
+        self.assertIsNone(bmc_provision.pending_account(self.cfg))
+        # A stale/different id must NOT mark this credential reported:
+        # the rotation-race can never forge a receipt.
+        with open(self.state, "w", encoding="utf-8") as fh:
+            json.dump({"username": "cops", "password": "NEWpw",
+                       "account_id": "id-new", "reported": False}, fh)
+        bmc_provision.sync_reported(self.cfg, "id-abc")
+        self.assertIsNotNone(bmc_provision.pending_account(self.cfg))
+        # Wiped-store signal ("") re-arms; legacy True still acks.
+        bmc_provision.sync_reported(self.cfg, "")
         self.assertIsNotNone(bmc_provision.pending_account(self.cfg))
         bmc_provision.sync_reported(self.cfg, True)
         self.assertIsNone(bmc_provision.pending_account(self.cfg))
-        # Wiped-store signal re-arms reporting.
-        bmc_provision.sync_reported(self.cfg, False)
-        self.assertIsNotNone(bmc_provision.pending_account(self.cfg))
         self.assertEqual(stat.S_IMODE(os.stat(self.state).st_mode), 0o600)
 
     def test_has_account_gates_restart(self):
@@ -188,6 +231,32 @@ class BmcProvisionTest(unittest.TestCase):
         with open(self.state, "w", encoding="utf-8") as fh:
             fh.write("{not json")
         self.assertFalse(bmc_provision.has_account(self.cfg))
+
+    def test_nonzero_commit_rc_is_a_failure(self):
+        self.checkout = {}
+        real = self._fake_run
+        def run_rc(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                real(argv, timeout, **kw)
+                return 1, "", "error: key not supported"
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_rc
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+
+    def test_non_admin_privilege_echo_is_a_failure(self):
+        # A committed-but-Operator user would authenticate yet fail OOB
+        # ops — the verify must catch it when the firmware echoes priv.
+        self.checkout = {}
+        real = self._fake_run
+        def run_op(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = real(argv, timeout, **kw)
+                self.checkout = {"User2": _checkout(
+                    "cops", "Yes", priv="Operator")}
+                return rc, out, err
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_op
+        self.assertIsNone(bmc_provision.provision(self.cfg))
 
     def test_pending_none_without_state_file(self):
         self.assertIsNone(bmc_provision.pending_account(self.cfg))

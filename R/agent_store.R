@@ -1180,33 +1180,54 @@ cops_agent_heartbeat <- function(payload) {
   # hostname claim another node's credential record.  Storage failure
   # must never reject the beat.
   bmc_cred_host <- tolower(cops_or_dash(
-    cops_registry_str((prev %||% list())$canonical_hostname %||%
-                      (prev %||% list())$os_hostname),
-    cops_or_dash(payload$hostname, "")))
-  bmc_account_stored <- FALSE
+    cops_registry_str((prev %||% list())$canonical_hostname), ""))
+  if (!nzchar(bmc_cred_host))
+    bmc_cred_host <- tolower(cops_or_dash(
+      cops_registry_str((prev %||% list())$os_hostname), ""))
+  if (!nzchar(bmc_cred_host))
+    bmc_cred_host <- tolower(cops_or_dash(payload$hostname, ""))
+  bmc_account_stored <- ""
   if (exists("cops_bmc_creds_store_agent", mode = "function") &&
       nzchar(bmc_cred_host)) {
+    # Attempt the store when the beat carries the account; the flag is
+    # ALWAYS the stored record's account_id ("" when absent) — the agent
+    # only stops re-sending when the credential it holds is the one that
+    # landed, so an ack can't be forged for a different password and a
+    # wiped store re-arms reporting.  Storage failure must never reject
+    # the beat.
     if (is.list(payload$bmc_account)) {
-      bmc_account_stored <- tryCatch(
-        isTRUE(cops_bmc_creds_store_agent(bmc_cred_host,
-                                          payload$bmc_account)),
-        error = function(e) {
-          cops_swallow_log("bmc_account store", e); FALSE
-        })
-    } else {
-      # Steady-state beats omit the account — the flag still reports the
-      # record's presence so a wiped store turns the agent's reporting
-      # back on.
-      bmc_account_stored <- tryCatch({
-        p <- cops_bmc_creds_path()
-        rec <- if (nzchar(cops_or_dash(p, "")) && file.exists(p)) {
-          cfg <- tryCatch(jsonlite::fromJSON(p, simplifyVector = FALSE),
-                          error = function(e) NULL)
-          (cfg$node_credentials %||% list())[[bmc_cred_host]]
-        }
-        is.list(rec) && nzchar(as.character(rec$password %||% ""))
-      }, error = function(e) FALSE)
+      # First-beat guard: with no enrolled row the key is the CLAIMED
+      # hostname — a not-yet-enrolled agent must not overwrite a record
+      # already provisioned under that name by a different asset.  An
+      # unclaimed name still bootstraps normally; a refused write echoes
+      # the existing record's id, so the claim stays unacked (resend)
+      # until enrollment gives the beat an enrolled key.
+      allow_store <- TRUE
+      if (is.null(prev)) {
+        existing <- tryCatch({
+          p <- cops_bmc_creds_path()
+          if (nzchar(cops_or_dash(p, "")) && file.exists(p)) {
+            cfg <- tryCatch(jsonlite::fromJSON(p, simplifyVector = FALSE),
+                            error = function(e) NULL)
+            (cfg$node_credentials %||% list())[[bmc_cred_host]]
+          }
+        }, error = function(e) NULL)
+        allow_store <- !is.list(existing)
+      }
+      if (allow_store)
+        tryCatch(cops_bmc_creds_store_agent(bmc_cred_host,
+                                          payload$bmc_account),
+                 error = function(e) cops_swallow_log("bmc_account store", e))
     }
+    bmc_account_stored <- tryCatch({
+      p <- cops_bmc_creds_path()
+      rec <- if (nzchar(cops_or_dash(p, "")) && file.exists(p)) {
+        cfg <- tryCatch(jsonlite::fromJSON(p, simplifyVector = FALSE),
+                        error = function(e) NULL)
+        (cfg$node_credentials %||% list())[[bmc_cred_host]]
+      }
+      if (is.list(rec)) cops_or_dash(rec$account_id, "") else ""
+    }, error = function(e) "")
   }
 
   desired <- NULL

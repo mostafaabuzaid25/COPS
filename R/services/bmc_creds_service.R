@@ -204,6 +204,11 @@ cops_bmc_creds_store_agent <- function(hostname, account,
   cur <- store$node_credentials[[host]]
   want <- list(username = user, password = pass,
                source = "agent_provisioned",
+               # Credential-bound ack token — echoed verbatim to the
+               # store and returned in bmc_account_stored so the agent
+               # only stops re-sending when the record holding THIS
+               # secret is the one that landed.
+               account_id = as.character(account$account_id %||% ""),
                slot = suppressWarnings(as.integer(account$slot %||% NA)),
                channel = suppressWarnings(as.integer(account$channel %||% NA)),
                provisioned_at = as.character(account$provisioned_at %||% ""),
@@ -217,8 +222,13 @@ cops_bmc_creds_store_agent <- function(hostname, account,
   if (is.list(cur) && is.null(want$superseded_profile) &&
       nzchar(cops_or_dash(cur$superseded_profile, "")))
     want$superseded_profile <- as.character(cur$superseded_profile)
+  # Dedup covers account_id too: a record stored before the field
+  # existed (id "") is rewritten so the ack token lands — otherwise the
+  # agent would keep re-sending on every beat forever.
   if (is.list(cur) && identical(cur$username, want$username) &&
-      identical(cur$password, want$password)) return(TRUE)
+      identical(cur$password, want$password) &&
+      identical(cops_or_dash(cur$account_id, ""),
+                cops_or_dash(want$account_id, ""))) return(TRUE)
   store$node_credentials[[host]] <- want
   ok <- isTRUE(.cops_bmc_creds_write(store, path)$ok)
   if (ok && exists("cops_audit_log", mode = "function")) {
