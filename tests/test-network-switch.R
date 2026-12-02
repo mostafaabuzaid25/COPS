@@ -23,10 +23,10 @@ expect_equal <- function(actual, expected, message) {
 
 mk_iface <- function(host, ifname, lldp = NULL, ib = NULL, state = "up",
                      speed = 25000, zone = "HPC / Fabric", rack = "KH01",
-                     cluster = "HPCC") {
+                     cluster = "HPCC", neighbor_macs = character(0)) {
   list(hostname = host, interface = ifname, mac = "aa:bb:cc:00:00:01",
        state = state, speed = speed, classification = zone,
-       rack = rack, cluster = cluster,
+       rack = rack, cluster = cluster, neighbor_macs = neighbor_macs,
        raw = list(lldp = lldp, ib = ib))
 }
 
@@ -44,7 +44,13 @@ fabric_model <- list(interfaces = list(
          port_id = "swp7"))),
   mk_iface("comp103", "ib0", ib = list(peer_switch = "hpcc-msn2201-05",
                                        peer_port = "3")),
-  mk_iface("comp104", "eno1"),  # no peer evidence at all
+  mk_iface("comp104", "eno1",  # no peer evidence — gains arp_gateway edge
+           neighbor_macs = c("4c:d9:8f:11:22:33", "b0:26:28:44:55:66")),
+  mk_iface("comp106", "eth0",  # arp mac matching lldp-claimed switch
+           lldp = list(list(local_if = "eth0",
+                            remote_system = "hpcc-leaf-22",
+                            port_id = "swp14")),
+           neighbor_macs = "4c:d9:8f:11:22:33"),
   mk_iface("comp105", "ens1f0", lldp = list(
     list(local_if = "ens1f0", remote_system = "", port_id = "swp9")))  # blank sysName
 ))
@@ -75,22 +81,22 @@ expect_equal(cops_switch_normalize(NULL), "", "normalize NULL")
 
 f <- cops_switch_fabric(fabric_model, assets)
 
-expect_equal(length(f$edges), 4L, "edge count: 3 lldp + 1 ib, blank-sysName dropped")
+expect_equal(length(f$edges), 5L, "edge count: 4 lldp + 1 ib, blank-sysName dropped")
 expect_equal(length(f$switches), 3L, "switch count: leaf22, leaf23, msn2201_05")
-expect(f$stats$verified_links == 4L, "stats verified_links")
-expect(f$stats$verified_hosts == 3L, "stats verified_hosts (comp101/102/103)")
-expect(f$stats$interfaces == 6L, "stats interfaces total")
-expect(f$stats$coverage_pct > 60 && f$stats$coverage_pct < 70,
+expect(f$stats$verified_links == 5L, "stats verified_links")
+expect(f$stats$verified_hosts == 4L, "stats verified_hosts (comp101/102/103/106)")
+expect(f$stats$interfaces == 7L, "stats interfaces total")
+expect(f$stats$coverage_pct > 60 && f$stats$coverage_pct < 80,
        paste0("coverage_pct sane, got ", f$stats$coverage_pct))
 
 # FQDN/hyphen/underscore must converge: hpcc-leaf-22.case.edu + hpcc-leaf-22
 # resolve to ONE switch keyed hpcc_leaf_22 with two ports and two hosts.
 sw22 <- f$switches[["hpcc_leaf_22"]]
 expect(!is.null(sw22), "hpcc_leaf_22 switch missing")
-expect(sw22$n_links == 2L, "leaf22 link count")
-expect(length(sw22$hosts) == 2L, "leaf22 serves comp101+comp102")
+expect(sw22$n_links == 3L, "leaf22 link count")
+expect(length(sw22$hosts) == 3L, "leaf22 serves comp101+comp102+comp106")
 expect_equal(sort(vapply(sw22$ports, function(p) p$port, character(1))),
-             c("swp12", "swp13"), "leaf22 ports")
+             c("swp12", "swp13", "swp14"), "leaf22 ports")
 
 # IB peer becomes an edge with ib_sm evidence
 ib_edge <- Filter(function(e) e$evidence == "ib_sm", f$edges)
@@ -140,7 +146,7 @@ ok_xy <- all(vapply(lay$edges, function(ex)
   all(is.finite(c(ex$x1, ex$y1, ex$x2, ex$y2))), logical(1)))
 expect(ok_xy, "edge endpoints finite")
 expect_equal(length(lay$switches), 3L, "switch nodes positioned")
-expect_equal(length(lay$hosts), 3L, "host nodes positioned")
+expect_equal(length(lay$hosts), 4L, "host nodes positioned")
 # Switches sit on the top tier, hosts below.
 sw_ys <- vapply(lay$switches, function(p) p$y, numeric(1))
 host_ys <- vapply(lay$hosts, function(p) p$y, numeric(1))
@@ -206,6 +212,7 @@ dir.create(fdb_dir, showWarnings = FALSE, recursive = TRUE)
 jsonlite::write_json(list(
   asset_id = "hpcc_leaf_22", hostname = "hpcc_leaf_22",
   sysname = "hpcc-leaf-22", ok = TRUE, error = "", latency_ms = 12,
+  bridge_mac = "4C:D9:8F:11:22:33",
   entries = list(
     list(mac = "aa:bb:cc:00:00:01", bridge_port = "9",
          if_index = "1001", if_name = "swp12", vlan = "177"),  # comp101 — lldp also claims
@@ -239,5 +246,53 @@ ff2 <- cops_switch_fabric(fabric_model, assets,
 expect_equal(ff2$stats$fdb_sources, 0L, "missing fdb dir -> zero sources")
 expect_equal(ff2$stats$verified_links, f$stats$verified_links,
              "missing fdb dir changes nothing else")
+
+# --- ARP-neighbor gateway edges ------------------------------------------------
+# comp104 resolves hpcc_leaf_22's bridge MAC on the wire -> arp_gateway edge;
+# comp106's same MAC is already an lldp edge to that switch -> corroborated.
+bmac <- get("4cd98f112233", envir = fdb$bridge_macs)
+expect_equal(bmac, "hpcc-leaf-22", "bridge_mac indexed to switch name")
+arp104 <- Filter(function(e) e$host == "comp104", ff$edges)
+expect_equal(length(arp104), 1L, "comp104 gains one arp edge")
+expect_equal(arp104[[1]]$evidence, "arp_gateway", "arp edge evidence kind")
+expect_equal(arp104[[1]]$switch_port, "", "arp edge carries no port")
+arp106 <- Filter(function(e) e$host == "comp106", ff$edges)
+expect_equal(length(arp106), 1L, "comp106 deduped to the lldp edge")
+expect_equal(arp106[[1]]$evidence, "lldp", "lldp evidence kept over arp")
+expect(ff$stats$arp_links >= 1L, "arp link counted in stats")
+# no fdb dir -> no bridge macs known -> no arp edges
+expect_equal(ff2$stats$arp_links, 0L, "no bridge index -> no arp edges")
+
+# --- lldpad TLV parser ----------------------------------------------------------
+
+lldpad_fixture <- paste(
+  "=== ens1f0 ===",
+  "Chassis ID TLV",
+  "\tMAC: 4c:d9:8f:11:22:33",
+  "Port ID TLV",
+  "\tLocal: swp12",
+  "System Name TLV",
+  "\thpcc-leaf-22.case.edu",
+  "Port Description TLV",
+  "\tuplink comp101",
+  "=== ens1f1 ===",
+  "Chassis ID TLV",
+  "\tMAC: b0:26:28:44:55:66",
+  "Port ID TLV",
+  "\tIfname: swp9",
+  "System Name TLV",
+  "\thpcc-leaf-23",
+  sep = "\n")
+lp <- cops_parse_net_lldpad(lldpad_fixture)
+expect_equal(length(lp), 2L, "lldpad fixture yields two interfaces")
+expect_equal(names(lp)[1], "ens1f0", "lldpad keyed by local ifname")
+expect_equal(lp$ens1f0[[1]]$remote_system, "hpcc-leaf-22.case.edu",
+             "lldpad sysname parsed")
+expect_equal(lp$ens1f0[[1]]$port_id, "swp12", "lldpad port id parsed")
+expect_equal(lp$ens1f1[[1]]$remote_system, "hpcc-leaf-23",
+             "second interface sysname")
+expect_equal(lp$ens1f1[[1]]$port_id, "swp9", "Ifname port id parsed")
+empty_lp <- cops_parse_net_lldpad("")
+expect_equal(length(empty_lp), 0L, "empty lldpad section -> no records")
 
 cat("network switch fabric tests: OK\n")

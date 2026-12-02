@@ -68,7 +68,8 @@ cops_switch_mac_norm <- function(x) {
 #' @param interfaces model$interfaces rows (mac + host/interface identity)
 #' @return list(edges = [...], unresolved_macs = n, sources = n)
 cops_switch_fdb_edges <- function(fdb_dir, interfaces) {
-  out <- list(edges = list(), unresolved_macs = 0L, sources = 0L)
+  out <- list(edges = list(), unresolved_macs = 0L, sources = 0L,
+              bridge_macs = new.env(parent = emptyenv()))
   if (is.null(fdb_dir) || !length(fdb_dir) ||
       !dir.exists(fdb_dir) || !length(interfaces)) return(out)
 
@@ -91,10 +92,17 @@ cops_switch_fdb_edges <- function(fdb_dir, interfaces) {
                     error = function(e) NULL)
     rec_ok <- isTRUE(rec$ok) ||
       identical(isTRUE(as.logical(cops_switch_sw_or(rec$ok))), TRUE)
-    if (!is.list(rec) || !rec_ok || !length(rec$entries)) next
-    out$sources <- out$sources + 1L
+    if (!is.list(rec) || !rec_ok) next
     sw_name <- cops_or_dash(rec$sysname, cops_or_dash(rec$hostname,
                           cops_or_dash(rec$asset_id, "")))
+    # The switch's own bridge MAC indexes ARP-neighbor resolution — kept
+    # even when the FDB table itself is empty.
+    bmk <- cops_switch_mac_norm(rec$bridge_mac)
+    if (nchar(bmk) == 12L && nzchar(sw_name) &&
+        !exists(bmk, envir = out$bridge_macs, inherits = FALSE))
+      assign(bmk, sw_name, envir = out$bridge_macs)
+    if (!length(rec$entries)) next
+    out$sources <- out$sources + 1L
     if (!nzchar(sw_name)) next
     for (entry in rec$entries) {
       if (!is.list(entry)) next
@@ -131,7 +139,8 @@ cops_switch_fabric <- function(model, assets = NULL, fdb_dir = NULL) {
                              verified_hosts = 0L, switches = 0L,
                              inventory_matched = 0L, inventory_only = 0L,
                              fdb_sources = 0L, fdb_corroborated = 0L,
-                             fdb_unresolved = 0L, coverage_pct = 0))
+                             fdb_unresolved = 0L, arp_links = 0L,
+                             coverage_pct = 0))
   if (is.null(model) || !is.list(model$interfaces)) return(empty)
   empty$stats$interfaces <- length(model$interfaces)
 
@@ -208,6 +217,35 @@ cops_switch_fabric <- function(model, assets = NULL, fdb_dir = NULL) {
     }
     edges[[length(edges) + 1L]] <- e
     add_sw(e)
+    assign(paste(e$switch_key, e$host, e$interface), TRUE, envir = have)
+  }
+
+  # ARP-neighbor edges: the host resolved a known switch's bridge MAC on
+  # the wire — verified switch identity, unknown port.  Weakest evidence
+  # tier (STALE entries linger); edges carry it explicitly.
+  arp_links <- 0L
+  for (iface in model$interfaces) {
+    if (is.null(iface)) next
+    nmacs <- if (is.character(iface$neighbor_macs)) iface$neighbor_macs
+      else character(0)
+    if (!length(nmacs)) next
+    for (nm in nmacs) {
+      mk <- cops_switch_mac_norm(nm)
+      sw_name <- if (exists(mk, envir = fdb$bridge_macs, inherits = FALSE))
+        get(mk, envir = fdb$bridge_macs) else NULL
+      if (is.null(sw_name)) next
+      edge <- cops_switch_edge(iface, list(), sw_name, "", "arp_gateway")
+      key <- paste(edge$switch_key, edge$host, edge$interface)
+      if (exists(key, envir = have, inherits = FALSE)) {
+        corroborated <- corroborated + 1L
+        next
+      }
+      edges[[length(edges) + 1L]] <- edge
+      add_sw(edge)
+      assign(key, TRUE, envir = have)
+      arp_links <- arp_links + 1L
+      break  # one gateway edge per interface is enough — same identity
+    }
   }
 
   switches <- lapply(ls(sw_map), function(k) {
@@ -248,6 +286,7 @@ cops_switch_fabric <- function(model, assets = NULL, fdb_dir = NULL) {
   stats$fdb_sources <- fdb$sources
   stats$fdb_corroborated <- corroborated
   stats$fdb_unresolved <- fdb$unresolved_macs
+  stats$arp_links <- arp_links
   stats$coverage_pct <- if (stats$interfaces > 0L)
     round(100 * stats$verified_links / stats$interfaces, 1) else 0
 
@@ -435,6 +474,7 @@ cops_switch_fabric_svg <- function(fabric, layout) {
     ev_cls <- switch(e$evidence,
                      ib_sm = "cops-sw-edge-ib",
                      snmp_fdb = "cops-sw-edge-fdb",
+                     arp_gateway = "cops-sw-edge-arp",
                      "cops-sw-edge-lldp")
     cls <- paste("cops-sw-edge", ev_cls,
                  if (down) "cops-sw-edge-down" else "")

@@ -102,6 +102,7 @@ for (i in seq_len(nrow(targets))) {
     asset_id = id,
     hostname = cops_or_dash(asset$hostname, id),
     sysname = res$sysname,
+    bridge_mac = res$bridge_mac %||% "",
     ok = isTRUE(res$ok),
     error = cops_or_dash(res$error, ""),
     latency_ms = res$latency_ms %||% 0L,

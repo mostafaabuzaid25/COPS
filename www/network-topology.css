@@ -1907,3 +1907,4 @@
 .cops-sw-inv-meta { font-size: 0.78rem; color: var(--cops-ds-text-dim); margin-top: 2px; }
 .cops-sw-inv-state { font-size: 0.72rem; color: var(--cops-ds-text-dim); margin-top: 6px; letter-spacing: 0.04em; }
 .cops-sw-edge-fdb line { stroke-dasharray: 2 2; }
+.cops-sw-edge-arp line { stroke-dasharray: 1 4; opacity: .6; }

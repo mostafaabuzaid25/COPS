@@ -295,6 +295,19 @@ cops_node_interfaces <- function(node) {
                                  paste0("port ", cops_net_or(ib$peer_port, ""))))
     }
 
+    # ARP neighbors on this interface (___NET_NEIGH___): MACs the host
+    # actually resolved on the wire — first-hop switch identity when the
+    # neighbor is a known switch bridge MAC.  Weaker than LLDP/FDB (no
+    # port, and STALE entries linger) — kept as its own evidence kind.
+    neigh <- if (is.list(node$network) && is.list(node$network$neighbors))
+      node$network$neighbors else list()
+    neighbor_macs <- unique(vapply(neigh, function(nb) {
+      if (!is.list(nb) || !identical(cops_net_or(nb$dev, ""), nic$name)) return("")
+      mac <- tolower(trimws(cops_net_or(nb$lladdr, "")))
+      if (identical(cops_net_or(nb$state, ""), "FAILED")) "" else mac
+    }, character(1)))
+    neighbor_macs <- neighbor_macs[nzchar(neighbor_macs)]
+
     out[[length(out) + 1L]] <- list(
       hostname = hostname,
       cluster = cluster,
@@ -329,6 +342,7 @@ cops_node_interfaces <- function(node) {
       ib = ib_summary,
       ib_guid = cops_net_or(ib$guid, ""),
       ib_lid = cops_net_or(ib$lid, ""),
+      neighbor_macs = neighbor_macs,
       ib_state = cops_net_or(ib$state, ""),
       ib_rate = cops_net_or(ib$rate, ""),
       raw = nic

@@ -2445,6 +2445,54 @@ cops_parse_net_lldp <- function(txt) {
   out
 }
 
+# Parse the `___NET_LLDPAD___` section — `lldptool -t -n -i <if> -V <tlv>`
+# TLV dumps emitted when the node runs lldpad instead of lldpd (RHEL ships
+# lldpad via fcoe-utils where lldpd is absent).  Layout: `=== <if> ===`
+# blocks of `<Name> TLV` headers with tab-indented `key: value` pairs.
+# Maps to the same {remote_system, port_id, chassis_id} peer shape
+# cops_parse_net_lldp produces so downstream consumers stay identical.
+cops_parse_net_lldpad <- function(txt) {
+  out <- list()
+  if (!nzchar(txt)) return(out)
+  cur_if <- NULL; tlv <- NULL; tlv_name <- NULL
+  flush_tlv <- function() NULL
+  finalize <- function() {
+    if (is.null(cur_if) || !length(tlv)) return()
+    nbr <- list(local_if = cur_if)
+    chassis <- cops_or_empty(tlv[["Chassis ID"]], "")
+    if (nzchar(chassis)) nbr$chassis_id <- chassis
+    sysname <- cops_or_empty(tlv[["System Name"]], "")
+    if (nzchar(sysname)) nbr$remote_system <- sysname
+    port <- cops_or_empty(tlv[["Port ID"]],
+                          cops_or_empty(tlv[["Port Description"]], ""))
+    if (nzchar(port)) nbr$port_id <- port
+    if (length(nbr) > 1L)
+      out[[cur_if]] <<- c(out[[cur_if]], list(nbr))
+  }
+  for (line in strsplit(txt, "\n", fixed = TRUE)[[1L]]) {
+    m <- regmatches(line, regexec("^=== (.+) ===$", line))[[1L]]
+    if (length(m) == 2L) {
+      finalize(); cur_if <- m[2L]; tlv <- list(); next
+    }
+    h <- regmatches(line, regexec("^(.+?)\\s+TLV\\s*$", line))[[1L]]
+    if (length(h) == 2L) { tlv_name <- h[2L]; next }
+    # value lines: either "\tKey: value" (multi-subtype TLV dump) or a
+    # bare "\tvalue" (single-TLV -V query output).  A bare MAC like
+    # "4c:d9:…" has a colon but no "key " prefix — only split on ": ".
+    if (grepl("^\\s+\\S", line) && !is.null(tlv_name)) {
+      val <- trimws(line)
+      kv <- regmatches(val, regexec("^[A-Za-z]+: (.*)$", val))[[1L]]
+      if (length(kv) == 2L) val <- kv[2L]
+      # keep the most identity-bearing value per TLV (e.g. Chassis ID may
+      # carry several subtypes — first one wins)
+      if (is.null(tlv[[tlv_name]])) tlv[[tlv_name]] <- val
+      next
+    }
+  }
+  finalize()
+  out
+}
+
 # Parse the agent's `___NET_IB___` sysfs dump.  Layout: `=== <ibdev> ===`
 # blocks carrying `node_guid=`, `net=` (netdev names under device/net/),
 # and one `port=` line per port (guid/lid/sm_lid/state/phys_state/rate/
@@ -2553,7 +2601,7 @@ cops_parse_ssh_inventory <- function(txt) {
                     "___NET_ROUTE___", "___NET_LINK_JSON___", "___NET_NEIGH___",
                     "___NET_BRIDGE___", "___NET_BONDING___", "___NET_NMCLI___",
                     "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___", "___NET_LLDP___",
-                    "___NET_IB___",
+                    "___NET_LLDPAD___", "___NET_IB___",
                     "___NET_ETHTOOL___", "___NET_ETHTOOL_STATS___",
                     "___SENSORS___", "___MDSTAT___", "__COPS_DETAIL__")
 
@@ -2575,7 +2623,8 @@ cops_parse_ssh_inventory <- function(txt) {
   net_nmcli <- cops_inv_sub(txt, "___NET_NMCLI___", "___NET_RESOLV___")
   net_resolv <- cops_inv_sub(txt, "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___")
   net_fqdn <- cops_inv_sub(txt, "___NET_HOSTNAME_FQDN___", "___NET_LLDP___")
-  net_lldp <- cops_inv_sub(txt, "___NET_LLDP___", "___NET_IB___")
+  net_lldp <- cops_inv_sub(txt, "___NET_LLDP___", "___NET_LLDPAD___")
+  net_lldpad <- cops_inv_sub(txt, "___NET_LLDPAD___", "___NET_IB___")
   net_ib <- cops_inv_sub(txt, "___NET_IB___", "___NET_ETHTOOL___")
   net_ethtool <- cops_inv_sub(txt, "___NET_ETHTOOL___", "___SENSORS___")
   sensors_txt <- cops_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
@@ -2834,6 +2883,7 @@ cops_parse_ssh_inventory <- function(txt) {
   bridge_info <- cops_parse_net_bridge(net_bridge)
   bonding_info <- cops_parse_net_bonding(net_bonding)
   lldp_info <- cops_parse_net_lldp(net_lldp)
+  lldpad_info <- cops_parse_net_lldpad(net_lldpad)
   ib_info <- cops_parse_net_ib(net_ib)
   resolv <- cops_parse_net_resolv(net_resolv)
   fqdn <- cops_or_empty(net_fqdn, "")
@@ -2892,6 +2942,10 @@ cops_parse_ssh_inventory <- function(txt) {
       nics[[i]]$bond_state <- bond$mii_status
     }
     if (!is.null(lldp_info[[nm]])) nics[[i]]$lldp <- lldp_info[[nm]]
+    # lldpad TLVs fill interfaces lldpd's JSON didn't cover — same peer
+    # record shape, appended rather than merged so provenance stays flat.
+    if (!is.null(lldpad_info[[nm]]))
+      nics[[i]]$lldp <- c(nics[[i]]$lldp %||% list(), lldpad_info[[nm]])
     if (!is.null(ib_info[[nm]])) nics[[i]]$ib <- ib_info[[nm]]
 
     # VLAN ID fallback from interface name (e.g. eno1.177)

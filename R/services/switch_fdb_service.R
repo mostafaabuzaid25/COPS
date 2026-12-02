@@ -25,10 +25,12 @@ COPS_FDB_OID_IFNAME    <- ".1.3.6.1.2.1.31.1.1.1.1"   # ifName
 COPS_FDB_OID_QFDBPORT  <- ".1.3.6.1.2.1.17.7.1.2.2.1.2" # dot1qTpFdbPort
 COPS_FDB_OID_DFDBPORT  <- ".1.3.6.1.2.1.17.4.3.1.2"   # dot1dTpFdbPort (fallback)
 COPS_FDB_OID_DFDBADDR  <- ".1.3.6.1.2.1.17.4.3.1.1"   # dot1dTpFdbAddress (fallback)
+COPS_FDB_OID_BRIDGEMAC <- ".1.3.6.1.2.1.17.1.1.0"     # dot1dBaseBridgeAddress
 
 COPS_FDB_WALK_OIDS <- c(COPS_FDB_OID_SYSNAME, COPS_FDB_OID_BASEPORT,
                         COPS_FDB_OID_IFNAME, COPS_FDB_OID_QFDBPORT,
-                        COPS_FDB_OID_DFDBADDR, COPS_FDB_OID_DFDBPORT)
+                        COPS_FDB_OID_DFDBADDR, COPS_FDB_OID_DFDBPORT,
+                        COPS_FDB_OID_BRIDGEMAC)
 
 cops_fdb_suffix <- function(full_oid, base) {
   if (!startsWith(full_oid, base)) return("")
@@ -54,12 +56,20 @@ cops_fdb_vlan_from_suffix <- function(suffix) {
 
 #' Parse a bulkwalk result into FDB entries.
 #' values: named list {full_oid -> value} as returned by cops_snmp_exec.
-#' Returns list(entries=[{mac,bridge_port,if_index,if_name,vlan}], sysname).
+#' Returns list(entries=[{mac,bridge_port,if_index,if_name,vlan}],
+#'              sysname, bridge_mac).
 cops_switch_fdb_parse <- function(values) {
   if (!is.list(values) || !length(values))
-    return(list(entries = list(), sysname = ""))
+    return(list(entries = list(), sysname = "", bridge_mac = ""))
 
   sysname <- cops_or_dash(values[[COPS_FDB_OID_SYSNAME]], "")
+  bridge_raw <- cops_or_dash(values[[COPS_FDB_OID_BRIDGEMAC]], "")
+  # normalize "0xAABBCCDDEEFF" / "aa:bb:.." / "aa bb" to colon form
+  bm <- tolower(gsub("[^0-9a-f]", "", bridge_raw))
+  bridge_mac <- if (nchar(bm) == 12L)
+    paste0(substr(bm, 1, 2), ":", substr(bm, 3, 4), ":", substr(bm, 5, 6),
+           ":", substr(bm, 7, 8), ":", substr(bm, 9, 10), ":",
+           substr(bm, 11, 12)) else ""
 
   # bridge port -> ifIndex; ifIndex -> ifName
   bp2if <- list()
@@ -129,7 +139,7 @@ cops_switch_fdb_parse <- function(values) {
     }
   }
 
-  list(entries = entries, sysname = sysname)
+  list(entries = entries, sysname = sysname, bridge_mac = bridge_mac)
 }
 
 #' Collect the FDB of one enrolled SNMP asset.  Returns
@@ -153,5 +163,6 @@ cops_switch_fdb_collect <- function(asset, cred = NULL,
 
   parsed <- cops_switch_fdb_parse(res$values)
   list(ok = TRUE, entries = parsed$entries, sysname = parsed$sysname,
+       bridge_mac = parsed$bridge_mac,
        latency_ms = res$latency_ms, error = "")
 }
