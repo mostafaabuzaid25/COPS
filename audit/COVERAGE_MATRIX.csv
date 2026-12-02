@@ -1,0 +1,10 @@
+module,files,status,findings,remediation,test_evidence
+module,files,status,findings,remediation,test_evidence
+R/collect.R,1,reviewed,F1,F5,F1=10a9e81f deployed,test-collection OK + prod-verified
+R/network_switch.R+services/switch_fdb_service.R,2,reviewed,F4,agent-rollout+snmp-enroll deps,test-network-switch OK
+R/identity/identity_registry.R+rack_config.R,2,reviewed,derive/frame path traced (F1 root),-,test-collection OK
+bin/cops-collect-http,1,reviewed,fail-closed route_state verified,-,prod .missing path exercised
+bin/cops-refresh+cops-switch-fdb-collect,2,reviewed,flock/cycle discipline verified,-,live-verified earlier
+agent/cops_agent/legacy.py,1,reviewed,lldpctl fallback+lldpad emit verified,-,py_compile OK
+app_server.R (partial),1,in-progress,job-ts fix earlier + fabric output verified,-,test-jobs-engine OK
+audit scaffolding,10,reviewed,lint-conformant,-,test-docs OK

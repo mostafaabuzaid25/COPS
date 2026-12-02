@@ -1,0 +1,2 @@
+# Repository inventory (generated)
+
