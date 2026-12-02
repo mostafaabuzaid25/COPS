@@ -1749,6 +1749,18 @@ cops_inventory_servers <- function(df, require_bmc = TRUE) {
   # policy).  Legacy spellings resolve through cops_profile_normalize;
   # infrastructure profiles are never collected as servers.
   managed <- vapply(profile, cops_profile_is_managed, logical(1))
+  # A row bound to a live registry agent is collectable even when its
+  # profile is blank: `auto` (unresolved policy) is blanked from the
+  # frame for display only — that display decision must not starve an
+  # enrolled, heartbeating server of collection.  Infra/rack kinds stay
+  # excluded even if an agent binding somehow attaches to them.
+  if ("agent_asset_id" %in% names(df)) {
+    bound <- !is.na(df$agent_asset_id) & nzchar(df$agent_asset_id)
+    kind <- if ("asset_kind" %in% names(df))
+      tolower(df$asset_kind) else rep("", nrow(df))
+    kind[is.na(kind)] <- ""
+    managed <- managed | (bound & !kind %in% c("infra", "rack"))
+  }
   # The canonical BMC map remains an accepted address source. Requiring the
   # denormalized racks.csv field alone silently removed previously monitored
   # controllers from collection whenever that field was blank or malformed.

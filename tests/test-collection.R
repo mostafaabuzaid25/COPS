@@ -220,6 +220,18 @@ expect_equal(mapped_servers$hostname, c("gpu075", "comp293"),
              "BMC map restores managed nodes missing valid denormalized addresses")
 expect_equal(mapped_servers$bmc_ip, c("192.168.180.84", "192.168.177.194"),
              "collector fans out to canonical BMC map addresses")
+# Agent-bound rows with a display-blanked `auto` profile stay collectable:
+# the sweep must not starve enrolled/heartbeating servers over a display
+# decision (prod: cops/hpc-ww1/lab*t showed NOT COLLECTED with AGENT OK).
+bound_inventory <- data.frame(
+  hostname = c("cops", "ipkvm-kh10-u14", "ghost1"),
+  profile = c("", "", ""),
+  agent_asset_id = c("node-a1", "node-a2", ""),
+  asset_kind = c("server", "infra", "server"),
+  stringsAsFactors = FALSE)
+bound_servers <- cops_inventory_servers(bound_inventory, require_bmc = FALSE)
+expect_equal(bound_servers$hostname, "cops",
+             "agent-bound blank-profile server collected; infra kind + unbound blank excluded")
 expect_equal(cops_slurm_display_state("IDLE+DYNAMIC_NORM"), "IDLE",
              "dynamic registration metadata must not pollute displayed Slurm state")
 os <- cops_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION_ID="8.10"')
