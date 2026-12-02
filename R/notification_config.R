@@ -49,7 +49,8 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     inlet_temp_critical = 40,
     memory_warning      = 85,
     memory_critical     = 95,
-    collection_stale_min = 15
+    collection_stale_min = 15,
+    reachability_min_samples = 2
   ),
   cooldowns = list(
     open = list(seconds = 300, max_immediate = 3),

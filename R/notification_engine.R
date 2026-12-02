@@ -19,9 +19,17 @@ cops_notify_process_snapshot <- function(current, previous = NULL, con = NULL,
   DBI::dbExecute(con, "BEGIN IMMEDIATE")
   committed <- FALSE
   on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE, after = FALSE)
-  events <- c(cops_notify_diff_nodes(current$nodes, previous$nodes, con),
-              cops_notify_diff_infra(current$infrastructure,
-                                     previous$infrastructure, con),
+  reach_prev <- if (is.null(previous$reachability)) list() else previous$reachability
+  node_diff <- cops_notify_diff_nodes(current$nodes, previous$nodes, con, reach_prev)
+  infra_diff <- cops_notify_diff_infra(current$infrastructure,
+                                       previous$infrastructure, con, reach_prev)
+  reach_node <- attr(node_diff, "reach_state")
+  reach_infra <- attr(infra_diff, "reach_state")
+  # If neither diff ran (both inputs empty), carry the checkpointed
+  # streaks forward unchanged rather than wiping them.
+  current$reachability <- if (is.null(reach_node) && is.null(reach_infra))
+    reach_prev else c(reach_node, reach_infra)
+  events <- c(node_diff, infra_diff,
               cops_notify_diff_collection(current, previous, con))
   # SEL is an append-only evidence stream, independent of Slurm transitions.
   # Its checkpoint remembers records that rolled out of the bounded SEL view.
@@ -211,57 +219,87 @@ cops_notify_diff_sel <- function(curr, prev = NULL, state = NULL) {
 # parsing now; this preserves the historical normalized-label contract
 # for external callers without substring matching.
 
-cops_notify_diff_nodes <- function(curr, prev, con) {
+#' Consecutive-bad-sample bookkeeping for reachability diffs. A HIGH
+#' unreachable incident opens only after `reachability_min_samples`
+#' consecutive observed-bad sweeps — a single transient probe failure
+#' must never raise an incident. Observed-good samples reset the streak;
+#' unobserved samples (empty/stale/missing state) carry it forward so a
+#' skipped sweep neither counts as failure nor credits recovery. Streaks
+#' ride the snapshot checkpoint as `current$reachability`.
+cops_notify_reach_min_samples <- function() {
+  v <- suppressWarnings(as.integer(tryCatch(
+    cops_notify_threshold("reachability_min_samples"), error = function(e) NULL)))
+  if (length(v) != 1L || !is.finite(v) || v < 1L) 2L else v
+}
+
+cops_notify_reach_streak <- function(reach_prev, key, bad, good) {
+  prev_bad <- as.integer(reach_prev[[key]]$bad %||% 0L)
+  list(bad = if (bad) prev_bad + 1L else if (good) 0L else prev_bad,
+       prev_bad = prev_bad)
+}
+
+cops_notify_diff_nodes <- function(curr, prev, con, reach_prev = NULL) {
   if (is.null(curr) || length(curr) == 0) return(list())
   prev <- if (is.null(prev)) list() else prev
+  reach_prev <- if (is.null(reach_prev)) list() else reach_prev
+  reach_min <- cops_notify_reach_min_samples()
   prev_by_name <- setNames(prev, vapply(prev, function(n) n$node %||% "", ""))
 
   events <- list()
+  reach_state <- list()
   for (n in curr) {
     nm <- n$node %||% ""
     if (!nzchar(nm)) next
     p <- prev_by_name[[nm]]
 
-    # SSH reachability.
+    # SSH reachability — opens on the streak-threshold crossing, not the
+    # first bad transition; recovery still closes on the first good sample.
     ssh_now <- cops_or_dash(n$ssh$status, "")
     ssh_prev <- if (is.null(p)) "" else cops_or_dash(p$ssh$status, "")
-    if (ssh_now != ssh_prev) {
-      if (ssh_now == "reachable") {
-        rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("SSH", "SSH_UNREACHABLE", nm),
-          paste0(nm, " SSH reachable"), con)
-        if (!is.null(rec)) events <- c(events, list(rec))
-      } else if (ssh_now %in% c("unreachable", "timeout", "failed", "error", "offline") && ssh_prev == "reachable") {
-        ev <- cops_notify_event(
-          event_type = "SSH_UNREACHABLE", category = "SSH", severity = "HIGH", status = "OPEN",
-          summary = paste0(nm, " is SSH unreachable"),
-          details = ssh_now, hostname = nm, cluster = n$cluster, rack = n$rack,
-          current_value = ssh_now,
-          previous_value = ssh_prev, recommendation = "Check SSH reachability and node power."
-        )
-        ev$component <- "ssh"
-        events <- c(events, list(ev))
-      }
+    ssh_bad <- ssh_now %in% c("unreachable", "timeout", "failed", "error", "offline")
+    ssh_good <- identical(ssh_now, "reachable")
+    ssh_key <- paste0("ssh|", nm)
+    ssh_streak <- cops_notify_reach_streak(reach_prev, ssh_key, ssh_bad, ssh_good)
+    reach_state[[ssh_key]] <- list(bad = ssh_streak$bad)
+    if (ssh_good && !identical(ssh_now, ssh_prev)) {
+      rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("SSH", "SSH_UNREACHABLE", nm),
+        paste0(nm, " SSH reachable"), con)
+      if (!is.null(rec)) events <- c(events, list(rec))
+    } else if (ssh_bad && ssh_streak$prev_bad < reach_min && ssh_streak$bad >= reach_min) {
+      ev <- cops_notify_event(
+        event_type = "SSH_UNREACHABLE", category = "SSH", severity = "HIGH", status = "OPEN",
+        summary = paste0(nm, " is SSH unreachable"),
+        details = ssh_now, hostname = nm, cluster = n$cluster, rack = n$rack,
+        current_value = ssh_now,
+        previous_value = ssh_prev, recommendation = "Check SSH reachability and node power."
+      )
+      ev$component <- "ssh"
+      events <- c(events, list(ev))
     }
 
-    # BMC reachability.
+    # BMC reachability — same consecutive-bad gate: one failed
+    # `chassis power status` probe is a transient, not an incident.
     bmc_now <- cops_or_dash(n$bmc$status, "")
     bmc_prev <- if (is.null(p)) "" else cops_or_dash(p$bmc$status, "")
-    if (bmc_now != bmc_prev) {
-      if (bmc_now %in% c("ok","OK")) {
-        rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("BMC", "BMC_UNREACHABLE", nm),
-          paste0(nm, " BMC recovered"), con)
-        if (!is.null(rec)) events <- c(events, list(rec))
-      } else if (tolower(bmc_now) %in% c("unreachable", "timeout", "failed", "error", "offline") && bmc_prev %in% c("ok","OK")) {
-        ev <- cops_notify_event(
-          event_type = "BMC_UNREACHABLE", category = "BMC", severity = "HIGH", status = "OPEN",
-          summary = paste0(nm, " is BMC unreachable"),
-          details = bmc_now, hostname = nm, cluster = n$cluster, rack = n$rack,
-          current_value = bmc_now,
-          previous_value = bmc_prev, recommendation = "Check BMC network and power."
-        )
-        ev$component <- "bmc"
-        events <- c(events, list(ev))
-      }
+    bmc_good <- bmc_now %in% c("ok", "OK")
+    bmc_bad <- tolower(bmc_now) %in% c("unreachable", "timeout", "failed", "error", "offline")
+    bmc_key <- paste0("bmc|", nm)
+    bmc_streak <- cops_notify_reach_streak(reach_prev, bmc_key, bmc_bad, bmc_good)
+    reach_state[[bmc_key]] <- list(bad = bmc_streak$bad)
+    if (bmc_good && !identical(bmc_now, bmc_prev)) {
+      rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("BMC", "BMC_UNREACHABLE", nm),
+        paste0(nm, " BMC recovered"), con)
+      if (!is.null(rec)) events <- c(events, list(rec))
+    } else if (bmc_bad && bmc_streak$prev_bad < reach_min && bmc_streak$bad >= reach_min) {
+      ev <- cops_notify_event(
+        event_type = "BMC_UNREACHABLE", category = "BMC", severity = "HIGH", status = "OPEN",
+        summary = paste0(nm, " is BMC unreachable"),
+        details = bmc_now, hostname = nm, cluster = n$cluster, rack = n$rack,
+        current_value = bmc_now,
+        previous_value = bmc_prev, recommendation = "Check BMC network and power."
+      )
+      ev$component <- "bmc"
+      events <- c(events, list(ev))
     }
 
     # Slurm state — parsed token-wise and classified by policy; a bare
@@ -320,16 +358,20 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
     }
   }
 
+  attr(events, "reach_state") <- reach_state
   events
 }
 
 #' Infrastructure (SNMP) quality transitions — a PDU/switch/UPS moving to
 #' unreachable/unavailable is an event; recovery closes it.  Entries carry
 #' source_type=snmp so the notification record keeps its provenance.
-cops_notify_diff_infra <- function(curr, prev, con) {
+cops_notify_diff_infra <- function(curr, prev, con, reach_prev = NULL) {
   if (is.null(curr) || !length(curr)) return(list())
   prev <- if (is.null(prev)) list() else prev
+  reach_prev <- if (is.null(reach_prev)) list() else reach_prev
+  reach_min <- cops_notify_reach_min_samples()
   events <- list()
+  reach_state <- list()
   for (a in curr) {
     nm <- cops_or_dash(a$asset_id %||% a$hostname, "")
     if (!nzchar(nm)) next
@@ -337,15 +379,18 @@ cops_notify_diff_infra <- function(curr, prev, con) {
     p <- prev[[nm]]
     q_now <- tolower(cops_or_dash(a$quality, "unavailable"))
     q_prev <- if (is.null(p)) "" else tolower(cops_or_dash(p$quality, ""))
-    if (identical(q_now, q_prev)) next
     cls <- toupper(cops_or_dash(a$device_class, "device"))
-    if (q_now %in% c("good")) {
+    snmp_bad <- q_now %in% c("unavailable", "unreachable")
+    snmp_good <- identical(q_now, "good")
+    snmp_key <- paste0("snmp|", nm)
+    snmp_streak <- cops_notify_reach_streak(reach_prev, snmp_key, snmp_bad, snmp_good)
+    reach_state[[snmp_key]] <- list(bad = snmp_streak$bad)
+    if (snmp_good && !identical(q_now, q_prev)) {
       rec <- cops_notify_event_recovery(
         cops_notify_event_fingerprint("SNMP", "SNMP_UNREACHABLE", nm),
         paste0(nm, " SNMP reachable"), con)
       if (!is.null(rec)) events <- c(events, list(rec))
-    } else if (q_now %in% c("unavailable", "unreachable") &&
-               q_prev %in% c("good", "stale")) {
+    } else if (snmp_bad && snmp_streak$prev_bad < reach_min && snmp_streak$bad >= reach_min) {
       ev <- cops_notify_event(
         event_type = "SNMP_UNREACHABLE", category = "SNMP",
         severity = "HIGH", status = "OPEN", source = "snmp",
@@ -377,6 +422,7 @@ cops_notify_diff_infra <- function(curr, prev, con) {
         hostname = nm, current_value = ev_metric)))
     }
   }
+  attr(events, "reach_state") <- reach_state
   events
 }
 

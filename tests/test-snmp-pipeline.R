@@ -130,11 +130,17 @@ check(identical(de$severity, "WARNING"),
 # quality transition good -> unreachable raises SNMP_UNREACHABLE
 bad <- modifyList(snap$infrastructure[["hpcc-pdu-KH06"]],
                   list(quality = "unreachable", events = list()))
+ev2a <- cops_notify_diff_infra(list("hpcc-pdu-KH06" = bad),
+                               snap$infrastructure, con = con)
+k2a <- if (length(ev2a)) vapply(ev2a, function(e) e$event_type, character(1)) else character(0)
+check(!("SNMP_UNREACHABLE" %in% k2a),
+      "single bad sample raises no SNMP_UNREACHABLE incident")
 ev2 <- cops_notify_diff_infra(list("hpcc-pdu-KH06" = bad),
-                              snap$infrastructure, con = con)
+                              snap$infrastructure, con = con,
+                              reach_prev = attr(ev2a, "reach_state"))
 k2 <- vapply(ev2, function(e) e$event_type, character(1))
 check("SNMP_UNREACHABLE" %in% k2,
-      "quality transition to unreachable raises SNMP_UNREACHABLE")
+      "second consecutive bad sample raises SNMP_UNREACHABLE")
 
 # unconfigured assets are never paged as outages
 unconf <- modifyList(snap$infrastructure[["hpcc-pdu-KH06"]],

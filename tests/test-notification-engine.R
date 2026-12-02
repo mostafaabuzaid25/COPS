@@ -125,23 +125,34 @@ main <- function() {
   snap <- function(n) list(generated_at = current_time(), nodes = list(node01 = n))
   cat("snapshot alert, dedupe, recovery, and transaction rollback: ")
   good <- snap(node()); down <- snap(node("unreachable", "timeout"))
+  # One transient bad sample is not an incident — the reachability gate
+  # requires reachability_min_samples consecutive observed-bad sweeps.
   evs <- cops_notify_process_snapshot(down, good, con, dispatch = FALSE)
+  stopifnot(length(evs) == 0L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM events WHERE status='OPEN'")$n == 0L,
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 0L)
+  # Subsequent calls use the persisted checkpoint (NULL) — that is where
+  # the consecutive-bad streaks live.
+  evs <- cops_notify_process_snapshot(down, NULL, con, dispatch = FALSE)
   stopifnot(length(evs) == 2L,
     DBI::dbGetQuery(con, "SELECT count(*) n FROM events WHERE status='OPEN'")$n == 2L,
     DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 4L)
-  cops_notify_process_snapshot(down, good, con, dispatch = FALSE)
+  cops_notify_process_snapshot(down, NULL, con, dispatch = FALSE)
   stopifnot(DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox")$n == 4L)
-  cops_notify_process_snapshot(good, down, con, dispatch = FALSE)
+  cops_notify_process_snapshot(good, NULL, con, dispatch = FALSE)
   recovered <- DBI::dbGetQuery(con, "SELECT status, severity FROM events")
   stopifnot(all(recovered$status == "RECOVERED"), all(recovered$severity == "HIGH"),
     DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox WHERE template='recovery'")$n == 4L)
+  # Prime the streak to one bad sample so the rollback path below still
+  # generates events for the failing queue insert to abort.
+  cops_notify_process_snapshot(down, good, con, dispatch = FALSE)
   before <- DBI::dbGetQuery(con, "SELECT count(*) n FROM events")$n
   checkpoint <- readRDS(COPS_SITE$notify_snapshot)
   # The anti-flood throttle would legitimately suppress this flap; expire the
   # windows so the fixture exercises the transactional rollback path instead.
   DBI::dbExecute(con, "DELETE FROM suppression")
   DBI::dbExecute(con, "CREATE TEMP TRIGGER fail_queue BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
-  stopifnot(fails(cops_notify_process_snapshot(down, good, con, dispatch = FALSE)),
+  stopifnot(fails(cops_notify_process_snapshot(down, NULL, con, dispatch = FALSE)),
     DBI::dbGetQuery(con, "SELECT count(*) n FROM events")$n == before,
     identical(checkpoint, readRDS(COPS_SITE$notify_snapshot)))
   DBI::dbExecute(con, "DROP TRIGGER fail_queue")
