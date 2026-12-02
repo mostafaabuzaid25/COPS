@@ -21,6 +21,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 | Hardware (out-of-band) | `bin/cops-oob-collect` → `CopsFreeIpmiAdapter` → remote IPMI 2.0 LAN | COPS management services → bound BMC endpoints | FreeIPMI (`bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`, `ipmi-dcmi`, `ipmipower`) | `collection/ipmi/<host>.json` w/ `freeipmi_oob` provenance, `state/ipmi.json` |
 | Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
 | Slurm | `<COPS_MGMT>` → agent API → head-node `cops-agent` (HTTPS when enrolled) | locally on Slurm head | SSH head collection deleted | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
+| IB fabric discovery | `bin/cops-ib-collect` → `ibnetdiscover` (infiniband-diags) → IB MAD | host with IB access + reachable Subnet Manager | none — new lane | `collection/ib/fabric.json` + `ib-status.json`; merges per-NIC `ib.peer_switch`/`peer_port` |
 
 ## Deployment boundary
 

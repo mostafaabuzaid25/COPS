@@ -144,6 +144,7 @@ bridge -j link
 bridge -j vlan
 nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,GENERAL.MTU,802-3-ETHERNET.SPEED device show
 lldpcli show neighbors -f json
+/sys/class/infiniband/<dev>/{node_guid,device/net/*,ports/*/{gids/0,lid,sm_lid,state,phys_state,rate,link_layer}}
 ethtool -i <iface>
 ethtool <iface>
 ethtool -S <iface>

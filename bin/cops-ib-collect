@@ -1,0 +1,84 @@
+#!/usr/bin/env Rscript
+# cops-ib-collect — InfiniBand fabric discovery sweep.
+#
+# Runs `ibnetdiscover` (infiniband-diags) on a host with IB MAD access and
+# writes the parsed fabric map to <collection_dir>/ib/fabric.json — the
+# merge path resolves each node's IB port GUID against it, the same
+# peer-evidence role LLDP plays for Ethernet.
+#
+# Requires: infiniband-diags installed, an IB port with an assigned LID,
+# and a reachable Subnet Manager.  On a host without IB access (e.g. the
+# app container) the tool records an honest "unavailable" status and
+# leaves any previous fabric map untouched — last-known topology is
+# better than none.
+#
+# Usage:
+#   cops-ib-collect              run one discovery sweep (default)
+#   cops-ib-collect --status     print last-run summary, exit
+#
+# Cancellation: create $COPS_IB_COLLECT_CANCEL (default
+# <collection_dir>/ib/CANCEL) to refuse the next run.
+
+args <- commandArgs(trailingOnly = TRUE)
+mode <- "full"
+if ("--status" %in% args) mode <- "status"
+
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg)) sub("^--file=", "", file_arg[1]) else file.path(getwd(), "bin", "cops-ib-collect")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "startup_guard.R"))
+cops_production_guard()
+source(file.path(base, "R", "collect.R"))
+
+ib_dir <- COPS_IB_DIR
+dir.create(ib_dir, showWarnings = FALSE, recursive = TRUE)
+status_file <- file.path(ib_dir, "ib-status.json")
+fabric_file <- file.path(ib_dir, "fabric.json")
+
+write_status <- function(state, reason = "", links = 0L, switches = 0L) {
+  cops_write_json_atomic(list(
+    state = state, reason = reason,
+    links = links, switches = switches,
+    checked_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  ), status_file)
+}
+
+if (mode == "status") {
+  if (file.exists(status_file)) {
+    cat(readLines(status_file, warn = FALSE), sep = "\n")
+  } else cat("no ib collection has run yet\n")
+  quit("no", 0)
+}
+
+cancel_file <- Sys.getenv("COPS_IB_COLLECT_CANCEL", file.path(ib_dir, "CANCEL"))
+if (file.exists(cancel_file)) {
+  write_status("cancelled", "cancel marker present")
+  quit("no", 0)
+}
+
+if (!nzchar(Sys.which("ibnetdiscover"))) {
+  write_status("unavailable", "infiniband-diags not installed (ibnetdiscover missing)")
+  quit("no", 0)
+}
+
+raw <- tryCatch(
+  system2("timeout", c("120", "ibnetdiscover"), stdout = TRUE, stderr = TRUE),
+  error = function(e) structure(paste(conditionMessage(e)), status = 1L))
+rc <- attr(raw, "status") %||% 0L
+if (!identical(as.integer(rc), 0L) || length(raw) == 0) {
+  write_status("unavailable",
+               paste0("ibnetdiscover rc=", rc, " (no MAD port / no subnet manager / no LID)"))
+  quit("no", 0)
+}
+
+fabric <- cops_parse_ib_discover(paste(raw, collapse = "\n"))
+fabric$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+fabric$source <- "ibnetdiscover"
+cops_write_json_atomic(fabric, fabric_file)
+write_status("ok", "", links = length(fabric$links), switches = length(fabric$switches))
+cat(sprintf("ib fabric: %d switch(es), %d link(s) -> %s\n",
+            length(fabric$switches), length(fabric$links), fabric_file))

@@ -119,6 +119,23 @@ run_oob_cycle() {
   ) 200>"$OOB_LOCK" &
 }
 
+# InfiniBand fabric discovery: one management-side `ibnetdiscover` walk
+# per node cadence, same detached-flock discipline as the OOB sweep.  On
+# hosts without IB MAD access the tool records an "unavailable" status
+# and exits cleanly — it can never block the node cycle.
+IB_LOCK="${COPS_IB_LOCK:-/run/cops-ib-collect.lock}"
+IB_LOG="${COPS_IB_POLL_LOG:-/var/log/cops-hpc-ops/ib-collect.log}"
+
+run_ib_cycle() {
+  if [ ! -x "$BASE/bin/cops-ib-collect" ]; then
+    return 0
+  fi
+  (
+    flock -n 200 || exit 0
+    "$BASE/bin/cops-ib-collect" >>"$IB_LOG" 2>&1
+  ) 200>"$IB_LOCK" &
+}
+
 run_snmp_cycle() {
   if [ ! -x "$BASE/bin/cops-snmp-poll" ]; then
     return 0
@@ -193,6 +210,7 @@ run_node_cycle() {
     # comes from the agent path, so the two run on the same clock but never
     # share a transport.
     run_oob_cycle
+    run_ib_cycle
     return 0
   fi
   echo "$(date -Iseconds) [cops-refresh] node cycle failed" >&2

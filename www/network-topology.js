@@ -79,6 +79,10 @@
       parts.push('<span class="cops-tree-chip cops-tree-chip-lldp" ' +
         'title="LLDP-verified peer evidence">lldp</span>');
     }
+    if (node.evidence === 'ib_sm') {
+      parts.push('<span class="cops-tree-chip cops-tree-chip-lldp" ' +
+        'title="IB subnet-map verified peer evidence">ib</span>');
+    }
     return parts.length ? '<span class="cops-tree-chips">' + parts.join('') + '</span>' : '';
   }
 
@@ -609,6 +613,11 @@
             var lldpChip = element('span', 'cops-net-flow-node-chip cops-net-flow-node-lldp', 'lldp');
             lldpChip.title = 'LLDP-verified peer evidence';
             row.appendChild(lldpChip);
+          }
+          if (node.evidence === 'ib_sm') {
+            var ibChip = element('span', 'cops-net-flow-node-chip cops-net-flow-node-lldp', 'ib');
+            ibChip.title = 'IB subnet-map verified peer evidence';
+            row.appendChild(ibChip);
           }
           if (node.stale === true) {
             var staleChip = element('span', 'cops-net-flow-node-chip cops-net-flow-node-stale', 'stale');

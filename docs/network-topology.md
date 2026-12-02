@@ -37,6 +37,7 @@ ethtool <iface>
 ethtool -S <iface>
 nmcli ...
 lldpcli show neighbors -f json
+/sys/class/infiniband/*/ports/* — guid, lid, sm_lid, state, rate (IB ports)
 ```
 
 It can also read `/sys/class/net`, `/proc/net/bonding/*`, `/etc/resolv.conf`, and hostname/FQDN data.
@@ -71,6 +72,13 @@ Every edge in the topology is collected evidence, never inferred:
   chassis/port advertised itself.  Interfaces without LLDP neighbors are
   shown as self-reported interface-table records.  No link is ever
   inferred from hostname or IP proximity.
+- **IB subnet-map evidence** (`bin/cops-ib-collect` runs `ibnetdiscover`
+  on a host with IB MAD access and writes `<collection_dir>/ib/fabric.json`;
+  the merge resolves each NIC's sysfs-reported port GUID against the
+  switch-authored links) marks an InfiniBand interface as verified —
+  the switch/port binding comes from the fabric map, not the node.
+  Hosts without IB MAD access record an honest `unavailable` status and
+  keep the last-known fabric map.
 - **Staleness** comes from collection freshness: a host whose latest
   snapshot carries no fresh agent evidence (`ssh_status` other than
   `reachable`, or a `stale` source state) is marked `stale` in the tree

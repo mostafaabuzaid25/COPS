@@ -534,6 +534,87 @@ expect_equal(bridge$vlans$virbr0$vlan, c(1, 42),
 expect_equal(cops_or_num(list(values = list(1)), 99), 99,
              "numeric helper rejects unrelated nested list values")
 
+# --- LLDP neighbor parsing -----------------------------------------------------
+# `lldpcli show neighbors -f json` -> per-NIC switch name/port evidence.
+lldp_txt <- paste0(
+  '{"lldp":{',
+  '"eno1":{"age":12,',
+  '"chassis":{"sw-core-01":{"id":{"type":"mac","value":"aa:bb:cc:dd:ee:ff"},',
+  '"name":{"value":"sw-core-01"},"descr":{"value":"Dell S5248F-ON"}}},',
+  '"port":{"id":{"type":"ifname","value":"Eth1/24"},',
+  '"descr":{"value":"Ethernet1/24"},"ttl":{"value":"120"}}},',
+  '"eno2":{"age":9,',
+  '"chassis":{"sw-tor-07":{"id":{"type":"mac","value":"11:22:33:44:55:66"}}},',
+  '"port":{"id":{"type":"ifname","value":"Eth1/9"}}}}}')
+lldp <- cops_parse_net_lldp(lldp_txt)
+expect_equal(length(lldp), 2L, "lldp parsed two interfaces")
+expect_equal(lldp$eno1[[1]]$remote_system, "sw-core-01",
+             "lldp remote_system is the switch name")
+expect_equal(lldp$eno1[[1]]$port_id, "Eth1/24",
+             "lldp port_id is the switch port")
+expect_equal(lldp$eno1[[1]]$local_if, "eno1", "lldp local_if pinned")
+expect_equal(lldp$eno2[[1]]$remote_system, "sw-tor-07",
+             "second interface maps to its own switch")
+expect_equal(lldp$eno2[[1]]$port_id, "Eth1/9",
+             "second interface maps to its own port")
+expect_equal(length(cops_parse_net_lldp("")), 0L,
+             "empty lldp payload yields no neighbors")
+expect_equal(length(cops_parse_net_lldp("not json")), 0L,
+             "garbage lldp payload yields no neighbors")
+expect_equal(length(cops_parse_net_lldp('{"lldp":{}}')), 0L,
+             "lldp payload with no interfaces yields no neighbors")
+
+# --- InfiniBand sysfs dump parsing ----------------------------------------------
+# Agent ___NET_IB___ section -> per-netdev IB port records.
+ib_txt <- paste(
+  "=== mlx5_0 ===",
+  "node_guid=ec0d9a03009eaf5e",
+  "net=ibp156s0",
+  "port=1 guid=ec0d9a03009eaf5e lid=0x12 sm_lid=0x1 state=ACTIVE phys_state=LinkUp rate=400 link_layer=InfiniBand",
+  "=== mlx5_1 ===",
+  "node_guid=ec0d9a03009eaf5f",
+  "net=ibp188s0",
+  "port=1 guid=ec0d9a03009eaf5f lid=0x0 sm_lid=0x0 state=DOWN phys_state=Disabled rate=400 link_layer=InfiniBand",
+  sep = "\n")
+ib <- cops_parse_net_ib(ib_txt)
+expect_equal(length(ib), 2L, "ib parsed two netdev-mapped ports")
+expect_equal(ib$ibp156s0$guid, "ec0d9a03009eaf5e", "ib port guid extracted")
+expect_equal(ib$ibp156s0$lid, "12", "ib lid hex prefix stripped")
+expect_equal(ib$ibp156s0$sm_lid, "1", "ib sm_lid hex prefix stripped")
+expect_equal(ib$ibp156s0$state, "ACTIVE", "ib state normalized")
+expect_equal(ib$ibp156s0$rate, "400", "ib rate extracted")
+expect_equal(ib$ibp188s0$state, "DOWN", "second port state parsed")
+expect_equal(length(cops_parse_net_ib("")), 0L, "empty ib payload yields nothing")
+expect_equal(length(cops_parse_net_ib("garbage")), 0L,
+             "garbage ib payload yields nothing")
+
+# --- ibnetdiscover fabric map parsing + peer resolution -------------------------
+disc_txt <- paste(
+  'Switch  36 "S-0002c90300abcd"         # "ibsw01 core" base port 0 lid 3 lmc 0',
+  '[22]    "H-ec0d9a03009eaf5e"[1](ec0d9a03009eaf5e)         # "node37 mlx5_0" lid=18 4xNDR',
+  '[7]     "H-0011223344556600"[2](0011223344556600)         # "node42 mlx5_0" lid=19 4xNDR',
+  'Ca      1 "H-ec0d9a03009eaf5e"         # "node37 mlx5_0"',
+  '[1]     "S-0002c90300abcd"[22](0002c90300abcd)   # "ibsw01 core" lid=18 4xNDR',
+  sep = "\n")
+fabric <- cops_parse_ib_discover(disc_txt)
+expect_equal(length(fabric$switches), 1L, "fabric map found the switch")
+expect_equal(fabric$switches[["0002c90300abcd"]]$name, "ibsw01 core",
+             "switch name parsed")
+expect_equal(length(fabric$links), 3L, "three directed links parsed")
+dir.create(file.path(tmp, "collection", "ib"), recursive = TRUE,
+           showWarnings = FALSE)
+cops_write_json_atomic(list(links = fabric$links, switches = fabric$switches),
+                       file.path(tmp, "collection", "ib", "fabric.json"))
+.cops_ib_fabric_cache$map <- NULL
+peer <- cops_ib_fabric_peer("ec0d9a03009eaf5e")
+expect_equal(peer$switch, "ibsw01 core",
+             "port guid resolves to switch name")
+expect_equal(peer$port, 22L, "port guid resolves to switch port")
+expect(is.null(cops_ib_fabric_peer("")),
+       "empty guid yields no peer")
+expect(is.null(cops_ib_fabric_peer("deadbeef")),
+       "unknown guid yields no peer")
+
 ethtool_txt <- paste(
   "=== eno1 ===", "driver: e1000e", "firmware-version: 0.6-4", "bus-info: 0000:00:1f.6", "---",
   "Settings for eno1:", "\tSpeed: 1000Mb/s", "\tDuplex: Full", "\tLink detected: yes",

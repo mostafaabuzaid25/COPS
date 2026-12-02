@@ -956,6 +956,36 @@ else
     bst_stage FREEIPMI_UNAVAILABLE "freeipmi tools unavailable (non-fatal)"
 fi
 
+# 1c. lldpd on the target node — the agent's LLDP evidence lane.  The
+#    agent itself never invokes lldpcli; the daemon passively receives
+#    switch LLDP frames so the inventory probe can report which switch
+#    and port each NIC is cabled to.  Strictly best-effort: a missing
+#    package or broken repo must never block enrollment.
+if ! command -v lldpcli >/dev/null 2>&1; then
+    if command -v dnf >/dev/null 2>&1; then
+        dnf install -y lldpd >/dev/null 2>&1 || :
+    elif command -v yum >/dev/null 2>&1; then
+        yum install -y lldpd >/dev/null 2>&1 || :
+    elif command -v apt-get >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y lldpd >/dev/null 2>&1 || {
+            apt-get update >/dev/null 2>&1 && \
+                DEBIAN_FRONTEND=noninteractive apt-get install -y lldpd >/dev/null 2>&1
+        } || :
+    elif command -v zypper >/dev/null 2>&1; then
+        zypper -n install -y lldpd >/dev/null 2>&1 || :
+    fi
+fi
+if command -v lldpcli >/dev/null 2>&1; then
+    systemctl enable --now lldpd >/dev/null 2>&1 || :
+    if systemctl is-active --quiet lldpd 2>/dev/null; then
+        bst_stage LLDP_PRESENT "lldpd installed and running on node"
+    else
+        bst_stage LLDP_INACTIVE "lldpd installed but not running (non-fatal)"
+    fi
+else
+    bst_stage LLDP_UNAVAILABLE "lldpd unavailable (non-fatal)"
+fi
+
 # 2. Package install — the keyed private index only; there is no RPM
 #    fallback anywhere in this path.  When a proven edge address exists
 #    (the path probe, or the served arrival IP) the index URL uses the

@@ -285,6 +285,16 @@ cops_node_interfaces <- function(node) {
       if (length(parts) > 0L) lldp_summary <- paste(parts, collapse = "; ")
     }
 
+    # InfiniBand peer evidence: the merge resolves the port GUID the agent
+    # read from sysfs against the ibnetdiscover fabric map — verified
+    # against the subnet map, the same role LLDP plays for Ethernet.
+    ib <- if (is.list(nic$ib)) nic$ib else list()
+    ib_summary <- ""
+    if (nzchar(cops_net_or(ib$peer_switch, ""))) {
+      ib_summary <- trimws(paste(ib$peer_switch,
+                                 paste0("port ", cops_net_or(ib$peer_port, ""))))
+    }
+
     out[[length(out) + 1L]] <- list(
       hostname = hostname,
       cluster = cluster,
@@ -312,9 +322,15 @@ cops_node_interfaces <- function(node) {
       bond = cops_net_or(nic$bond, ""),
       bond_slaves = if (!is.null(nic$bond_slaves)) as.character(nic$bond_slaves) else character(),
       bridge = cops_net_or(nic$bridge, cops_net_or(nic$master, "")),
-      evidence = if (length(lldp) > 0L) "lldp" else "self",
+      evidence = if (length(lldp) > 0L) "lldp" else
+        if (nzchar(ib_summary)) "ib_sm" else "self",
       lldp_peers = length(lldp),
       lldp = lldp_summary,
+      ib = ib_summary,
+      ib_guid = cops_net_or(ib$guid, ""),
+      ib_lid = cops_net_or(ib$lid, ""),
+      ib_state = cops_net_or(ib$state, ""),
+      ib_rate = cops_net_or(ib$rate, ""),
       raw = nic
     )
   }
@@ -504,6 +520,9 @@ cops_net_fingerprint_nic <- function(nic) {
       cops_net_or(p$port_id)), character(1)))
     nic$lldp <- peers[ord]
   }
+  # lid/sm_lid are SM-assigned and can change across fabric restarts —
+  # volatile like lldp age, not wiring identity.
+  if (is.list(nic$ib)) nic$ib[c("lid", "sm_lid")] <- NULL
   nic
 }
 

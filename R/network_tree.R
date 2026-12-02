@@ -338,6 +338,9 @@ cops_network_tree_index <- function(model) {
       classification = if (is.null(iface)) "" else cops_net_or(iface$classification, ""),
       evidence    = if (is.null(iface)) "self" else cops_net_or(iface$evidence, "self"),
       lldp        = if (is.null(iface)) "" else cops_net_or(iface$lldp, ""),
+      ib          = if (is.null(iface)) "" else cops_net_or(iface$ib, ""),
+      ib_state    = if (is.null(iface)) "" else cops_net_or(iface$ib_state, ""),
+      ib_rate     = if (is.null(iface)) "" else cops_net_or(iface$ib_rate, ""),
       findings    = find
     )
   }
@@ -627,9 +630,15 @@ cops_network_tree_node_detail <- function(model, id) {
         fields$`Link evidence` <- sprintf("LLDP-verified (%d peer%s)",
           iface$lldp_peers %||% 0L, if (identical(iface$lldp_peers, 1L)) "" else "s")
         fields$`LLDP neighbor` <- iface$lldp
+      } else if (nzchar(cops_net_or(iface$ib, ""))) {
+        fields$`Link evidence` <- "IB-SM-verified (ibnetdiscover fabric map)"
+        fields$`IB peer` <- iface$ib
       } else {
         fields$`Link evidence` <- "self-reported — no LLDP peer evidence"
       }
+      if (nzchar(cops_net_or(iface$ib_state, "")))
+        fields$`IB state` <- paste(trimws(paste(iface$ib_state,
+          paste0(iface$ib_rate, " Gb/s"))))
       if (length(iface$ipv4) > 0) fields$`IPv4 addresses` <- paste(iface$ipv4, collapse = ", ")
       if (length(iface$ipv6) > 0) fields$`IPv6 addresses` <- paste(iface$ipv6, collapse = ", ")
       findings <- cops_tree_findings_badge(model$findings_by_iface[[paste0(host, ":", ifname)]])
@@ -705,10 +714,13 @@ cops_network_flow_model <- function(model) {
   subnet_tokens <- setNames(character(length(model$subnets)), names(model$subnets))
   host_hardware <- character(0)
   host_lldp <- list()
+  host_ib <- list()
   for (iface in model$interfaces) {
     host <- cops_net_or(iface$hostname, "")
     if (nzchar(host) && identical(cops_net_or(iface$evidence, ""), "lldp"))
       host_lldp[[host]] <- TRUE
+    if (nzchar(host) && identical(cops_net_or(iface$evidence, ""), "ib_sm"))
+      host_ib[[host]] <- TRUE
     if (!nzchar(host) || host %in% names(host_hardware)) next
     hardware <- toupper(cops_net_or(iface$node_profile %||% iface$node_type, ""))
     host_hardware[[host]] <- if (nzchar(hardware)) hardware else "UNSPECIFIED"
@@ -800,6 +812,7 @@ cops_network_flow_model <- function(model) {
     rows_by_subnet = rows_by_subnet,
     host_hardware = host_hardware,
     host_lldp = host_lldp,
+    host_ib = host_ib,
     host_evidence = model$host_evidence,
     host_to_subnets = host_to_subnets,
     host_cidr_to_id = host_cidr_to_id,
@@ -837,7 +850,8 @@ cops_network_flow_nodes <- function(flow, cidr, evidence = NULL) {
     ev <- ev_map[[node$hostname]]
     node$stale <- isTRUE(ev$stale)
     if (nzchar(cops_net_or(ev$collected_at, ""))) node$evidence_at <- ev$collected_at
-    node$evidence <- if (isTRUE(flow$host_lldp[[node$hostname]])) "lldp" else "self"
+    node$evidence <- if (isTRUE(flow$host_lldp[[node$hostname]])) "lldp" else
+      if (isTRUE(flow$host_ib[[node$hostname]])) "ib_sm" else "self"
     node
   })
 }

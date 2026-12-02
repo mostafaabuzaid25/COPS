@@ -61,6 +61,7 @@ COPS_IPMI_DIR <- file.path(COPS_COLLECTION_DIR, "ipmi")
 COPS_SSH_DIR <- file.path(COPS_COLLECTION_DIR, "ssh")
 COPS_SLURM_DIR <- file.path(COPS_COLLECTION_DIR, "slurm")
 COPS_NODES_DIR <- file.path(COPS_COLLECTION_DIR, "nodes")
+COPS_IB_DIR <- file.path(COPS_COLLECTION_DIR, "ib")
 COPS_MERGED_DIR <- file.path(COPS_COLLECTION_DIR, "merged")
 COPS_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE",
                              Sys.getenv("COPS_RACKS", "/opt/COPS/config/racks.csv"))
@@ -112,7 +113,7 @@ cops_source_max_age <- function(source) {
 
 cops_ensure_collection_dirs <- function() {
   for (d in c(COPS_COLLECTION_DIR, COPS_STATE_DIR, COPS_IPMI_DIR, COPS_SSH_DIR,
-               COPS_SLURM_DIR, COPS_NODES_DIR, COPS_MERGED_DIR)) {
+               COPS_SLURM_DIR, COPS_NODES_DIR, COPS_MERGED_DIR, COPS_IB_DIR)) {
     dir.create(d, showWarnings = FALSE, recursive = TRUE)
   }
 }
@@ -2444,6 +2445,102 @@ cops_parse_net_lldp <- function(txt) {
   out
 }
 
+# Parse the agent's `___NET_IB___` sysfs dump.  Layout: `=== <ibdev> ===`
+# blocks carrying `node_guid=`, `net=` (netdev names under device/net/),
+# and one `port=` line per port (guid/lid/sm_lid/state/phys_state/rate/
+# link_layer).  Keyed by netdev name so it attaches to nics[] like lldp.
+cops_parse_net_ib <- function(txt) {
+  out <- list()
+  if (!nzchar(txt)) return(out)
+  dev <- ""; nets <- character(); node_guid <- ""
+  for (line in strsplit(txt, "\n", fixed = TRUE)[[1]]) {
+    line <- trimws(line)
+    if (!nzchar(line)) next
+    m <- regmatches(line, regexec("^=== (.+) ===$", line))[[1]]
+    if (length(m) == 2) { dev <- m[2]; nets <- character(); node_guid <- ""; next }
+    kv <- strsplit(line, " +", fixed = FALSE)[[1]]
+    kv <- kv[nzchar(kv)]
+    parts <- regmatches(kv, regexec("^([a-z_]+)=(.*)$", kv))
+    parts <- Filter(function(p) length(p) == 3, parts)
+    if (length(parts) == 0) next
+    rec <- stats::setNames(lapply(parts, function(p) p[3]),
+                           vapply(parts, function(p) p[2], character(1)))
+    if (identical(names(rec), "node_guid")) { node_guid <- cops_or_empty(rec$node_guid); next }
+    if (identical(names(rec), "net")) { nets <- c(nets, cops_or_empty(rec$net)); next }
+    if (!is.null(rec$port)) {
+      rec$dev <- dev
+      rec$node_guid <- node_guid
+      rec$lid <- sub("^0x", "", cops_or_empty(rec$lid), ignore.case = TRUE)
+      rec$sm_lid <- sub("^0x", "", cops_or_empty(rec$sm_lid), ignore.case = TRUE)
+      rec$state <- sub("^[0-9]+: *", "", cops_or_empty(rec$state))
+      rec$rate <- sub(" Gb/sec.*$", "", cops_or_empty(rec$rate))
+      for (nm in nets) out[[nm]] <- rec
+      if (length(nets) == 0) out[[dev]] <- rec
+    }
+  }
+  out
+}
+
+# Parse `ibnetdiscover` output into a fabric link map.  Only switch
+# blocks are needed for node-side peer resolution: each `[p] "..."[pp]
+# (portguid)` line inside `Switch <n> "S-<guid>" # "<name>"` is a
+# switch-port -> CA-port edge.  CA blocks are captured for completeness
+# so the artifact can describe CA<->CA and switch<->switch links too.
+cops_parse_ib_discover <- function(txt) {
+  out <- list(switches = list(), links = list())
+  if (!nzchar(txt)) return(out)
+  cur_guid <- ""; cur_name <- ""; cur_is_switch <- FALSE
+  for (line in strsplit(txt, "\n", fixed = TRUE)[[1]]) {
+    m <- regmatches(line, regexec('^Switch\\s+\\d+\\s+"S-([0-9a-fA-F]+)"\\s*#\\s*"([^"]*)"', line))[[1]]
+    if (length(m) == 3) {
+      cur_guid <- tolower(m[2]); cur_name <- m[3]; cur_is_switch <- TRUE
+      out$switches[[cur_guid]] <- list(guid = cur_guid, name = cur_name)
+      next
+    }
+    m <- regmatches(line, regexec('^(Ca|Hca)\\s+\\d+\\s+"H-([0-9a-fA-F]+)"\\s*#\\s*"([^"]*)"', line))[[1]]
+    if (length(m) == 4) { cur_guid <- tolower(m[3]); cur_name <- m[4]; cur_is_switch <- FALSE; next }
+    m <- regmatches(line, regexec('^\\[(\\d+)\\]\\s+"[^"]*"\\[(\\d+)\\]\\(([0-9a-fA-F]+)\\)\\s*#\\s*"([^"]*)"?', line))[[1]]
+    if (length(m) == 5) {
+      out$links[[length(out$links) + 1L]] <- list(
+        from_guid = cur_guid, from_port = as.integer(m[2]),
+        from_is_switch = cur_is_switch, from_name = cur_name,
+        to_port_guid = tolower(m[4]), to_port = as.integer(m[3]),
+        to_desc = m[5])
+    }
+  }
+  out
+}
+
+# Fabric-map lookup: resolve a node's IB port GUID to the switch name +
+# port it is cabled to, using the artifact written by bin/cops-ib-collect.
+# Cached per fabric.json mtime — callers run this once per NIC at merge.
+.cops_ib_fabric_cache <- new.env(parent = emptyenv())
+cops_ib_fabric_peer <- function(port_guid) {
+  guid <- tolower(gsub("[^0-9a-fA-F]", "", cops_or_empty(port_guid)))
+  if (!nzchar(guid)) return(NULL)
+  path <- file.path(COPS_IB_DIR, "fabric.json")
+  if (!file.exists(path)) return(NULL)
+  mt <- file.mtime(path)
+  cached <- .cops_ib_fabric_cache$map
+  if (is.null(cached) || !identical(.cops_ib_fabric_cache$mtime, mt)) {
+    fabric <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
+                       error = function(e) NULL)
+    idx <- list()
+    if (is.list(fabric) && is.list(fabric$links)) {
+      for (ln in fabric$links) {
+        if (!isTRUE(ln$from_is_switch)) next
+        idx[[tolower(cops_or_empty(ln$to_port_guid))]] <- list(
+          switch = cops_or_empty(ln$from_name), port = ln$from_port,
+          guid = cops_or_empty(ln$from_guid))
+      }
+    }
+    .cops_ib_fabric_cache$map <- idx
+    .cops_ib_fabric_cache$mtime <- mt
+    cached <- idx
+  }
+  cached[[guid]]
+}
+
 cops_parse_ssh_inventory <- function(txt) {
   if (is.null(txt) || !nzchar(as.character(txt)[1])) {
     return(list(system = list(), processors = list(), memory = list(),
@@ -2456,6 +2553,7 @@ cops_parse_ssh_inventory <- function(txt) {
                     "___NET_ROUTE___", "___NET_LINK_JSON___", "___NET_NEIGH___",
                     "___NET_BRIDGE___", "___NET_BONDING___", "___NET_NMCLI___",
                     "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___", "___NET_LLDP___",
+                    "___NET_IB___",
                     "___NET_ETHTOOL___", "___NET_ETHTOOL_STATS___",
                     "___SENSORS___", "___MDSTAT___", "__COPS_DETAIL__")
 
@@ -2477,7 +2575,8 @@ cops_parse_ssh_inventory <- function(txt) {
   net_nmcli <- cops_inv_sub(txt, "___NET_NMCLI___", "___NET_RESOLV___")
   net_resolv <- cops_inv_sub(txt, "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___")
   net_fqdn <- cops_inv_sub(txt, "___NET_HOSTNAME_FQDN___", "___NET_LLDP___")
-  net_lldp <- cops_inv_sub(txt, "___NET_LLDP___", "___NET_ETHTOOL___")
+  net_lldp <- cops_inv_sub(txt, "___NET_LLDP___", "___NET_IB___")
+  net_ib <- cops_inv_sub(txt, "___NET_IB___", "___NET_ETHTOOL___")
   net_ethtool <- cops_inv_sub(txt, "___NET_ETHTOOL___", "___SENSORS___")
   sensors_txt <- cops_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
   mdstat <- cops_inv_sub(txt, "___MDSTAT___", "__COPS_DETAIL__")
@@ -2735,6 +2834,7 @@ cops_parse_ssh_inventory <- function(txt) {
   bridge_info <- cops_parse_net_bridge(net_bridge)
   bonding_info <- cops_parse_net_bonding(net_bonding)
   lldp_info <- cops_parse_net_lldp(net_lldp)
+  ib_info <- cops_parse_net_ib(net_ib)
   resolv <- cops_parse_net_resolv(net_resolv)
   fqdn <- cops_or_empty(net_fqdn, "")
   network <- list(
@@ -2745,6 +2845,7 @@ cops_parse_ssh_inventory <- function(txt) {
     bridges = bridge_info,
     bonds = bonding_info,
     lldp = lldp_info,
+    ib = ib_info,
     nmcli = net_nmcli
   )
 
@@ -2791,6 +2892,7 @@ cops_parse_ssh_inventory <- function(txt) {
       nics[[i]]$bond_state <- bond$mii_status
     }
     if (!is.null(lldp_info[[nm]])) nics[[i]]$lldp <- lldp_info[[nm]]
+    if (!is.null(ib_info[[nm]])) nics[[i]]$ib <- ib_info[[nm]]
 
     # VLAN ID fallback from interface name (e.g. eno1.177)
     if (!is.finite(nics[[i]]$vlan_id) && grepl("\\.[0-9]+$", nm, perl = TRUE)) {
@@ -3976,6 +4078,19 @@ cops_merge_collection <- function() {
       if (!is.null(ssh$gpu) && isTRUE(ssh$gpu$present)) merged$gpu <- ssh$gpu
       if (!is.null(ssh$inventory) && length(ssh$inventory) > 0) {
         inv <- c(ssh$inventory, list(source = "agent"))
+        # Resolve each IB port's peer switch name/port from the fabric map
+        # (bin/cops-ib-collect artifact) — same peer-evidence role LLDP
+        # plays for Ethernet, keyed on the port GUID the agent reported.
+        for (nic_i in seq_along(inv$nics)) {
+          ib <- inv$nics[[nic_i]]$ib
+          if (!is.list(ib) || !nzchar(cops_or_empty(ib$guid))) next
+          peer <- cops_ib_fabric_peer(ib$guid)
+          if (is.null(peer)) next
+          ib$peer_switch <- peer$switch
+          ib$peer_port <- peer$port
+          ib$peer_guid <- peer$guid
+          inv$nics[[nic_i]]$ib <- ib
+        }
         merged$inventory <- inv
       }
       if (!is.null(ssh$inventory$network) && length(ssh$inventory$network) > 0) {
