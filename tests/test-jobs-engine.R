@@ -487,4 +487,15 @@ expect(isTRUE(cops_jobs_journal_compact_throttled(con)),
        "expired window did not run the compact")
 DBI::dbDisconnect(con)
 
+# --- job detail duration guard --------------------------------------------------
+# The detail panel's fmt() emits "\u2014" for empty stamps; feeding that sentinel
+# into as.POSIXct() spams the as.POSIXlt "not in a standard unambiguous format"
+# warning on every render. Duration must parse guarded raw values, not the
+# display-formatted sentinel.
+app_src <- paste(readLines("R/app_server.R", warn = FALSE), collapse = "\n")
+expect(!grepl("as.POSIXct(fmt(", app_src, fixed = TRUE),
+       "job duration must not parse the em-dash display sentinel")
+expect(grepl("parse_job_ts", app_src, fixed = TRUE),
+       "job duration parse guard missing")
+
 cat("jobs engine tests: OK\n")

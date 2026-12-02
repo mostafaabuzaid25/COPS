@@ -11739,8 +11739,13 @@ server <- function(input, output, session) {
       if (!nzchar(x)) "—" else sub("T", " ", sub("\\..*$", "", x))
     }
     dur <- tryCatch({
-      s <- as.POSIXct(fmt(job$started_at), tz = "UTC")
-      e <- as.POSIXct(fmt(job$finished_at), tz = "UTC")
+      parse_job_ts <- function(v) {
+        v <- as.character(v %||% "")
+        if (!nzchar(v)) return(as.POSIXct(NA))
+        suppressWarnings(as.POSIXct(v, tz = "UTC"))
+      }
+      s <- parse_job_ts(job$started_at)
+      e <- parse_job_ts(job$finished_at)
       if (is.na(e)) e <- Sys.time()
       if (is.na(s)) "—" else sprintf("%.0fs", as.numeric(difftime(e, s, units = "secs")))
     }, error = function(e) "—")
