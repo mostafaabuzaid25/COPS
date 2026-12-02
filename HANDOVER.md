@@ -2821,4 +2821,4 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Fix: `agent_asset_id`-bound non-infra rows are managed regardless of display-blanked profile (`R/collect.R`). Verified on prod data: 389 -> 400 servers, zero infra rows included.
 - Payload: `R/collect.R` — sha256 `1b70ae77…` verified inside CT 100; backup `CT100:/var/backups/cops-docpub/collect-pre-10a9e81f.R`
 - Restart: `cops-app.service` + `cops-refresh` — both active, :3838 listening
-- Verification pending: next node sweep should write `collection/ssh/cops.json` + populate the drawer sections
+- Verified live: 23:31 sweep `total=400` (was 389), `ssh/cops.json` written (155KB), merged record now carries inventory/os/hardware/utilization — `ssh_status=reachable`, `health=HEALTHY`, `sources.ssh=collected`
