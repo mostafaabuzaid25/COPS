@@ -2732,3 +2732,21 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - PUBLISHED / ACTIVATED. Agent-side `directory_ldap.R` node lookups are
   source-tested only (13 lifecycle tests); no live agent lookup was
   exercised.
+
+## Deploy — jobs detail warning fix (2026-12-02)
+
+- **Commit:** `09ebb409` — `R/app_server.R` job-detail `dur` guard;
+  `fmt()`'s "\u2014" sentinel for empty started_at/finished_at was fed into
+  `as.POSIXct()` → `as.POSIXlt` warned on every detail render with a
+  missing timestamp (the lone unlocated prod-journal warning). Now
+  `parse_job_ts` guards `!nzchar` → NA and suppresses non-ISO parse
+  warnings; identical rendered output. Contract test added to
+  `test-jobs-engine.R` (pins `!as.POSIXct(fmt(` + `parse_job_ts`).
+- **Deploy:** CT 100 `cops-core` on cops-mgm1; `pct push` of
+  `R/app_server.R` — sha256 `7a4a769f…` matched source. Skipped
+  `tests/*` per procedure. Rollback:
+  `CT100:/var/backups/cops-docpub/cops-jobsfix-09ebb409-20261202T214637Z/`
+  (`previous.tar` + `receipt.json`).
+- **Restart:** only `cops-app.service`; ~90s R-load window then
+  :3838 listening, cops-api/cops-refresh untouched and active.
+- PUBLISHED / ACTIVATED.
