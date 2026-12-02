@@ -2806,3 +2806,11 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   ref to snmp_creds.json. Classic-Cisco per-VLAN community indexing
   is a documented scope note (base-context walk only in v1).
 - PUBLISHED / ACTIVATED (inert until switch enrollment).
+
+## 2026-12-02 — `57c32369` agent link-evidence deployed to CT 100
+
+- Payload: `agent/cops_agent/legacy.py` (lldpctl fallback + `___NET_LLDPAD___` lldptool TLV section), `R/collect.R` (marker + `cops_parse_net_lldpad` + attach fallback), `R/network.R` (`neighbor_macs`), `R/network_switch.R` (`arp_gateway` edges + stats), `R/services/switch_fdb_service.R` + `bin/cops-switch-fdb-collect` (`bridge_mac`), `www/network-topology.css` — 7/7 sha256 verified inside CT 100
+- Backup: `cops-mgm1:/var/backups/cops-docpub/cops-agentll-20261202T231533Z/` (7 pre-deploy files)
+- Restart: `cops-app.service` + `cops-refresh` — both active, :3838 listening, journal clean (locale warnings only)
+- Live-verified: `cops_parse_net_lldpad` executes in CT100 R env (sysname/port parse correct)
+- Activation: node agents emit lldpad TLVs on next agent refresh wherever `lldptool` exists (no lldpd needed); `arp_gateway` edges appear once switch `bridge_mac` records exist (needs `snmp_assets.csv` switch enrollment — still operator-side)
