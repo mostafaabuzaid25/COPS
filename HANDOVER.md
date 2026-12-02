@@ -2814,3 +2814,11 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Restart: `cops-app.service` + `cops-refresh` — both active, :3838 listening, journal clean (locale warnings only)
 - Live-verified: `cops_parse_net_lldpad` executes in CT100 R env (sysname/port parse correct)
 - Activation: node agents emit lldpad TLVs on next agent refresh wherever `lldptool` exists (no lldpd needed); `arp_gateway` edges appear once switch `bridge_mac` records exist (needs `snmp_assets.csv` switch enrollment — still operator-side)
+
+## 2026-12-02 — `10a9e81f` blank-profile collection-gate fix deployed to CT 100
+
+- Bug: `cops_inventory_derive` blanks `auto` profiles for display; `cops_inventory_servers` treated `profile=""` as unmanaged → agent-bound servers dropped from BOTH the node sweep and the OOB lane. Prod blast radius: 10 live-agent servers (cops, hpc-ww1, hpc-db3t, lab2t-lab9t) — `AGENT OK` + all sections `NOT COLLECTED`, no ssh/ipmi record ever written.
+- Fix: `agent_asset_id`-bound non-infra rows are managed regardless of display-blanked profile (`R/collect.R`). Verified on prod data: 389 -> 400 servers, zero infra rows included.
+- Payload: `R/collect.R` — sha256 `1b70ae77…` verified inside CT 100; backup `CT100:/var/backups/cops-docpub/collect-pre-10a9e81f.R`
+- Restart: `cops-app.service` + `cops-refresh` — both active, :3838 listening
+- Verification pending: next node sweep should write `collection/ssh/cops.json` + populate the drawer sections
