@@ -40,6 +40,9 @@ source(file.path(base, "R", "snmp_profiles.R"))
 source(file.path(base, "R", "snmp_normalize.R"))
 source(file.path(base, "R", "services", "snmp_service.R"))
 source(file.path(base, "R", "services", "switch_fdb_service.R"))
+# cops_write_json_atomic lives in collect.R — pulling the whole collector
+# module for one writer is the established pattern (cops-ib-collect).
+source(file.path(base, "R", "collect.R"))
 
 fdb_dir <- file.path(
   tryCatch(cops_site()$collection_dir,
