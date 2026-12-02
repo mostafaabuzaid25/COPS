@@ -90,10 +90,8 @@ assert(sum(rp$interface_intervals$Nodes) == 4L,
        "interface-per-class interval denominator is wrong")
 
 app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
-assert(grepl('cops-network-report-%s.html', app, fixed = TRUE), "network download is not HTML")
-assert(grepl('contentType = "text/html"', app, fixed = TRUE), "network download MIME type is wrong")
-assert(grepl("cops_network_report_download(", app, fixed = TRUE),
-       "network download does not invoke the report downloader")
+assert(!grepl('output$network_download_report <- downloadHandler(', app, fixed = TRUE),
+       "network report download stays retired as a session-bound handler")
 assert(grepl("network_model()", app, fixed = TRUE), "network download does not read the network model")
 ui <- paste(readLines("R/network_ui.R", warn = FALSE), collapse = "\n")
 assert(!grepl("HTML Report", ui, fixed = TRUE),

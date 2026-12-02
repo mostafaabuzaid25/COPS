@@ -51,10 +51,9 @@ expect(grepl('raw_snapshot <- reactiveVal(NULL)', app, fixed = TRUE) &&
 expect(count_fixed('if (!session_data_allowed_fresh("racks:view")) stop("Not authorized")') >= 2L &&
        count_fixed('if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")') >= 2L,
        "rack and network data downloads revalidate fresh authorization")
-expect(grepl('output$export_report_btn <- downloadHandler(', app, fixed = TRUE) &&
-       grepl('if (!session_capability_allowed("inventory:view")) stop("Not authorized")',
-             app, fixed = TRUE),
-       "data-center report downloads revalidate exact authorization")
+expect(!grepl('output$export_report_btn <- downloadHandler(', app, fixed = TRUE) &&
+       !grepl('output$export_report_pdf_btn <- downloadHandler(', app, fixed = TRUE),
+       "data-center report downloads stay retired as session-bound handlers; the Report Center serves the built artifacts behind its inventory:view gate")
 expect(grepl('observeEvent(input$cfg_inv_bulk, {\n    if (cops_tm_blocked()) return()\n    if (!cops_guard_capability',
              app, fixed = TRUE),
        "inventory bulk editor rejects direct unauthorized input")

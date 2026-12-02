@@ -899,12 +899,8 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   updateSelectInput(session, "rule_service_operator", selected = "not_running")
   updateSelectInput(session, "rule_service_expectation",
     selected = cops_or_dash(rule$service_expectation, "selected_scope"))
-  updateTextInput(session, "rule_subject", value = cops_or_dash(rule$subject_template, ""))
-  updateTextAreaInput(session, "rule_body", value = cops_or_dash(rule$body_template, ""))
   updateCheckboxInput(session, "rule_recovery_enabled", value = isTRUE(as.integer(rule$recovery_enabled) == 1))
   updateSelectInput(session, "rule_recovery_operator", selected = cops_or_dash(rule$recovery_operator, "<="))
-  updateTextInput(session, "rule_recovery_subject", value = cops_or_dash(rule$recovery_subject_template, ""))
-  updateTextAreaInput(session, "rule_recovery_body", value = cops_or_dash(rule$recovery_body_template, ""))
 
   recovery_duration <- as.integer(cops_safe_num(rule$recovery_duration, 0))
   if (recovery_duration %in% c(0, 30, 60, 120, 180, 300, 600, 900)) {

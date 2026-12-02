@@ -78,11 +78,6 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       selected(NULL)
     }, ignoreInit = TRUE)
 
-    shiny::observeEvent(input$userdir_close, {
-      selected(NULL)
-      shiny::removeModal()
-    }, ignoreInit = TRUE)
-
     profile <- shiny::reactive({
       refresh()
       cuid <- selected()

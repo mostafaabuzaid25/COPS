@@ -630,8 +630,6 @@ server <- function(input, output, session) {
 
   # --- Password setup/reset page state ---------------------------------------
 
-  observeEvent(input$cops_enroll_start, { login_page_state("enroll") })
-  observeEvent(input$cops_reset_start,  { login_page_state("reset") })
   observeEvent(input$cops_back_to_login,  { login_page_state("login") })
   observeEvent(input$cops_back_to_login3, { login_page_state("login") })
   observeEvent(input$cops_password_change_cancel, {
@@ -4044,65 +4042,6 @@ server <- function(input, output, session) {
     frame[order(cops_natural_key(frame$Node)), , drop = FALSE]
   })
 
-  output$inventory_summary <- renderUI({
-    req(session_data_allowed("inventory:view"))
-    data <- view_data()
-    if (is.null(data)) return(cops_ds_empty("No inventory data. Apply inventory in the Config tab."))
-    not_placed <- if (is.null(data$not_placed)) 0 else length(data$not_placed)
-    # node_count arrives as a JSON number; coerce explicitly.
-    total <- suppressWarnings(as.integer(data$meta$node_count))
-    if (length(total) == 0 || is.na(total)) total <- length(data$nodes)
-    frame <- inventory_frame()
-    shown <- if (is.null(frame)) 0L else nrow(frame)
-    tagList(
-      div(class = "cops-legend",
-        span(sprintf("%d nodes", total)),
-        span(sprintf("%d racked", max(0, total - not_placed))),
-        span(sprintf("%d shown", shown)),
-        span(sprintf("%d not in rack layout", not_placed))),
-      if (not_placed > 0)
-        div(class = "cops-note",
-          sprintf("%d node(s) exist in Slurm but are absent from the rack layout. ",
-                  not_placed),
-          "They are listed here rather than hidden.")
-      else NULL)
-  })
-
-  output$inventory_table <- DT::renderDT({
-    req(session_data_allowed("inventory:view"))
-    config_reload()  # refresh when cluster colors are edited
-    frame <- inventory_frame()
-    if (is.null(frame)) return(DT::datatable(data.frame(Note = character(0))))
-    # Link node names to the node drawer. The display copy is transformed here
-    # so inventory_table_rows_selected still resolves raw names via
-    # inventory_frame() (same row order).
-    frame$Node <- cops_cluster_node_links(frame$Node)
-    cfg <- cops_load_clusters()
-    cluster_colors <- sapply(cfg$clusters, function(cl) {
-      if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else cops_cluster_color(cl$name)
-    })
-    names(cluster_colors) <- sapply(cfg$clusters, function(cl) cl$public_name)
-    dt <- DT::datatable(frame, rownames = FALSE, selection = "single", filter = "top",
-      options = list(
-        pageLength = 25, scrollX = TRUE,
-        order = list(list(0, "asc")),
-        stateSave = TRUE,
-        columnDefs = list(list(targets = "_all", className = "dt-head-left")),
-        dom = "lfrtip"
-      ),
-      class = "compact stripe hover",
-      escape = FALSE)
-    dt <- DT::formatStyle(dt, "BMC",
-      color = DT::styleEqual(c("\u2713 OK", "\u2717 Failed"), c("#10b981", "#ef4444")),
-      fontWeight = "bold")
-    dt <- DT::formatStyle(dt, "Agent",
-      color = DT::styleEqual(c("\u2713 OK", "\u2717 Failed"), c("#10b981", "#ef4444")),
-      fontWeight = "bold")
-    dt <- DT::formatStyle(dt, "Cluster",
-      color = DT::styleEqual(names(cluster_colors), cluster_colors),
-      fontWeight = "bold")
-    dt
-  })
 
   retired_inventory_frame <- reactive({
     req(session_capability_cached("inventory:view"))
@@ -4416,69 +4355,6 @@ server <- function(input, output, session) {
     ))
   }, ignoreInit = TRUE)
 
-  # Selecting a row in the Inventory list opens the same drawer as a rack slot and
-  # resets any per-node state from the previous selection.
-  observeEvent(input$inventory_table_rows_selected, {
-    if (!session_data_allowed("inventory:view")) return()
-    frame <- inventory_frame()
-    if (is.null(frame) || is.null(input$inventory_table_rows_selected)) return()
-    node_name <- cops_validate_node(frame$Node[input$inventory_table_rows_selected])
-    if (is.null(node_name)) return()
-    sel_data(NULL)
-    sel_loading(FALSE)
-    data <- view_data()
-    if (!is.null(data) && !is.null(data$nodes[[node_name]])) {
-      nd <- cops_node_detail_enrich(data$nodes[[node_name]], node_name)
-      # Batch all reactiveVal updates inside isolate to prevent intermediate
-      # re-renders that cause visible flickering.
-      isolate({
-        current_node(node_name)
-        node_data(nd)
-        node_data_hash(digest::digest(nd, algo = "xxhash64"))
-        sel_data(cops_sel_from_node(nd))
-      })
-      # Defer to post-flush like the rack-slot open path — the uiOutput bind
-      # must only ever see this node's render, not the stale cached drawer.
-      session$onFlushed(function() {
-        showModal(modalDialog(title = node_name, size = "xl", easyClose = TRUE,
-          footer = modalButton("Close"),
-          div(`data-cops-drawer-node` = node_name,
-              uiOutput("node_drawer_live"),
-              uiOutput("node_history_zoom_ui"))))
-      }, once = TRUE)
-    } else {
-      slot <- find_node_rack_slot(data, node_name)
-      isolate({
-        current_node(node_name)
-        node_data(NULL)
-      })
-      if (!is.null(slot)) {
-        showModal(modalDialog(
-          title = node_name, size = "l", easyClose = TRUE,
-          footer = modalButton("Close"),
-          div(class = "cops-drawer-head",
-            div(class = "cops-drawer-title", node_name),
-            div(class = "cops-drawer-sub",
-              sprintf("%s / U%d (%dU)", slot$rack, slot$ru, slot$height)),
-            div(class = "cops-drawer-pills",
-              cops_pill("NOT IN SNAPSHOT", "bad"),
-              actionButton("edit_ru", "Edit layout", icon = icon("edit"),
-                           class = "btn btn-xs btn-default"),
-              cops_action_button("retire_node", "Retire asset", icon = icon("archive"),
-                           class = "btn btn-xs btn-danger")
-            )
-          ),
-          div(class = "cops-section",
-            div(class = "cops-section-title", "Location & Identity"),
-            cops_kv("Node", node_name),
-            cops_kv("Rack / RU", sprintf("%s / U%d", slot$rack, slot$ru)),
-            cops_kv("Height", sprintf("%dU", slot$height)),
-            cops_kv("Status", "Node not found in current snapshot.")
-          )
-        ))
-      }
-    }
-  }, ignoreInit = TRUE)
 
   # --- jobs table ----------------------------------------------------------
 
@@ -5783,14 +5659,6 @@ server <- function(input, output, session) {
         severity = "warning",
         request_id = act$nonce,
         details = list(Job = act$job_id))
-    } else if (act$type == "inv_apply") {
-      cops_browser_confirm(session,
-        title = "Apply pasted inventory?",
-        message = "Replace racks.csv with the pasted rows? This overwrites the physical inventory (the mutation path keeps a backup).",
-        confirm_label = "Apply inventory",
-        severity = "danger",
-        request_id = act$nonce,
-        details = list(Scope = "entire physical inventory + BMC map merge"))
     } else if (act$type == "inv_import") {
       cops_browser_confirm(session,
         title = "Import inventory bundle?",
@@ -7038,7 +6906,6 @@ server <- function(input, output, session) {
       power = if (isTRUE(act$oob)) paste0("oob:power:", act$cmd) else "bmc:power",
       sel_clear = "bmc:power",
       maint = if (identical(act$action, "drain")) "node:drain" else "node:resume",
-      inv_apply = "*",
       inv_import = "*",
       snapshot_capture = "*",
       tm_return = "*",
@@ -7093,8 +6960,6 @@ server <- function(input, output, session) {
       do_job_retry(act$job_id)
     } else if (act$type == "install_retry") {
       do_install_retry(act$job_id)
-    } else if (act$type == "inv_apply") {
-      do_inventory_apply(act$text)
     } else if (act$type == "inv_import") {
       do_inventory_import(act$datapath)
     } else if (act$type == "snapshot_capture") {
@@ -8464,296 +8329,7 @@ server <- function(input, output, session) {
     })
   })
 
-  # --- COPS User Permissions editor -----------------------------------------
 
-  perm_refresh <- reactiveVal(0L)
-
-  observe({
-    if (!session_capability_cached("auth:users:manage")) return()
-    updateSelectizeInput(session, "perm_capabilities",
-                         choices = cops_all_capabilities(),
-                         selected = character(0))
-    updateSelectizeInput(session, "perm_user_name",
-                         choices = cops_linux_user_choices(),
-                         selected = character(0),
-                         options = list(placeholder = "Choose a Linux user...", create = FALSE))
-  })
-
-  output$perm_user_effective <- renderUI({
-    if (!session_capability_cached("auth:users:manage")) {
-      return(div(class = "cops-muted", "You do not have permission to manage COPS user permissions."))
-    }
-    u <- cops_or_dash(input$perm_user_name, "")
-    if (!nzchar(u)) return(div(class = "cops-muted", "Select a Linux user to see their effective capabilities."))
-    if (!cops_server_user_exists(u)) return(div(class = "cops-login-error", "Linux user not found"))
-
-    caps <- cops_user_capabilities(u)
-    extra <- cops_user_extra_capabilities(u)
-    if (length(caps) == 1 && caps == "*") {
-      return(div(strong("Effective: "), cops_pill("Full admin", "good")))
-    }
-    tagList(
-      div(strong("Effective capabilities: "),
-          if (length(caps) > 0) paste(caps, collapse = ", ") else "None"),
-      div(strong("Application-only (extra): "),
-          if (length(extra) > 0) paste(extra, collapse = ", ") else "None")
-    )
-  })
-
-  output$perm_user_table <- DT::renderDT({
-    if (!session_capability_cached("auth:users:view")) return(DT::datatable(data.frame(Note = character(0))))
-    perm_refresh()
-    q <- cops_or_dash(input$perm_search, "")
-    df <- cops_user_capabilities_list(q, limit = 200L)
-    if (nrow(df) == 0) df <- data.frame(username = character(), capability = character(),
-                                         granted_by = character(), reason = character(),
-                                         stringsAsFactors = FALSE)
-    DT::datatable(df[, c("username", "capability", "granted_by", "granted_at", "reason"), drop = FALSE],
-                  rownames = FALSE, options = list(pageLength = 15, order = list(list(0, "asc"))))
-  })
-
-  # Field-anchored username format check — same validator the grant
-  # path runs; the existence check stays server-side (getent per
-  # keystroke is too heavy).
-  output$perm_user_name_msg <- renderUI({
-    u <- trimws(cops_or_dash(input$perm_user_name, ""))
-    if (!nzchar(u)) return(NULL)
-    if (is.null(cops_validate_username(u)))
-      return(div(class = "cops-field-error", role = "alert",
-                 "Not a valid Linux username"))
-    NULL
-  })
-
-  observeEvent(input$perm_grant, {
-    if (cops_tm_blocked()) return()
-    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
-                               session_token)) return()
-    u <- cops_validate_username(input$perm_user_name)
-    if (is.null(u)) {
-      showNotification("Enter a valid Linux username", type = "error", session = session)
-      return()
-    }
-    if (!cops_server_user_exists(u)) {
-      showNotification("Linux user does not exist", type = "error", session = session)
-      return()
-    }
-    caps <- input$perm_capabilities
-    if (is.null(caps)) caps <- character(0)
-    reason <- cops_or_dash(input$perm_reason, "")
-    tryCatch({
-      ares <- cops_api_auth_admin("capabilities_set",
-        list(username = u, capabilities = as.list(caps), reason = reason),
-        actor = session_user())
-      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
-                                            "capabilities_set failed"))
-      showNotification(paste("Updated permissions for", u), type = "message", session = session)
-      perm_refresh(perm_refresh() + 1L)
-      updateTextInput(session, "perm_user_name", value = u)
-    }, error = function(e) {
-      showNotification(conditionMessage(e), type = "error", session = session)
-    })
-  })
-
-  perm_clear_pending <- reactiveVal(NULL)
-
-  observeEvent(input$perm_clear, {
-    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
-                               session_token)) return()
-    u <- cops_validate_username(input$perm_user_name)
-    if (is.null(u)) {
-      showNotification("Enter a valid Linux username", type = "error", session = session)
-      return()
-    }
-    nonce <- cops_confirm_new_nonce()
-    perm_clear_pending(list(username = u, nonce = nonce))
-    cops_browser_confirm(session,
-      title = sprintf("Clear extra permissions for %s?", u),
-      message = sprintf("Remove all extra COPS capabilities granted to %s? Built-in role permissions are unaffected.", u),
-      confirm_label = "Clear Permissions",
-      severity = "warning",
-      confirm_id = "perm_clear_confirm",
-      cancel_id = "perm_clear_cancel",
-      request_id = nonce,
-      details = list(User = u))
-  })
-
-  observeEvent(input$perm_clear_cancel, {
-    perm_clear_pending(NULL)
-    cops_confirm_dismiss(session)
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$perm_clear_confirm, {
-    staged <- perm_clear_pending()
-    if (is.null(staged) ||
-        !cops_confirm_ok(input$perm_clear_confirm, staged$nonce)) {
-      cops_confirm_dismiss(session)
-      return()
-    }
-    perm_clear_pending(NULL)
-    cops_confirm_dismiss(session)
-    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
-                               session_token)) return()
-    u <- staged$username
-    tryCatch({
-      ares <- cops_api_auth_admin("capabilities_set",
-        list(username = u, capabilities = list(),
-             reason = "Clear all extra COPS permissions"),
-        actor = session_user())
-      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
-                                            "capabilities_set failed"))
-      updateSelectizeInput(session, "perm_capabilities", selected = character(0))
-      showNotification(paste("Cleared application permissions for", u), type = "message", session = session)
-      perm_refresh(perm_refresh() + 1L)
-    }, error = function(e) {
-      showNotification(conditionMessage(e), type = "error", session = session)
-    })
-  })
-
-  # --- Invitations ----------------------------------------------------------
-
-  invitations_refresh <- reactiveVal(0L)
-  invite_code_display <- reactiveVal(NULL)
-  invitations_frame <- reactive({
-    req(session_capability_cached("auth:enrollment"))
-    invitations_refresh()
-    cops_invitation_list(cops_or_dash(input$invite_search, ""), limit = 100L)
-  })
-
-  output$invite_code_display <- renderUI({
-    req(session_capability_cached("auth:enrollment"))
-    code <- invite_code_display()
-    if (is.null(code)) return(NULL)
-    div(class = "cops-ds-alert info",
-      p(strong("Invitation code created. Copy it now — it will not be shown again.")),
-      code(code),
-      p(class = "cops-muted", "For user invitations the code is also emailed. For group invitations, share this code with the group members."))
-  })
-
-  output$invitations_table <- DT::renderDT({
-    if (!session_capability_cached("auth:enrollment")) return(DT::datatable(data.frame(Note = character(0))))
-    df <- invitations_frame()
-    if (nrow(df) == 0) df <- data.frame(
-      invitation_id = character(), type = character(), target = character(),
-      role = character(), created_by = character(), created_at = character(),
-      expires_at = character(), max_uses = integer(), use_count = integer(),
-      status = character(), stringsAsFactors = FALSE)
-    DT::datatable(df[, c("invitation_id", "type", "target", "role", "created_by",
-                         "created_at", "expires_at", "max_uses", "use_count", "status"),
-                      drop = FALSE],
-                  rownames = FALSE, selection = "single",
-                  options = list(pageLength = 10, order = list(list(5, "desc"))))
-  })
-
-  # Same check for user-type invitations — scoped to type=="user"
-  # because the group path doesn't run cops_validate_username and this
-  # form shouldn't enforce rules the API doesn't.
-  output$invite_target_msg <- renderUI({
-    if (!identical(cops_or_dash(input$invite_type, "user"), "user"))
-      return(NULL)
-    u <- trimws(cops_or_dash(input$invite_target, ""))
-    if (!nzchar(u)) return(NULL)
-    if (is.null(cops_validate_username(u)))
-      return(div(class = "cops-field-error", role = "alert",
-                 "Not a valid Linux username"))
-    NULL
-  })
-
-  observeEvent(input$invite_create, {
-    if (cops_tm_blocked()) return()
-    if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
-                               session_token)) return()
-    type <- cops_or_dash(input$invite_type, "")
-    target <- cops_or_dash(input$invite_target, "")
-    reason <- cops_or_dash(input$invite_reason, "")
-    actor <- session_user()
-    tryCatch({
-      if (type == "user") {
-        u <- cops_validate_username(target)
-        if (is.null(u)) stop("Enter a valid Linux username")
-        if (!cops_server_user_exists(u)) stop("Linux user does not exist")
-        ares <- cops_api_auth_admin("invitation_create",
-          list(username = u, reason = reason), actor = actor)
-        if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
-                                              "invitation_create failed"))
-        invite_code_display(NULL)
-      } else if (type == "group") {
-        role <- cops_or_dash(input$invite_role, "viewer")
-        max_uses <- as.integer(input$invite_max_uses)
-        if (is.na(max_uses) || max_uses < 1) stop("Max uses must be at least 1")
-        expiry <- as.integer(input$invite_expiry_minutes)
-        if (is.na(expiry) || expiry < 1) stop("Expiry must be at least 1 minute")
-        ares <- cops_api_auth_admin("invitation_create_group",
-          list(group = target, role = role, max_uses = max_uses,
-               expiry_minutes = expiry), actor = actor)
-        if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
-                                              "invitation_create_group failed"))
-        invite_code_display(cops_or_dash(ares$data$result, ""))
-      } else {
-        stop("Invalid invitation type")
-      }
-      invitations_refresh(invitations_refresh() + 1L)
-      showNotification("Invitation created", type = "message", session = session)
-    }, error = function(e) {
-      showNotification(conditionMessage(e), type = "error", session = session)
-    })
-  })
-
-  invite_revoke_pending <- reactiveVal(NULL)
-
-  observeEvent(input$invite_revoke, {
-    if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
-                               session_token)) return()
-    idx <- input$invitations_table_rows_selected
-    df <- isolate(invitations_frame())
-    if (is.null(idx) || length(idx) == 0 || idx > nrow(df)) {
-      showNotification("Select an invitation to revoke", type = "warning", session = session)
-      return()
-    }
-    # Resolve index -> server-side id and put the RESOLVED id in the
-    # confirm: the invitations frame can shift between render and click,
-    # so the operator must approve the actual target, not a stale index.
-    id <- df$invitation_id[idx]
-    nonce <- cops_confirm_new_nonce()
-    invite_revoke_pending(list(id = id, nonce = nonce))
-    cops_browser_confirm(session,
-      title = "Revoke invitation?",
-      message = sprintf("Revoke invitation %s? The code can no longer be redeemed.", id),
-      confirm_label = "Revoke",
-      severity = "warning",
-      confirm_id = "invite_revoke_confirm",
-      cancel_id = "invite_revoke_cancel",
-      request_id = nonce,
-      details = list(Invitation = id))
-  })
-
-  observeEvent(input$invite_revoke_cancel, {
-    invite_revoke_pending(NULL)
-    cops_confirm_dismiss(session)
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$invite_revoke_confirm, {
-    staged <- invite_revoke_pending()
-    if (is.null(staged) ||
-        !cops_confirm_ok(input$invite_revoke_confirm, staged$nonce)) {
-      cops_confirm_dismiss(session)
-      return()
-    }
-    invite_revoke_pending(NULL)
-    cops_confirm_dismiss(session)
-    if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
-                               session_token)) return()
-    id <- staged$id
-    tryCatch({
-      ares <- cops_api_auth_admin("invitation_revoke",
-        list(invitation_id = id), actor = session_user())
-      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
-                                            "invitation_revoke failed"))
-      invitations_refresh(invitations_refresh() + 1L)
-      showNotification("Invitation revoked", type = "message", session = session)
-    }, error = function(e) {
-      showNotification(conditionMessage(e), type = "error", session = session)
-    })
-  })
 
 
 
@@ -9712,57 +9288,6 @@ server <- function(input, output, session) {
     NULL
   })
 
-  # --- Config: chassis group patch-assign (ga_hw_*) -------------------------
-  # Bulk-assign assets to a hardware group from the chassis-groups panel.
-  # Same write path as the layout modal — cops_agent_set_group on the
-  # registry's derived `cluster` cell (survives refresh; empty = hand back).
-
-  observe({
-    # Re-populate when the section mounts — update messages sent before
-    # the chassis panel binds are dropped client-side.
-    admin_section_key()
-    req(session_capability_cached("*"))
-    updateSelectizeInput(session, "ga_hw_members", server = TRUE,
-      choices = tryCatch(cops_asset_picker_choices(),
-                         error = function(e) character(0)))
-    updateSelectInput(session, "ga_hw_group",
-      choices = c("(unassign)" = "",
-                  tryCatch(cops_group_choices(), error = function(e) character(0)),
-                  "Custom…" = "custom"))
-  })
-
-  output$ga_hw_custom_ui <- renderUI({
-    if (identical(input$ga_hw_group, "custom"))
-      textInput("ga_hw_custom", "Custom group",
-                placeholder = "e.g. baremetal", width = "160px")
-    else NULL
-  })
-
-  output$ga_hw_result <- renderUI(NULL)
-
-  observeEvent(input$ga_hw_apply, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    grp <- cops_or_dash(input$ga_hw_group, "")
-    if (identical(grp, "custom"))
-      grp <- trimws(cops_or_dash(input$ga_hw_custom, ""))
-    res <- cops_group_assign_apply(input$ga_hw_members, grp,
-      actor = cops_or_dash(session_user(), "operator"))
-    if (!isTRUE(res$ok) && !isTRUE(res$assigned > 0)) {
-      output$ga_hw_result <- renderUI(div(class = "cops-commission-error",
-        cops_or_dash(res$error, paste(res$errors, collapse = "; "))))
-      return()
-    }
-    output$ga_hw_result <- renderUI(
-      if (isTRUE(res$failed > 0)) div(class = "cops-commission-error",
-        sprintf("%d assigned; %d failed: %s", res$assigned, res$failed,
-                paste(res$errors, collapse = "; ")))
-      else NULL)
-    showNotification(sprintf("Group %s: %d asset(s) assigned",
-      if (nzchar(grp)) grp else "(unassigned)", res$assigned),
-      type = "message", duration = 3)
-    layout_trigger(layout_trigger() + 1)
-  }, ignoreInit = TRUE)
 
   # --- Config: add/edit cluster ---------------------------------------------
 
@@ -10201,31 +9726,6 @@ server <- function(input, output, session) {
     invisible(TRUE)
   }
 
-  output$cfg_initiate_checklist <- renderUI({
-    req(session_capability_cached("*"))
-    steps <- initiate_steps()
-    if (length(steps) == 0) return(NULL)
-    items <- lapply(steps, function(s) {
-      icon_map <- list(
-        pending = icon("circle", class = "cops-step-pending"),
-        running = icon("spinner", class = "cops-step-running fa-spin"),
-        ok = icon("check-circle", class = "cops-step-ok"),
-        fail = icon("times-circle", class = "cops-step-fail"),
-        skip = icon("minus-circle", class = "cops-step-skip")
-      )
-      ic <- icon_map[[s$status]]
-      if (is.null(ic)) ic <- icon_map[["pending"]]
-      cls <- paste0("cops-checklist-item cops-checklist-", s$status)
-      tagList(
-        tags$div(class = cls,
-          ic,
-          tags$span(class = "cops-checklist-label", s$label),
-          if (nzchar(s$detail)) tags$span(class = "cops-checklist-detail", s$detail)
-        )
-      )
-    })
-    div(class = "cops-checklist", items)
-  })
 
   observeEvent(input$cfg_initiate, {
     if (cops_tm_blocked()) return()
@@ -11659,229 +11159,8 @@ server <- function(input, output, session) {
                      type = "message", duration = 3)
   })
 
-  # Apply bulk inventory text to racks.csv
-  observeEvent(input$cfg_inventory_apply, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    if (cops_tm_blocked()) return()
-    text <- input$cfg_inventory_bulk
-    if (is.null(text) || !nzchar(trimws(text))) {
-      showNotification("Paste inventory data first", type = "error")
-      return()
-    }
-    pending_action(list(type = "inv_apply", text = text,
-                        nonce = cops_confirm_new_nonce(),
-                        requested_by = cops_or_dash(session_user(), ""),
-                        requested_at = as.numeric(Sys.time())))
-  }, ignoreInit = TRUE)
 
-  do_inventory_apply <- function(text) {
-    if (is.null(text) || !nzchar(trimws(text))) {
-      showNotification("Paste inventory data first", type = "error")
-      return()
-    }
-    lines <- strsplit(trimws(text), "\n")[[1]]
-    lines <- trimws(lines)
-    lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
-    if (length(lines) == 0) {
-      showNotification("No valid rows found", type = "error")
-      return()
-    }
-    # Parse each line in the canonical file format (a legacy `type` column
-    # at position 5 is tolerated and dropped).
-    n_cols <- length(COPS_INVENTORY_FILE_COLUMNS)
-    rows <- list()
-    bmc_entries <- list()
-    errors <- character(0)
-    for (i in seq_along(lines)) {
-      fields <- strsplit(lines[i], ",")[[1]]
-      fields <- trimws(fields)
-      if (length(fields) < 3) {
-        errors <- c(errors, sprintf("Line %d: need at least hostname,rack,ru (got %d fields)", i, length(fields)))
-        next
-      }
-      if (length(fields) == n_cols + 1L) fields <- fields[-5L]
-      if (length(fields) > n_cols) {
-        errors <- c(errors, sprintf("Line %d: too many fields (got %d, expected %d)", i, length(fields), n_cols))
-        next
-      }
-      while (length(fields) < n_cols) fields <- c(fields, "")
-      device <- fields[1]
-      if (!nzchar(device)) {
-        errors <- c(errors, sprintf("Line %d: missing hostname", i))
-        next
-      }
-      ru <- suppressWarnings(as.integer(fields[3]))
-      if (is.na(ru) || ru < 1 || ru > 50) {
-        errors <- c(errors, sprintf("Line %d: invalid RU '%s' for %s", i, fields[3], device))
-        next
-      }
-      height <- suppressWarnings(as.integer(fields[4]))
-      if (is.na(height) || height < 1) height <- 1
-      profile <- cops_profile_normalize(fields[5])
-      if (identical(profile, "auto")) {
-        errors <- c(errors, sprintf(
-          "Line %d: 'auto' is a detection policy, not an asset profile (%s)",
-          i, device))
-        next
-      }
-      ipmi_ip <- trimws(fields[6])
-      ipmi_user <- trimws(fields[7])
-      rows[[length(rows) + 1]] <- list(
-        hostname = device, rack = fields[2], ru = ru,
-        height = height, profile = profile,
-        bmc_ip = ipmi_ip, bmc_user = ipmi_user,
-        bmc_check = fields[8])
-      # Build BMC map entry if IP is provided
-      if (nzchar(ipmi_ip)) {
-        bmc_entries[[device]] <- ipmi_ip
-      }
-    }
-    if (length(errors) > 0) {
-      output$cfg_inventory_result <- renderUI({
-        div(class = "cops-commission-error",
-          tags$ul(lapply(errors, function(e) tags$li(e))))
-      })
-      showNotification(sprintf("%d error(s) found", length(errors)), type = "error")
-      return()
-    }
-    if (length(rows) == 0) {
-      showNotification("No valid rows to apply", type = "error")
-      return()
-    }
-    # Verify the new CSV layout before overwriting the source of truth.
-    # Write to a temp file, load it, and only commit if there are no format
-    # or overlap issues.
-    racks_path <- cops_racks_path()
-    csv_lines <- COPS_INVENTORY_HEADER
-    for (r in rows) {
-      csv_lines <- c(csv_lines, paste(c(
-        r$hostname, r$rack, as.integer(r$ru), as.integer(r$height),
-        r$profile, r$bmc_ip, r$bmc_user,
-        r$bmc_check), collapse = ","))
-    }
-    tmp <- tempfile(pattern = ".racks.verify.", tmpdir = dirname(racks_path))
-    on.exit(unlink(tmp), add = TRUE)
-    writeLines(csv_lines, tmp)
-    verify <- cops_load_local_racks(tmp)
-    if (!verify$configured || length(verify$issues) > 0) {
-      output$cfg_inventory_result <- renderUI({
-        div(class = "cops-commission-error",
-          tags$ul(lapply(verify$issues, function(e) tags$li(e))))
-      })
-      showNotification(sprintf("%d layout issue(s) found", length(verify$issues)),
-                       type = "error")
-      return()
-    }
-    # No issues — replace the live racks file through the one mutation
-    # path (lock + live-truth overlay + backup + atomic write + refresh).
-    new_frame <- cops_inventory_csv_read(tmp)
-    res <- cops_inventory_mutate(racks_path, function(f) new_frame,
-      actor = cops_or_dash(session_user(), "operator"),
-      op = "inventory_paste_apply",
-      create_infra = TRUE)
-    if (!isTRUE(res$ok)) {
-      showNotification(cops_or_dash(res$error, "Inventory write failed"),
-                       type = "error")
-      return()
-    }
-    inventory_csv_warn(res)
-    # Update BMC map with new entries (merge with existing)
-    bmc_path <- cops_bmc_map_path()
-    if (length(bmc_entries) > 0) {
-      existing_bmc <- character(0)
-      existing_names <- character(0)
-      if (cops_fs_exists(bmc_path)) {
-        bmc_lines <- readLines(bmc_path, warn = FALSE)
-        for (bl in bmc_lines) {
-          bt <- trimws(bl)
-          if (!nzchar(bt) || startsWith(bt, "#")) next
-          bp <- strsplit(bt, ":")[[1]]
-          if (length(bp) >= 1) existing_names <- c(existing_names, trimws(bp[1]))
-          existing_bmc <- c(existing_bmc, bl)
-        }
-      }
-      for (nm in names(bmc_entries)) {
-        if (!(nm %in% existing_names)) {
-          existing_bmc <- c(existing_bmc, sprintf("%s:%s", nm, bmc_entries[[nm]]))
-        }
-      }
-      writeLines(existing_bmc, bmc_path)
-    }
-    # Trigger rack layout reload
-    layout_trigger(layout_trigger() + 1)
-    output$cfg_inventory_result <- renderUI({
-      div(class = "cops-banner",
-        sprintf("Applied %d device(s) to rack layout. ", length(rows)),
-        if (length(bmc_entries) > 0) sprintf("%d BMC map entries added. ", length(bmc_entries)) else "",
-        "Rack view updated.")
-    })
-    showNotification(sprintf("Applied %d devices to rack layout", length(rows)),
-                     type = "message", duration = 3)
-  }
 
-  # Clear all server entries from racks.csv
-  inv_clear_pending <- reactiveVal(NULL)
-
-  observeEvent(input$cfg_inventory_clear, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    nonce <- cops_confirm_new_nonce()
-    inv_clear_pending(nonce)
-    cops_browser_confirm(session,
-      title = "Clear ALL inventory?",
-      message = "This wipes every device from racks.csv and clears the BMC map. The rack layout becomes empty.",
-      confirm_label = "Clear Inventory",
-      severity = "danger",
-      confirm_id = "inv_clear_confirm",
-      cancel_id = "inv_clear_cancel",
-      request_id = nonce,
-      details = list(Scope = "entire physical inventory + BMC map"))
-  })
-
-  observeEvent(input$inv_clear_cancel, {
-    inv_clear_pending(NULL)
-    cops_confirm_dismiss(session)
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$inv_clear_confirm, {
-    staged <- inv_clear_pending()
-    if (is.null(staged) ||
-        !cops_confirm_ok(input$inv_clear_confirm, staged)) {
-      cops_confirm_dismiss(session)
-      return()
-    }
-    inv_clear_pending(NULL)
-    cops_confirm_dismiss(session)
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    racks_path <- cops_racks_path()
-    # Wipe the rack CSV completely — canonical header only, no devices
-    res <- cops_inventory_mutate(racks_path, function(f)
-      f[0, , drop = FALSE],
-      actor = cops_or_dash(session_user(), "operator"),
-      op = "inventory_clear")
-    if (!isTRUE(res$ok)) {
-      showNotification(cops_or_dash(res$error, "Inventory write failed"),
-                       type = "error")
-      return()
-    }
-    # Clear the BMC map too
-    bmc_path <- cops_bmc_map_path()
-    if (cops_fs_exists(bmc_path)) writeLines(character(0), bmc_path)
-    inventory_csv_warn(res)
-    # Clear the BMC map too
-    bmc_path <- cops_bmc_map_path()
-    if (cops_fs_exists(bmc_path)) writeLines(character(0), bmc_path)
-    # Clear the text area
-    updateTextAreaInput(session, "cfg_inventory_bulk", value = "")
-    # Trigger rack layout reload so rack view disappears
-    layout_trigger(layout_trigger() + 1)
-    output$cfg_inventory_result <- renderUI({
-      div(class = "cops-banner", "Inventory cleared. Rack layout is now empty.")
-    })
-    showNotification("Inventory cleared — rack view reset to empty", type = "message", duration = 3)
-  })
 
 
 
@@ -12222,10 +11501,6 @@ server <- function(input, output, session) {
 
   outputOptions(output, "network_infographic", suspendWhenHidden = FALSE)
 
-  output$network_tree <- renderUI({
-    req(session_data_allowed("nodes:view"), input$main_nav == "Network Topology")
-    cops_network_tree_ui(network_model())
-  })
 
   output$network_tree_detail <- renderUI({
     req(session_data_allowed("nodes:view"), input$main_nav == "Network Topology",
@@ -12237,7 +11512,6 @@ server <- function(input, output, session) {
     cops_network_tree_detail_ui(detail)
   })
 
-  outputOptions(output, "network_tree", suspendWhenHidden = TRUE)
   outputOptions(output, "network_tree_detail", suspendWhenHidden = TRUE)
 
   observeEvent(input$cops_network_tree_expand, {
@@ -12377,18 +11651,6 @@ server <- function(input, output, session) {
     }
   )
 
-  output$network_download_report <- downloadHandler(
-    filename = function() sprintf("cops-network-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
-    content = function(file) {
-      # The pre-warmed artifact is fleet-wide. Cluster-scoped sessions may
-      # export their filtered CSV/JSON model but must never receive this cache.
-      if (!session_capability_allowed("nodes:view")) stop("Not authorized")
-      cache_file <- cops_network_report_latest_path()
-      model <- if (cops_network_report_html_valid(cache_file)) NULL else network_model()
-      cops_network_report_download(model, file, COPS_VERSION, cache_file = cache_file)
-    },
-    contentType = "text/html"
-  )
 
   # --- Main navigation > Documentation --------------------------------------
   docs_active_id <- reactiveVal("documentation-center")
@@ -13121,25 +12383,6 @@ server <- function(input, output, session) {
     contentType = "text/markdown; charset=utf-8"
   )
 
-  # --- Data Center Report export -------------------------------------------
-  output$export_report_btn <- downloadHandler(
-    filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
-    content = function(file) {
-      if (!session_capability_allowed("inventory:view")) stop("Not authorized")
-      cache_file <- cops_report_latest_path()
-      data <- if (cops_report_html_valid(cache_file)) NULL else view_data()
-      cops_report_download(data, file, COPS_VERSION, cache_file = cache_file)
-    },
-    contentType = "text/html"
-  )
 
-  output$export_report_pdf_btn <- downloadHandler(
-    filename = function() sprintf("cops-data-center-report-%s.pdf", format(Sys.time(), "%Y%m%d_%H%M%S")),
-    content = function(file) {
-      if (!session_capability_allowed("inventory:view")) stop("Not authorized")
-      cops_report_pdf_download(file)
-    },
-    contentType = "application/pdf"
-  )
 
 }

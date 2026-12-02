@@ -138,7 +138,9 @@ assert(identical(unname(tools::md5sum(cache_file)), unname(tools::md5sum(downloa
        "download handler did not copy the finished cached report")
 
 app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
-assert(grepl('contentType = "text/html"', app, fixed = TRUE), "report download MIME type is missing")
+assert(!grepl('output$export_report_btn <- downloadHandler(', app, fixed = TRUE) &&
+       !grepl('output$export_report_pdf_btn <- downloadHandler(', app, fixed = TRUE),
+       "data-center report downloads stay retired as session-bound handlers")
 report_ui <- paste(readLines("R/report_ui.R", warn = FALSE), collapse = "\n")
 assert(grepl('"COPS_Data_Center_Report_Latest.html"', report_ui, fixed = TRUE),
        "Report Center must use the finished static data center report")
