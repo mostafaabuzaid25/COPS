@@ -327,7 +327,13 @@ Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + acc
 
 Mission Control Pro appearance checks use the Playwright module and Chromium
 provisioning discovered by `bin/cops-ui-verify` (`NODE_PATH` and
-`COPS_UI_BROWSER`):
+`COPS_UI_BROWSER`). On this host both live under the labdata harness —
+export before running the `node`/`Rscript` checks directly:
+
+```bash
+export NODE_PATH=/mnt/labdata/cops-work/ui-harness/node_modules
+export COPS_UI_BROWSER=/mnt/labdata/cops-work/ui-harness/browsers/chromium-1134/chrome-linux/chrome
+```
 
 ```bash
 node tests/test-theme-appearance.js             # preference/prepaint/keyboard/dynamic appbar

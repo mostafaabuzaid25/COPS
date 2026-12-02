@@ -790,9 +790,6 @@
       var elapsed = performance.now() - started;
       var status = document.getElementById('cops-net-flow-status');
       if (status) status.textContent = model.domains.length + ' network domains rendered in ' + elapsed.toFixed(1) + ' ms';
-      if (typeof Shiny !== 'undefined') {
-        Shiny.setInputValue('cops_network_flow_render_ms', elapsed, {priority: 'event'});
-      }
     });
   }
 
