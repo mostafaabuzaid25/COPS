@@ -2701,3 +2701,34 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Link selection when multiple paths exist: prefer the fabric/overlay
   (mtu-9000 high-bandwidth) over the 1G management network; the 1G path
   is a management convenience, not the agent data path.
+
+### Production deployment — 2026-12-02 21:29 UTC, cops-mgm1 → CT 100
+
+- User-authorized deploy of source fix commit `efcd0939` ("correct API
+  health, LDAP transport, and SEL timestamp handling"). CT 100 `cops-core`
+  currently runs on **cops-mgm1** (migrated back from mgm2 — verified via
+  `pct list`; mgm2 has no 100.conf).
+- Scoped payload, 4 runtime files via `pct push` into `/opt/COPS`:
+  `R/issues_ui.R`, `R/app_server.R`, `R/directory_ldap.R`,
+  `docs/reputation.md`. 4/4 sha256 matched source inside CT 100.
+  `config/site.yml` intentionally NOT pushed (deployment-specific values);
+  `tests/*` not runtime.
+- Rollback: CT 100 `/var/backups/cops-docpub/cops-issuesfix-efcd0939-20261202T212924Z/`
+  `previous.tar` + `receipt.json`. Host staging `/tmp/cops-deploy-efcd0939` removed.
+- Restarted ONLY `cops-app.service` (21:29 UTC). Post-restart ~90s R
+  source-load window (loadcmp warnings benign); then login 200,
+  :3838 listening 192.168.196.100, cops-api/cops-refresh active.
+- **Live-verified on prod (authenticated browser, same session):**
+  Hardware Issues SEL `First/Last detected` now ISO-normalized with
+  **zero inverted rows** (was string-sorted inversion on every row);
+  Config → API Health renders real diagnostics ("request metrics,
+  per-route latency percentiles, error counters…") instead of the
+  permanent `Metrics payload unavailable` ERROR card.
+- Whole-app click-test sweep completed same session pre-deploy: all 9
+  tabs + node drawer, every interactive element except power control,
+  mutating actions to confirm/interlock boundary only — no defects
+  beyond the two shipped fixes. Job detail panel, DT scrollHead sort,
+  disabled-during-collect buttons all confirmed working as designed.
+- PUBLISHED / ACTIVATED. Agent-side `directory_ldap.R` node lookups are
+  source-tested only (13 lifecycle tests); no live agent lookup was
+  exercised.
