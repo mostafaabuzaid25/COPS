@@ -115,7 +115,7 @@ expect_equal(jsonlite::fromJSON(file.path(stale_root, "config", "fetch_status.js
 
 expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
 expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
-# Normalized in-band availability states (agent-side `ipmitool -I open`).
+# Legacy normalized in-band availability states (pre-migration records).
 expect_equal(cops_ipmi_power_state("", "tool_missing"), "tool_missing",
              "in-band tool-missing state passes through")
 expect_equal(cops_ipmi_power_state("", "device_missing"), "device_missing",
@@ -176,9 +176,10 @@ expect_equal(gpu_parsed$gpus[[1]]$memory_used_mb, 53037, "GPU memory parser")
 expect_equal(gpu_parsed$gpus[[1]]$power_limit_w, 700, "GPU power limit parser")
 expect_equal(gpu_parsed$gpus[[1]]$clock_gr_mhz, 1980, "GPU clock parser")
 expect_equal(gpu_parsed$gpus[[1]]$pstate, "P0", "GPU pstate parser")
-# Retired transports: no management-side BMC client remains.  Hardware data
-# arrives through the Target Agent API (in-band ipmitool on the node), so the
-# old OOB command builder and credential-profile reader must not exist.
+# Retired transports: no management-side ipmitool client remains.  Hardware
+# data arrives through the OOB FreeIPMI lane (bin/cops-oob-collect ->
+# cops_oob_collect_fleet() -> CopsFreeIpmiAdapter), so the old management-side
+# command builder and credential-profile reader must not exist.
 expect(!exists("cops_ipmi_cmd", mode = "function"),
        "management-side BMC command builder is retired")
 expect(!exists("cops_bmc_profile_reader", mode = "function"),

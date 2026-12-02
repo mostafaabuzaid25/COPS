@@ -1,8 +1,8 @@
 """Local BMC address detection for identity reporting.
 
 The canonical Agent<->inventory reconciliation key is the BMC IP.
-In-band IPMI is PURGED — the agent never runs ``ipmitool`` or any local
-IPMI driver.  BMC binding metadata is supplied out-of-band: inventory
+In-band IPMI is PURGED from detection — this module never runs
+``ipmitool`` or any local IPMI driver.  BMC binding metadata is supplied out-of-band: inventory
 (racks.csv) and the management-side credential store are authoritative,
 so detection reports empty values honestly unless a previously cached
 result is still fresh (written by an older agent; it expires quickly).

@@ -3,10 +3,12 @@
 The legacy probe reuses the same shell program the old COPS SSH collector ran,
 so the node-side parsers in R/collect.R continue to work unchanged.
 
-BMC data is NOT collected here: in-band IPMI is retired.  BMC sensor, SEL,
-FRU, chassis and power telemetry come from the management-side FreeIPMI
-out-of-band collector; this agent's payload keeps the ``ipmi`` record shape
-populated with an honest retired marker so old consumers degrade cleanly.
+BMC telemetry is primarily the management-side FreeIPMI out-of-band
+collector's job.  ``collect_ipmi()`` below is the marked in-band FALLBACK
+lane — read-only ``ipmi-dcmi``/``ipmi-chassis`` probes (FreeIPMI, never
+``ipmitool``) that only fill gaps where the management node cannot reach
+the BMC network.  The ``ipmi`` record keeps its historical shape and an
+honest retired/degraded marker so old consumers degrade cleanly.
 """
 
 import os
