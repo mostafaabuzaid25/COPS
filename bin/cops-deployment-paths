@@ -25,7 +25,8 @@ COPS_DEPLOY_UNITS=(
   cops-hpc-ops-api cops-hpc-ops-notify-worker.timer
   cops-hpc-ops-notify-worker cops-hpc-ops-weekly-report.timer
   cops-hpc-ops-weekly-report cops-serve cops-ollama
-  cops-app cops-api cops-refresh
+  cops-app cops-api cops-refresh cops-hpc-ops-backup.timer
+  cops-hpc-ops-backup
 )
 # Unit FILE glob patterns (for removal + backup collection).  Quoted so the
 # patterns stay LITERAL — unquoted globs would expand at source time and the

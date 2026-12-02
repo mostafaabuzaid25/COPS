@@ -268,6 +268,15 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     if (!custom_rule_started()) return(NULL)
     div(class = "cops-field-error", role = "alert", label)
   }
+  output$custom_rule_editor_title <- renderUI({
+    req(authorized("custom-rules:manage"))
+    editing <- custom_rule_editing()
+    if (is.null(editing) || !nzchar(cops_or_dash(editing$rule_id, ""))) {
+      "New Custom Rule"
+    } else {
+      sprintf("Edit Rule — %s", cops_or_dash(editing$name, editing$rule_id))
+    }
+  })
   output$custom_rule_name_msg <- renderUI(
     custom_rule_req_msg("custom_rule_name", "Rule name is required."))
   output$custom_rule_script_msg <- renderUI(
