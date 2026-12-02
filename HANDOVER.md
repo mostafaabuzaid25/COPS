@@ -2839,3 +2839,17 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - `agent-update-all` group `job-agent-update-all-09bd37ebb2` dispatched at
   ~23:52 UTC; jobs_total=268; children verify via heartbeat.
   Verification pending — do not call rollout complete until children finish.
+- Rollout final (policy: outcomes compared after dispatch, failures reported
+  not auto-fixed): 287 children → 250 COMPLETED, 16 DISPATCHED (heartbeat
+  window), 21 FAILED — 20 `updater endpoint refused the connection`
+  (classct001-006, classt03/05/07/08/09, compt373, gput053/055, lab2t/3t/6t/7t/8t/9t —
+  powered-off or no updater listener) + hpc5 `update upd-dryrun already in
+  flight` (same node blocked the 1.3.5 rollout — stale dry-run lock, needs
+  operator clear on that node).
+- **266 assets report agent_version 1.3.6**; 13 remain 1.2.1, 8 on 1.3.3.
+- Post-rollout sweep (23:55): 1318 NICs still carry 0 LLDP — agents emit the
+  sections but no node has lldpd/lldpad installed. Remaining activations are
+  operator-side: (a) install lldpad on fleet (package change), or (b) enroll
+  switch rows + creds in snmp_assets.csv/snmp_creds.json for the deployed
+  FDB collector → fdb edges + arp_gateway edges (265 nodes carry ARP
+  neighbors today).
