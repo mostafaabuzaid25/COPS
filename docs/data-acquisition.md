@@ -309,7 +309,7 @@ IPMI 2.0 LAN to the bound BMC through `cops_oob_exec` — the agent
 
 **Power-on from a fully powered-off host works only through the OOB
 path**: the agent is offline too, so no agent route could help.
-When the asset has a verified BMC endpoint, a bound credential profile,
+When the asset has a verified BMC endpoint, a bound credential record,
 and the operator holds `oob.power.on`, the drawer shows the OOB plane as
 available and offers the power buttons. The action still passes the
 maintenance interlock (drain, zero jobs, fresh evidence) — only the
@@ -328,7 +328,7 @@ One SEL service fronts exactly one path — `CopsSelService`
 transport is the management-side OOB control plane:
 
 - every read is one explicit FreeIPMI `ipmi-sel` session over remote
-  IPMI 2.0 LAN to the verified bound BMC endpoint (credential profile +
+  IPMI 2.0 LAN to the verified bound BMC endpoint (credential record +
   `oob.sel.read` permission);
 - every clear is one `ipmi-sel --clear` through `CopsOobProvider`
   (`oob.sel.clear`) behind confirmation + archive-first + journal,

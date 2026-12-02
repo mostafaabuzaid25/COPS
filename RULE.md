@@ -50,8 +50,11 @@
 ## Hardware
 
 - Redfish is retired.
-- Agent-local collection is OS-native ONLY (`/proc`, `/sys`, DMI, hwmon) —
-  the agent runs zero IPMI of any kind .
+- Agent-local collection is OS-native ONLY (`/proc`, `/sys`, DMI, hwmon)
+  for telemetry — the agent's only IPMI uses are (a) the read-only
+  in-band FreeIPMI power-state fallback for nodes without OOB reach
+  (`legacy.py` `collect_ipmi`, marked `inband_fallback`) and (b) the
+  one-shot in-band account provisioning below.  No network IPMI ever.
 - BMC telemetry (sensors/FRU/chassis/identity/power) comes from the
   management-side OOB FreeIPMI read-only sweep
   (`R/services/oob_collect_service.R`, `COPS_FREEIPMI_READ_OPS`,
@@ -63,12 +66,24 @@
 - SEL is OOB-only end to end: the agent's `/api/v1/sel` answers an
   honest `unsupported`; reads and clears go through the OOB
   collector/control plane (`CopsSelService`), never an agent lane.
+- BMC credentials are agent-provisioned per node — no shared
+  operator-managed profiles.  The agent's ONE in-band IPMI exception is
+  `bmc_provision` (`cops-agent bmc-provision`, run at install/update and
+  once at service start when no account record exists): local FreeIPMI
+  `ipmi-config` over `/dev/ipmi*` creates/refreshes the dedicated `cops`
+  admin account with a random per-node password — no network IPMI, no
+  credential reads.  The password rides the mTLS heartbeat
+  (`bmc_account`) into the root-only store; the OOB lane then
+  authenticates per node.  Legacy `profiles`/`node_credentials`
+  profile-id bindings keep resolving until a node reports its
+  provisioned account.
 - OPEN BMC is vendor-neutral browser navigation to a verified BMC
   endpoint; it requires no LANplus credential.  VNC CONSOLE runs a native
   VNC client on the management host against the BMC's real VNC service;
   it needs an explicit `vnc{enabled,port,password}` block on the bound
-  credential profile (never vendor-inferred) — missing pieces report the
-  exact `vnc_*`/`credential_missing` reason, never `bmc_web` fallback.
+  credential record or profile (never vendor-inferred) — missing pieces
+  report the exact `vnc_*`/`credential_missing` reason, never `bmc_web`
+  fallback.
   The VNC password stays server-side in a per-session 0600 file — it
   never reaches the browser/noVNC.
 - An offline host with no OOB provider is honestly UNAVAILABLE.

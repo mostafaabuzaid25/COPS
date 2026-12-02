@@ -540,7 +540,7 @@ See [`security.md`](security.md) for the full model.
 | Login page unavailable | HTTPS server certificate, frontend proxy, tunnel, and Shiny listener |
 | Password sign-in fails | Account access/credential state, rate limit, and reset workflow |
 | Rack node missing | Inventory row, rack filter/page, merged snapshot, and hostname mapping |
-| IPMI unavailable | BMC binding, credential profile, session limit, and FreeIPMI reachability test |
+| IPMI unavailable | BMC binding, credential record (agent-provisioned), session limit, and FreeIPMI reachability test |
 | SSH unavailable | Power state, SSH target/key, host key, firewall, and sshd |
 | Slurm empty | Cluster config, head-node SSH, Slurm CLI, and state file |
 | GPU missing | Expected GRES, power/SSH, driver, and `nvidia-smi` output |

@@ -1,10 +1,16 @@
 #!/usr/bin/env Rscript
-# tests/test-bmc-creds.R — protected BMC credential-profile store contract.
+# tests/test-bmc-creds.R — protected BMC credential store contract.
 #
-#   * passwords are WRITE-ONLY: list/upsert/bind responses never carry them
-#   * blank password on edit PRESERVES the existing secret
-#   * a new password replaces the secret (verified against the raw store)
-#   * asset <-> profile binding works; removing a profile unbinds assets
+# Agent-provisioned model: each node's agent creates the `cops` BMC
+# account in-band and reports the generated password over mTLS; the mgmt
+# side stores per-node records — no operator-managed profiles.
+#
+#   * cops_bmc_creds_store_agent writes a direct per-node record
+#   * re-reporting the identical record is a deduped no-op write
+#   * a rotated password replaces the stored secret
+#   * invalid/host-less/userless records are refused
+#   * passwords are WRITE-ONLY: list responses never carry them
+#   * legacy profile bindings still list (migration view, read-only)
 #   * TEST is read-only: only the allowlisted chassis power status can run,
 #     and the password never reaches argv/audit/results
 #   * unauthenticated actors are denied; the setup-token path works ONLY
@@ -42,7 +48,7 @@ cops_setup_token_valid <- function(tok)
   isTRUE(.test_env$setup_active) && identical(tok, .test_env$setup_token)
 
 # Read-only test path — the endpoint/exec boundary is stubbed so no real
-# ipmitool runs; the runner records argv/env to prove secret hygiene.
+# FreeIPMI runs; the runner records argv/env to prove secret hygiene.
 cops_oob_endpoint <- function(asset) .test_env$endpoint[[asset]]
 cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
   if (is.null(runner)) runner <- function(argv, env, timeout) {
@@ -58,194 +64,136 @@ source(file.path(base, "R", "services", "bmc_creds_service.R"))
 ADMIN <- "root-admin"
 .test_env$granted <- ADMIN
 
-# --- create -----------------------------------------------------------------
-res <- cops_bmc_creds_upsert(ADMIN, "dell-nodes", "ops_bmc",
-                             password = "s3cret-one", vendor_hint = "dell")
-expect(isTRUE(res$ok) && isTRUE(res$data$created) &&
-         isTRUE(res$data$configured),
-       "profile create succeeds and reports configured")
-expect(!"password" %in% names(res$data),
-       "upsert response never carries the password")
-
-# --- list is write-only -----------------------------------------------------
-lst <- cops_bmc_creds_list(ADMIN)
-expect(isTRUE(lst$ok) && length(lst$data$profiles) == 1L,
-       "list returns the profile")
-prof <- lst$data$profiles[[1]]
-expect(!"password" %in% names(prof) && isTRUE(prof$configured),
-       "list shows CONFIGURED without the secret")
-blob <- paste(capture.output(str(lst)), collapse = "\n")
-expect(!grepl("s3cret-one", blob, fixed = TRUE),
-       "stored password never appears in list output")
-
-# --- blank edit preserves the secret ---------------------------------------
-res <- cops_bmc_creds_upsert(ADMIN, "dell-nodes", "ops_bmc2",
-                             password = "", vendor_hint = "dell")
-expect(isTRUE(res$ok) && !isTRUE(res$data$created),
-       "blank-password edit updates in place")
+# --- store_agent: per-node provisioned record --------------------------------
+acct <- list(username = "cops", password = "gen-secret-one",
+             slot = 4L, channel = 1L, provisioned_at = "2026-12-02T16:00:00Z")
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct)),
+       "agent-provisioned account stores")
 raw <- fromJSON(creds_path, simplifyVector = FALSE)
-expect(identical(raw$profiles[[1]]$password, "s3cret-one") &&
-         identical(raw$profiles[[1]]$username, "ops_bmc2"),
-       "blank edit preserves the stored secret, updates other fields")
-
-# --- replacement works -------------------------------------------------------
-res <- cops_bmc_creds_upsert(ADMIN, "dell-nodes", "ops_bmc2",
-                             password = "s3cret-two")
-raw <- fromJSON(creds_path, simplifyVector = FALSE)
-expect(identical(raw$profiles[[1]]$password, "s3cret-two"),
-       "explicit password replaces the secret")
-
-# --- store file mode --------------------------------------------------------
+rec <- raw$node_credentials$node340
+expect(identical(rec$username, "cops") &&
+       identical(rec$password, "gen-secret-one") &&
+       identical(rec$source, "agent_provisioned") &&
+       identical(rec$slot, 4L),
+       "store writes a direct per-node credential record")
 expect(identical(sprintf("%o", file.info(creds_path)$mode %% 512), "600"),
        "credential store is written mode 0600")
 
-# --- binding -----------------------------------------------------------------
-res <- cops_bmc_creds_bind(ADMIN, "node340", "dell-nodes")
-expect(isTRUE(res$ok) &&
-         identical(res$data$profile, "dell-nodes"),
-       "asset binding to a known profile succeeds")
-bad <- cops_bmc_creds_bind(ADMIN, "node341", "no-such-profile")
-expect(!isTRUE(bad$ok) && identical(bad$error$status, "not_found"),
-       "binding to an unknown profile is refused")
+# identical re-report dedups — the account re-sends until acknowledged;
+# the file must not rewrite on an identical record (byte-identical check,
+# not just mtime — sub-second granularity varies by fs)
+before <- paste(readLines(creds_path, warn = FALSE), collapse = "\n")
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct)) &&
+       identical(paste(readLines(creds_path, warn = FALSE),
+                       collapse = "\n"), before),
+       "an identical account report is a deduped no-op write")
+
+# rotation replaces the secret
+acct2 <- modifyList(acct, list(password = "gen-secret-two",
+                               provisioned_at = "2026-12-02T17:00:00Z"))
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct2)))
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(raw$node_credentials$node340$password, "gen-secret-two"),
+       "a rotated password replaces the stored secret")
+
+# invalid records refused
+expect(!isTRUE(cops_bmc_creds_store_agent("", acct2)),
+       "empty hostname refused")
+expect(!isTRUE(cops_bmc_creds_store_agent("node341",
+    list(username = "cops", password = ""))),
+       "empty password refused")
+expect(!isTRUE(cops_bmc_creds_store_agent("node341",
+    list(username = "bad;user", password = "x"))),
+       "unsafe username refused")
+expect(!isTRUE(cops_bmc_creds_store_agent("node341",
+    list(username = "cops"))),
+       "missing password refused")
+expect(!isTRUE(cops_bmc_creds_store_agent("node341",
+    list(username = "cops", password = paste(rep("x", 65), collapse = "")))),
+       "oversized password refused at the boundary")
+
+# --- list is write-only -----------------------------------------------------
+lst <- cops_bmc_creds_list(ADMIN)
+expect(isTRUE(lst$ok) && length(lst$data$accounts) == 1L,
+       "list returns the provisioned account")
+acct_row <- lst$data$accounts[[1]]
+expect(identical(acct_row$host, "node340") &&
+       identical(acct_row$username, "cops") &&
+       isTRUE(acct_row$configured) && identical(acct_row$slot, 4L) &&
+       !"password" %in% names(acct_row),
+       "list shows the account descriptor without the secret")
+blob <- paste(capture.output(str(lst)), collapse = "\n")
+expect(!grepl("gen-secret-two", blob, fixed = TRUE),
+       "stored password never appears in list output")
+
+# --- legacy profile bindings still list (migration view) ---------------------
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+raw$profiles <- list(list(id = "dell-idrac", username = "ops_bmc",
+                          password = "legacy-secret", enabled = TRUE))
+raw$node_credentials$node341 <- "dell-idrac"
+writeLines(toJSON(raw, auto_unbox = TRUE, pretty = TRUE), creds_path)
+lst <- cops_bmc_creds_list(ADMIN)
+expect(length(lst$data$legacy_bindings) == 1L &&
+       identical(lst$data$legacy_bindings$node341, "dell-idrac") &&
+       length(lst$data$profiles) == 1L,
+       "legacy profile bindings list for the migration view")
+expect(!grepl("legacy-secret",
+              paste(capture.output(str(lst)), collapse = "\n"), fixed = TRUE),
+       "legacy profile secrets never appear in list output")
 
 # --- read-only test action ---------------------------------------------------
 .test_env$endpoint <- list(node340 = list(
-  ok = TRUE, bmc_ip = "10.0.0.40", bmc_user = "ops_bmc2",
-  cred = list(ok = TRUE, password = "s3cret-two", profile = "dell-nodes")))
+  ok = TRUE, bmc_ip = "10.0.0.40", bmc_user = "cops",
+  cred = list(ok = TRUE, password = "gen-secret-two",
+              profile = "agent_provisioned")))
 t <- cops_bmc_creds_test(ADMIN, "node340")
 expect(isTRUE(t$ok) && identical(t$data$status, "reachable"),
        "credential test reports reachable on success")
-expect(!grepl("s3cret-two", paste(capture.output(str(t)),
+expect(!grepl("gen-secret-two", paste(capture.output(str(t)),
               capture.output(str(.test_env$audit)), collapse = "\n"),
               fixed = TRUE),
        "test result and audit never expose the password")
 
-# missing endpoint -> honest 'unavailable'
 t2 <- cops_bmc_creds_test(ADMIN, "ghost")
 expect(isTRUE(t2$ok) && identical(t2$data$status, "unavailable"),
        "asset without a verified endpoint tests as unavailable")
 
-# --- remove unbinds assets ---------------------------------------------------
-res <- cops_bmc_creds_remove(ADMIN, "dell-nodes")
-expect(isTRUE(res$ok) && "node340" %in% res$data$unbound,
-       "profile removal reports the unbound assets")
-lst <- cops_bmc_creds_list(ADMIN)
-expect(length(lst$data$profiles) == 0L &&
-         length(lst$data$node_credentials) == 0L,
-       "store is empty after removal")
-
 # --- authorization -----------------------------------------------------------
-denied <- cops_bmc_creds_upsert("random-user", "x", "y", password = "z")
+denied <- cops_bmc_creds_list("random-user")
 expect(!isTRUE(denied$ok) &&
          identical(denied$error$status, "permission_denied"),
        "unauthorized actor is denied")
+denied <- cops_bmc_creds_test("random-user", "node340")
+expect(!isTRUE(denied$ok), "unauthorized actor cannot run the probe")
 
 # --- setup-token path: valid only during first-run setup ---------------------
 .test_env$setup_active <- TRUE
-res <- cops_bmc_creds_upsert("setup", "ilo-nodes", "hp_bmc",
-                             password = "s3cret-three",
-                             setup_token = "cst-test-token-123")
+res <- cops_bmc_creds_list("setup", setup_token = "cst-test-token-123")
 expect(isTRUE(res$ok),
        "valid setup token authorizes during first-run setup")
-res <- cops_bmc_creds_upsert("setup", "bad", "u", password = "p",
-                           setup_token = "wrong-token")
+res <- cops_bmc_creds_list("setup", setup_token = "wrong-token")
 expect(!isTRUE(res$ok), "a wrong setup token is still denied")
 .test_env$setup_active <- FALSE
-res <- cops_bmc_creds_upsert("setup", "late", "u", password = "p",
-                           setup_token = "cst-test-token-123")
+res <- cops_bmc_creds_list("setup", setup_token = "cst-test-token-123")
 expect(!isTRUE(res$ok),
        "the setup token is dead once setup mode closes")
 
-# --- VNC profile block --------------------------------------------------------
-# The VNC password is a SEPARATE secret from the BMC password — write-only,
-# preserve-on-blank, replaced on set, removed with the profile, and never
-# present in list output or audit detail.
-
-res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
-                             password = "bmc-secret",
-                             vnc_enabled = TRUE, vnc_port = "5901",
-                             vnc_password = "vnc-secret-one")
-expect(isTRUE(res$ok) && isTRUE(res$data$created),
-       "profile create with a VNC password succeeds")
-expect(isTRUE(res$data$vnc$enabled) &&
-         identical(res$data$vnc$port, 5901L) &&
-         isTRUE(res$data$vnc$password_configured),
-       "upsert reports VNC enabled/port/configured without the secret")
-expect(!grepl("vnc-secret-one", deparse(res$data$vnc), fixed = TRUE),
-       "upsert response never carries the VNC password")
-
-raw <- fromJSON(creds_path, simplifyVector = FALSE)
-vp <- raw$profiles[[length(raw$profiles)]]$vnc
-expect(isTRUE(vp$enabled) && identical(vp$password, "vnc-secret-one") &&
-         identical(vp$port, 5901L),
-       "VNC block is stored in the protected profile")
-expect(identical(raw$profiles[[length(raw$profiles)]]$password, "bmc-secret"),
-       "VNC password does not overwrite the BMC password")
-expect(identical(sprintf("%o", file.info(creds_path)$mode %% 512), "600"),
-       "store stays mode 0600 with a VNC secret inside")
-
-lst <- cops_bmc_creds_list(ADMIN)
-vp_list <- lst$data$profiles[[length(lst$data$profiles)]]$vnc
-expect(isTRUE(vp_list$enabled) && identical(vp_list$port, 5901L) &&
-         isTRUE(vp_list$password_configured) &&
-         !"password" %in% names(vp_list),
-       "list reports VNC configured state, never the secret")
-expect(!grepl("vnc-secret-one",
-              paste(capture.output(str(lst)), collapse = "\n"), fixed = TRUE),
-       "stored VNC password never appears in list output")
-
-# blank VNC password on edit preserves the stored secret; new replaces it
-res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
-                             vnc_enabled = TRUE, vnc_password = "")
-raw <- fromJSON(creds_path, simplifyVector = FALSE)
-expect(identical(raw$profiles[[length(raw$profiles)]]$vnc$password,
-                 "vnc-secret-one"),
-       "blank VNC password on edit preserves the stored secret")
-res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
-                             vnc_enabled = TRUE, vnc_password = "vnc-secret-two")
-raw <- fromJSON(creds_path, simplifyVector = FALSE)
-expect(identical(raw$profiles[[length(raw$profiles)]]$vnc$password,
-                 "vnc-secret-two"),
-       "a new VNC password replaces the stored secret")
-
-# disabling VNC preserves the secret but drops the capability descriptor
-res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
-                             vnc_enabled = FALSE)
-raw <- fromJSON(creds_path, simplifyVector = FALSE)
-expect(identical(raw$profiles[[length(raw$profiles)]]$vnc$password,
-                 "vnc-secret-two") &&
-         identical(raw$profiles[[length(raw$profiles)]]$vnc$enabled, FALSE),
-       "disabling VNC preserves the secret and disables the flag")
-lst <- cops_bmc_creds_list(ADMIN)
-expect(!isTRUE(lst$data$profiles[[length(lst$data$profiles)]]$vnc$enabled),
-       "disabled VNC reports disabled in list")
-
-# invalid VNC port is rejected
-bad <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
-                             vnc_enabled = TRUE, vnc_port = "99999")
-expect(!isTRUE(bad$ok) && identical(bad$error$status, "invalid_request"),
-       "VNC port outside 1-65535 is rejected")
-bad <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
-                             vnc_enabled = TRUE, vnc_port = "abc")
-expect(!isTRUE(bad$ok), "non-numeric VNC port is rejected")
-
-# audit history contains no VNC secret
-audit_blob <- paste(capture.output(str(.test_env$audit)), collapse = "\n")
-expect(!grepl("vnc-secret", audit_blob, fixed = TRUE),
-       "audit events never carry the VNC password")
-
 # --- read-only VNC endpoint test ----------------------------------------------
+# VNC config is an optional block on the node credential record (or a
+# file-level default) — the probe stays strictly read-only and never
+# exposes the VNC secret.
 cops_oob_vnc_lookup <- function(asset) {
   if (!identical(asset, "vnc-host")) {
     return(list(ok = FALSE, error_code = "vnc_not_configured",
-                message = "no VNC configuration on the bound credential profile"))
+                message = "no VNC configuration on the bound credential record"))
   }
   list(ok = TRUE, enabled = TRUE, port = 5901L, password = "vnc-secret-two",
-       password_configured = TRUE, profile = "vnc-nodes")
+       password_configured = TRUE, profile = "agent_provisioned")
 }
 .test_env$endpoint$`vnc-host` <- list(
-  ok = TRUE, bmc_ip = "10.0.0.99", bmc_user = "ops_bmc",
-  cred = list(ok = TRUE, password = "bmc-secret", profile = "vnc-nodes"))
+  ok = TRUE, bmc_ip = "10.0.0.99", bmc_user = "cops",
+  cred = list(ok = TRUE, password = "gen-secret-two",
+              profile = "agent_provisioned"))
 
 tv <- cops_bmc_creds_test_vnc(ADMIN, "vnc-host",
   connect = function(host, port, timeout) {
@@ -281,12 +229,5 @@ expect(identical(tv$data$status, "timeout"),
 tv <- cops_bmc_creds_test_vnc(ADMIN, "ghost-vnc")
 expect(identical(tv$data$status, "unavailable"),
        "asset without a verified endpoint tests as unavailable")
-
-# removing the profile removes the VNC secret with it
-res <- cops_bmc_creds_remove(ADMIN, "vnc-nodes")
-raw <- fromJSON(creds_path, simplifyVector = FALSE)
-expect(!grepl("vnc-secret-two", paste(readLines(creds_path), collapse = "\n"),
-              fixed = TRUE),
-       "removing the profile removes the VNC secret from the store")
 
 cat("BMC credential service tests: OK\n")

@@ -1169,6 +1169,46 @@ cops_agent_heartbeat <- function(payload) {
 
   # Desired state: pending update request survives agent downtime.
   asset <- cops_registry_get_asset(asset_id, con)
+
+  # Agent-provisioned BMC account — the generated per-node credential
+  # rides this mTLS beat only until acknowledged (send-until-acked): the
+  # reply carries bmc_account_stored; the agent re-sends when the store
+  # loses the record, so a wiped file self-heals.  The store key is the
+  # asset's PRE-BEAT enrolled name (canonical/os_hostname from before
+  # this beat's upsert) — canonical_hostname converges to whatever the
+  # beat reports, so keying on the post-upsert value would let a forged
+  # hostname claim another node's credential record.  Storage failure
+  # must never reject the beat.
+  bmc_cred_host <- tolower(cops_or_dash(
+    cops_registry_str((prev %||% list())$canonical_hostname %||%
+                      (prev %||% list())$os_hostname),
+    cops_or_dash(payload$hostname, "")))
+  bmc_account_stored <- FALSE
+  if (exists("cops_bmc_creds_store_agent", mode = "function") &&
+      nzchar(bmc_cred_host)) {
+    if (is.list(payload$bmc_account)) {
+      bmc_account_stored <- tryCatch(
+        isTRUE(cops_bmc_creds_store_agent(bmc_cred_host,
+                                          payload$bmc_account)),
+        error = function(e) {
+          cops_swallow_log("bmc_account store", e); FALSE
+        })
+    } else {
+      # Steady-state beats omit the account — the flag still reports the
+      # record's presence so a wiped store turns the agent's reporting
+      # back on.
+      bmc_account_stored <- tryCatch({
+        p <- cops_bmc_creds_path()
+        rec <- if (nzchar(cops_or_dash(p, "")) && file.exists(p)) {
+          cfg <- tryCatch(jsonlite::fromJSON(p, simplifyVector = FALSE),
+                          error = function(e) NULL)
+          (cfg$node_credentials %||% list())[[bmc_cred_host]]
+        }
+        is.list(rec) && nzchar(as.character(rec$password %||% ""))
+      }, error = function(e) FALSE)
+    }
+  }
+
   desired <- NULL
   dv <- cops_registry_str(asset$desired_version %||% NA)
   iv <- cops_registry_str(asset$installed_version %||% "")
@@ -1203,6 +1243,7 @@ cops_agent_heartbeat <- function(payload) {
     asset_id = asset_id, status = status,
     desired_state = desired,
     heartbeat_sec = hb,
+    bmc_account_stored = bmc_account_stored,
     edge = edge_adv))
 }
 

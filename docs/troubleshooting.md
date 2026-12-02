@@ -196,7 +196,7 @@ in-band IPMI; the agent carries no IPMI path). If the agent is unreachable, OS t
   credential + permission exist.
 OOB FreeIPMI availability states (normalized):
 - `bmc_not_mapped` — no BMC endpoint binding for this asset.
-- `credential_missing` — no bound credential profile / empty secret.
+- `credential_missing` — no bound credential record / empty secret (agent has not provisioned its account yet).
 - `unreachable` / `connection_timeout` — RMCP+ session could not be
   established to the bound BMC endpoint.
 - `authentication_failed` / `insufficient_privilege` — credential
@@ -205,7 +205,7 @@ OOB FreeIPMI availability states (normalized):
 - `unsupported_capability` — the BMC can't serve the op (e.g. no DCMI).
 - `oob_not_configured` — the provider is disabled
   (`oob_lanplus`/`COPS_OOB_LANPLUS`), no VNC configuration exists on the
-  bound credential profile, or no BMC endpoint exists.
+  bound credential record, or no BMC endpoint exists.
 
 ### Verify on the node (admin shell)
 
@@ -217,7 +217,7 @@ sudo bmc-info -h <bmc-ip> -D LAN_2_0 -u <user> -p '<pass>'
 ```
 
 BMC availability is recoverable from `<COPS_MGMT>` (fix the binding,
-credential profile, network route, or BMC session limit). Legacy
+credential record, network route, or BMC session limit). Legacy
 agent-side `tool_missing`/`device_missing`/`permission_denied` states
 exist only on pre-migration historical records — current agents carry
 no IPMI path.
@@ -227,7 +227,7 @@ no IPMI path.
 Chassis power is an OOB control-plane op — `cops_oob_exec` →
 `ipmipower` over remote IPMI 2.0 LAN to the bound BMC. Check:
 
-1. the asset's BMC binding + credential profile (BMC Credentials page);
+1. the asset's BMC binding + credential record (BMC Credentials page — provisioned automatically by the node's agent);
 2. the action's recorded availability reason (`bmc_not_mapped`,
    `credential_missing`, `unreachable`, `oob_not_configured`, ...);
 3. Slurm drain/job safety evidence and confirmation binding;
@@ -286,7 +286,7 @@ SEL reads run through `CopsSelService` — OOB-only.  Every explicit SEL read is
 
 A clear has three outcomes: `cleared` (verified by re-read), `sel_clear_unverified` (the command executed or may have — a timeout counts — but verification failed or found records remaining), and `sel_clear_failed` (no provider executed). `sel_clear_unverified` never publishes `events = []`: the previous record stays marked `unknown_after_clear`, the SEL tab shows `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL, and **no automatic retry runs on any provider** — investigate manually, then REFRESH SEL to reconcile. Audit distinguishes `sel.clear.executed` / `sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
 
-VNC CONSOLE availability reasons: `vnc_not_configured` (the bound credential profile has no `vnc` block — enable VNC on the profile in Config → Infrastructure → BMC Credentials), `vnc_disabled` (profile VNC block present but `enabled = false`), `vnc_port_missing` (enabled but no port), `vnc_password_missing` (enabled but no VNC password stored), `vnc_client_missing` (no native `vncviewer` on the management host), `provider_missing` (Xvfb/x11vnc/websockify not installed), `endpoint_missing` (no verified BMC address), `credential_missing` (no credential profile bound to the asset), `permission_denied` (`bmc.vnc.open` not granted). The VNC console is a real native VNC client session — it is never inferred from vendor and never falls back to BMC Web; use OPEN BMC for the BMC's own web UI instead.
+VNC CONSOLE availability reasons: `vnc_not_configured` (the bound credential record has no `vnc` block — add one to the node's record in the root-only store), `vnc_disabled` (profile VNC block present but `enabled = false`), `vnc_port_missing` (enabled but no port), `vnc_password_missing` (enabled but no VNC password stored), `vnc_client_missing` (no native `vncviewer` on the management host), `provider_missing` (Xvfb/x11vnc/websockify not installed), `endpoint_missing` (no verified BMC address), `credential_missing` (no credential record bound to the asset), `permission_denied` (`bmc.vnc.open` not granted). The VNC console is a real native VNC client session — it is never inferred from vendor and never falls back to BMC Web; use OPEN BMC for the BMC's own web UI instead.
 
 VNC paste (`Shift+Insert` / `PASTE TEXT`) errors: `paste_too_large` (exceeds `console_paste_max_bytes`, default 16 KiB — not truncated), `paste_busy` (a paste is already in flight for that session), `paste_tool_missing` (`xdotool` not installed on the management host), `console_window_unavailable` (no VNC viewer window on the session display), `console_session_closed` (session ended mid-paste), `console_session_expired` / `console_session_forbidden` (session gone or owned by another login). If the browser denies clipboard access the popup falls back to the Paste Text dialog — the feature never depends on the remote VNC clipboard protocol.
 

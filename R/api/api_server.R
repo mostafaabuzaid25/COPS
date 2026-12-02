@@ -28,9 +28,6 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "oob.sol_deactivate"  = cops_api_oob_sol_deactivate(params, actor),
     # BMC credential-profile administration (write-only secrets).
     "bmc.creds.list"      = cops_api_bmc_creds_list(params, actor),
-    "bmc.creds.upsert"    = cops_api_bmc_creds_upsert(params, actor),
-    "bmc.creds.remove"    = cops_api_bmc_creds_remove(params, actor),
-    "bmc.creds.bind"      = cops_api_bmc_creds_bind(params, actor),
     "bmc.creds.test"      = cops_api_bmc_creds_test(params, actor),
     "bmc.creds.test_vnc"  = cops_api_bmc_creds_test_vnc(params, actor),
     "oob.bmc_web"         = cops_api_oob_bmc_web(params, actor),

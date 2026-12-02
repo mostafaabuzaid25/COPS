@@ -444,8 +444,8 @@ cops_admin_section_body <- function(key) {
     `agents-enrollment` = ,
     `agents-updates` = cops_agent_ui("agent_mgmt"),
     `bmc-profiles` = cops_config_workspace(
-      "BMC credential profiles",
-      "Out-of-band credential profiles for the FreeIPMI control plane (Power/SEL/SOL). Secrets live in the root-only store and never reach the browser.",
+      "BMC credentials",
+      "Per-node BMC accounts provisioned in-band by each agent for the FreeIPMI control plane (Power/SEL/SOL). Secrets live in the root-only store and never reach the browser.",
       icon_name = "key", eyebrow = "Hardware access",
       badges = tagList(
         cops_config_badge("Write-only secrets", "lock", "good"),
@@ -453,8 +453,8 @@ cops_admin_section_body <- function(key) {
       class = "cops-config-bmc",
       cops_bmc_creds_profiles_ui()),
     `bmc-bindings` = cops_config_workspace(
-      "Asset bindings",
-      "Map an asset/hostname (or alias) to a credential profile. Out-of-band FreeIPMI Power/SEL/SOL actions resolve the profile through this map.",
+      "Credential bindings",
+      "The node-credentials map: agent-provisioned per-node accounts, plus any legacy profile bindings still honored during migration. OOB FreeIPMI Power/SEL/SOL actions resolve credentials through this map.",
       icon_name = "link", eyebrow = "Hardware access",
       class = "cops-config-bmc",
       cops_bmc_creds_bindings_ui()),

@@ -46,10 +46,12 @@ cops_bmc_creds_path <- function() {
     return(list(profiles = list(), node_credentials = list(),
                 .error = "credential store is unreadable"))
   }
-  list(profiles = cfg$profiles %||% list(),
-       node_credentials = cfg$node_credentials %||% list(),
-       username = cfg$username %||% "",
-       password = cfg$password %||% "")
+  # Unrecognized top-level keys (e.g. a file-level `vnc` default block)
+  # pass through untouched — a read-modify-write must never erase them.
+  c(cfg, list(profiles = cfg$profiles %||% list(),
+              node_credentials = cfg$node_credentials %||% list(),
+              username = cfg$username %||% "",
+              password = cfg$password %||% ""))
 }
 
 #' Atomic write of the store — tempfile in the same directory, mode 0600,
@@ -134,21 +136,102 @@ cops_bmc_creds_list <- function(actor = "", setup_token = NULL) {
   store <- .cops_bmc_creds_read(path)
   if (!is.null(store$.error)) return(cops_error("io_error", store$.error))
   info <- file.info(path)
+  # node_credentials records: agent-provisioned entries are lists
+  # {username, password, slot, ...}; legacy entries are profile-id
+  # strings — surfaced separately so the migration state is visible.
+  accounts <- list()
+  legacy <- list()
+  for (nm in names(store$node_credentials %||% list())) {
+    v <- store$node_credentials[[nm]]
+    if (is.list(v)) {
+      accounts[[nm]] <- list(
+        host = nm,
+        username = as.character(v$username %||% ""),
+        configured = nzchar(as.character(v$password %||% "")),
+        source = as.character(v$source %||% "agent_provisioned"),
+        slot = v$slot %||% NA,
+        channel = v$channel %||% NA,
+        provisioned_at = as.character(v$provisioned_at %||% ""),
+        updated_at = as.character(v$updated_at %||% ""),
+        vnc = if (is.list(v$vnc)) list(
+          enabled = isTRUE(v$vnc$enabled),
+          port = v$vnc$port %||% NA) else NULL)
+    } else {
+      legacy[[nm]] <- as.character(v)
+    }
+  }
+  # Legacy profile catalog — read-only view; the profile mechanism is
+  # retired and entries disappear as nodes land on the provisioned lane.
   profiles <- lapply(store$profiles, function(p) {
     list(id = as.character(p$id %||% ""),
          username = as.character(p$username %||% ""),
          configured = nzchar(as.character(p$password %||% "")),
-         vendor_hint = as.character(p$vendor_hint %||% p$vendor %||% ""),
          enabled = !identical(p$enabled, FALSE),
          vnc = cops_bmc_profile_vnc(p))
   })
-  bindings <- lapply(store$node_credentials, as.character)
   list(ok = TRUE, data = list(
     path = path,
     owner = cops_or_dash(info$uname, "unknown"),
     mode = if (is.null(info$mode)) "" else sprintf("%o", info$mode %% 512),
-    profiles = profiles,
-    node_credentials = bindings))
+    accounts = unname(accounts),
+    legacy_bindings = legacy,
+    profiles = profiles))
+}
+
+#' Store an agent-provisioned BMC account.  The agent creates the `cops`
+#' user in-band (ipmi-config over /dev/ipmi*) and reports the generated
+#' password inside its mTLS heartbeat; this write is the mgmt-side sink.
+#'
+#' node_credentials[<hostname>] := list(username, password, source,
+#'   slot, channel, provisioned_at, updated_at) — a direct per-node
+#'   credential record, no profile indirection.  Dedup: an identical
+#'   incoming record is a no-op (heartbeats re-send the account every
+#'   beat; the file is only touched on real change).
+#'
+#' Returns TRUE when the record was (or already is) stored; FALSE on a
+#' write failure — callers log, never reject the heartbeat itself.
+cops_bmc_creds_store_agent <- function(hostname, account,
+                                      path = cops_bmc_creds_path()) {
+  host <- as.character(hostname %||% "")[1L]
+  user <- as.character(account$username %||% "")[1L]
+  pass <- as.character(account$password %||% "")[1L]
+  if (is.na(host) || is.na(user) || is.na(pass) ||
+      !nzchar(host) || !nzchar(pass) || nchar(pass) > 64L) return(FALSE)
+  if (!grepl("^[A-Za-z0-9._ -]{1,32}$", user) ||
+      !grepl("^[A-Za-z0-9._-]{1,253}$", host)) return(FALSE)
+  store <- .cops_bmc_creds_read(path)
+  if (!is.null(store$.error)) return(FALSE)
+  cur <- store$node_credentials[[host]]
+  want <- list(username = user, password = pass,
+               source = "agent_provisioned",
+               slot = suppressWarnings(as.integer(account$slot %||% NA)),
+               channel = suppressWarnings(as.integer(account$channel %||% NA)),
+               provisioned_at = as.character(account$provisioned_at %||% ""),
+               updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
+                                   tz = "UTC"))
+  # A legacy profile-id binding being superseded is preserved on the
+  # record — the profile catalog stays in the store, so a failed
+  # provisioned credential can be re-pointed by hand, and the lookup
+  # falls back to it when the record's own secret is unusable.
+  if (is.character(cur) && nzchar(cur)) want$superseded_profile <- cur
+  if (is.list(cur) && is.null(want$superseded_profile) &&
+      nzchar(cops_or_dash(cur$superseded_profile, "")))
+    want$superseded_profile <- as.character(cur$superseded_profile)
+  if (is.list(cur) && identical(cur$username, want$username) &&
+      identical(cur$password, want$password)) return(TRUE)
+  store$node_credentials[[host]] <- want
+  ok <- isTRUE(.cops_bmc_creds_write(store, path)$ok)
+  if (ok && exists("cops_audit_log", mode = "function")) {
+    # The file's own contract: every mutation emits an audit event —
+    # deduped re-reports skip this; only real changes are recorded and
+    # the secret is never logged.
+    .cops_bmc_creds_audit(
+      "agent", "store_agent", host,
+      if (nzchar(cops_or_dash(want$superseded_profile, "")))
+        sprintf("supersedes profile %s", want$superseded_profile)
+      else "provisioned")
+  }
+  ok
 }
 
 #' Documented site default VNC port — the BMC Credentials form pre-fills
@@ -170,229 +253,6 @@ cops_bmc_vnc_default_port <- function() {
   p
 }
 
-#' Create or update a credential profile.  `password` semantics:
-#'   NULL/""   -> preserve the existing secret on update; error on create
-#'   non-empty -> replace the stored secret
-#' VNC block semantics (the VNC secret is independent of the BMC password):
-#'   vnc_enabled  NULL -> preserve on update / FALSE on create
-#'   vnc_port     NULL/"" -> preserve on update / site default on create
-#'   vnc_password NULL/"" -> preserve on update; blank never clears
-#'   A vnc block is stored whenever any vnc_* field is supplied or the
-#'   profile already carries one; disabling VNC preserves the secret.
-#' Returns the profile descriptor WITHOUT any secret.
-cops_bmc_creds_upsert <- function(actor, id, username, password = NULL,
-                                  vendor_hint = "", enabled = TRUE,
-                                  vnc_enabled = NULL, vnc_port = NULL,
-                                  vnc_password = NULL,
-                                  path = cops_bmc_creds_path(),
-                                  setup_token = NULL) {
-  if (!.cops_bmc_creds_authorized(actor, setup_token)) {
-    return(.cops_bmc_creds_deny(actor, "upsert"))
-  }
-  id <- trimws(as.character(id)[1L] %||% "")
-  username <- trimws(as.character(username)[1L] %||% "")
-  if (!grepl("^[A-Za-z0-9._-]{1,64}$", id)) {
-    return(cops_error("invalid_request",
-                      "Profile id must be 1-64 chars of [A-Za-z0-9._-]"))
-  }
-  if (!grepl("^[A-Za-z0-9._ -]{1,32}$", username)) {
-    return(cops_error("invalid_request",
-                      "Username is not a safe BMC account name"))
-  }
-  store <- .cops_bmc_creds_read(path)
-  if (!is.null(store$.error)) return(cops_error("io_error", store$.error))
-
-  profiles <- store$profiles
-  idx <- which(vapply(profiles, function(p)
-    identical(as.character(p$id %||% ""), id), logical(1)))
-  existing <- if (length(idx)) profiles[[idx[1]]] else NULL
-  is_new <- is.null(existing)
-
-  secret <- if (is.null(password)) NULL else as.character(password)[1L]
-  if (!nzchar(cops_or_dash(secret, ""))) {
-    if (is_new) {
-      return(cops_error("invalid_request",
-                        "A password is required when creating a profile"))
-    }
-    secret <- as.character(existing$password %||% "")  # preserve existing
-  }
-
-  # --- VNC block -------------------------------------------------------------
-  old_vnc <- existing$vnc %||% list()
-  vnc_supplied <- !is.null(vnc_enabled) || !is.null(vnc_port) ||
-    !is.null(vnc_password) || !is.null(existing$vnc)
-  vnc_rec <- NULL
-  if (isTRUE(vnc_supplied)) {
-    v_enabled <- if (is.null(vnc_enabled)) isTRUE(old_vnc$enabled)
-                 else isTRUE(vnc_enabled)
-    v_port <- .cops_bmc_vnc_port(vnc_port)
-    if (identical(v_port, NA_integer_)) {
-      return(cops_error("invalid_request",
-                        "VNC port must be an integer between 1 and 65535"))
-    }
-    if (is.null(v_port)) {
-      old_port <- suppressWarnings(
-        as.integer(as.character(old_vnc$port %||% "")[1L] %||% NA))
-      v_port <- if (!is.na(old_port) && old_port >= 1L && old_port <= 65535L)
-        old_port else cops_bmc_vnc_default_port()
-    }
-    v_pass <- if (is.null(vnc_password)) NULL else as.character(vnc_password)[1L]
-    if (!nzchar(cops_or_dash(v_pass, ""))) {
-      # Blank on edit preserves the stored VNC secret; it is never cleared
-      # implicitly — removing the profile removes the secret.
-      v_pass <- as.character(old_vnc$password %||% "")
-    }
-    vnc_rec <- list(enabled = v_enabled, port = v_port,
-                    password = cops_or_dash(v_pass, ""))
-  }
-
-  rec <- list(id = id, username = username, password = secret,
-              vendor_hint = as.character(vendor_hint)[1L] %||% "",
-              enabled = isTRUE(enabled))
-  if (!is.null(vnc_rec)) rec$vnc <- vnc_rec
-  if (is_new) profiles[[length(profiles) + 1L]] <- rec else
-    profiles[[idx[1]]] <- rec
-  store$profiles <- profiles
-
-  wr <- .cops_bmc_creds_write(store, path)
-  if (!isTRUE(wr$ok)) {
-    .cops_bmc_creds_audit(actor, "upsert", id, "error")
-    return(wr)
-  }
-  .cops_bmc_creds_audit(actor, if (is_new) "create" else "update", id, "ok")
-  list(ok = TRUE, data = list(id = id, username = username,
-                              configured = TRUE,
-                              vendor_hint = rec$vendor_hint,
-                              enabled = rec$enabled,
-                              vnc = cops_bmc_profile_vnc(rec),
-                              created = is_new))
-}
-
-#' Remove a profile and every asset binding that references it.
-cops_bmc_creds_remove <- function(actor, id, path = cops_bmc_creds_path(),
-                                    setup_token = NULL) {
-  if (!.cops_bmc_creds_authorized(actor, setup_token)) {
-    return(.cops_bmc_creds_deny(actor, "remove"))
-  }
-  id <- trimws(as.character(id)[1L] %||% "")
-  store <- .cops_bmc_creds_read(path)
-  if (!is.null(store$.error)) return(cops_error("io_error", store$.error))
-  keep <- vapply(store$profiles, function(p)
-    !identical(as.character(p$id %||% ""), id), logical(1))
-  if (all(keep)) {
-    return(cops_error("not_found", sprintf("profile '%s' not found", id)))
-  }
-  store$profiles <- store$profiles[keep]
-  bound <- names(store$node_credentials)[
-    vapply(store$node_credentials, function(v) identical(as.character(v), id),
-           logical(1))]
-  for (k in bound) store$node_credentials[[k]] <- NULL
-  wr <- .cops_bmc_creds_write(store, path)
-  if (!isTRUE(wr$ok)) {
-    .cops_bmc_creds_audit(actor, "remove", id, "error")
-    return(wr)
-  }
-  .cops_bmc_creds_audit(actor, "remove", id, "ok")
-  list(ok = TRUE, data = list(id = id, unbound = bound))
-}
-
-#' Bind an asset/hostname to a credential profile (or unbind with
-#' profile_id = "").  The asset key is stored exactly as supplied —
-#' resolution against aliases happens at lookup time.
-cops_bmc_creds_bind <- function(actor, asset, profile_id,
-                                path = cops_bmc_creds_path(),
-                                setup_token = NULL) {
-  if (!.cops_bmc_creds_authorized(actor, setup_token)) {
-    return(.cops_bmc_creds_deny(actor, "bind"))
-  }
-  asset <- trimws(as.character(asset)[1L] %||% "")
-  profile_id <- trimws(as.character(profile_id)[1L] %||% "")
-  if (!grepl("^[A-Za-z0-9._-]{1,128}$", asset)) {
-    return(cops_error("invalid_request", "Invalid asset name"))
-  }
-  store <- .cops_bmc_creds_read(path)
-  if (!is.null(store$.error)) return(cops_error("io_error", store$.error))
-  if (nzchar(profile_id)) {
-    known <- vapply(store$profiles, function(p)
-      identical(as.character(p$id %||% ""), profile_id), logical(1))
-    if (!any(known)) {
-      return(cops_error("not_found",
-                        sprintf("profile '%s' not found", profile_id)))
-    }
-    store$node_credentials[[asset]] <- profile_id
-  } else {
-    store$node_credentials[[asset]] <- NULL
-  }
-  wr <- .cops_bmc_creds_write(store, path)
-  if (!isTRUE(wr$ok)) {
-    .cops_bmc_creds_audit(actor, "bind", asset, "error")
-    return(wr)
-  }
-  .cops_bmc_creds_audit(actor, "bind", asset, "ok")
-  list(ok = TRUE, data = list(asset = asset,
-                              profile = if (nzchar(profile_id)) profile_id else NULL))
-}
-
-#' Bulk-bind every fleet asset whose inventory name or alias contains
-#' `match` (case-insensitive substring) to one profile — a single store
-#' write, not N calls.  `match` is required; an empty pattern would bind
-#' the entire fleet and that must never happen by accident.
-cops_bmc_creds_bind_all <- function(actor, profile_id, match,
-                                    path = cops_bmc_creds_path(),
-                                    setup_token = NULL) {
-  if (!.cops_bmc_creds_authorized(actor, setup_token)) {
-    return(.cops_bmc_creds_deny(actor, "bind_all"))
-  }
-  match <- trimws(as.character(match)[1L] %||% "")
-  profile_id <- trimws(as.character(profile_id)[1L] %||% "")
-  if (!nzchar(match) || nchar(match) < 2L) {
-    return(cops_error("invalid_request",
-                      "A match pattern of at least 2 characters is required"))
-  }
-  if (!nzchar(profile_id)) {
-    return(cops_error("invalid_request",
-                      "A credential profile is required for bind-all"))
-  }
-  store <- .cops_bmc_creds_read(path)
-  if (!is.null(store$.error)) return(cops_error("io_error", store$.error))
-  known <- vapply(store$profiles, function(p)
-    identical(as.character(p$id %||% ""), profile_id), logical(1))
-  if (!any(known)) {
-    return(cops_error("not_found",
-                      sprintf("profile '%s' not found", profile_id)))
-  }
-  # Fleet name universe: registry inventory names + aliases.  A backend
-  # failure fails closed — binding to a wrong/expanded set is worse than
-  # binding nothing.
-  names <- tryCatch({
-    con <- cops_registry_db(); cops_registry_init(con)
-    on.exit(cops_registry_close(con), add = TRUE)
-    assets <- cops_registry_query(
-      con, "SELECT DISTINCT inventory_name FROM assets
-            WHERE inventory_name IS NOT NULL AND inventory_name != ''")
-    als <- cops_registry_query(con, "SELECT DISTINCT alias FROM aliases")
-    unique(c(as.character(assets$inventory_name),
-             as.character(als$alias)))
-  }, error = function(e) NULL)
-  if (is.null(names)) {
-    return(cops_error("io_error", "could not enumerate fleet assets"))
-  }
-  hit <- sort(unique(names[
-    grepl(tolower(match), tolower(names), fixed = TRUE)]))
-  if (!length(hit)) {
-    return(cops_error("not_found",
-                      sprintf("no fleet assets match '%s'", match)))
-  }
-  for (a in hit) store$node_credentials[[a]] <- profile_id
-  wr <- .cops_bmc_creds_write(store, path)
-  if (!isTRUE(wr$ok)) {
-    .cops_bmc_creds_audit(actor, "bind_all", match, "error")
-    return(wr)
-  }
-  .cops_bmc_creds_audit(actor, "bind_all", match, "ok")
-  list(ok = TRUE, data = list(profile = profile_id, match = match,
-                              bound = hit, count = length(hit)))
-}
 
 #' READ-ONLY credential test: runs the allowlisted `chassis power status`
 #' through the FreeIPMI execution boundary.  Never mutates BMC state and

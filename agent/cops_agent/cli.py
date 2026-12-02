@@ -12,6 +12,7 @@ import argparse
 import io
 import json
 import sys
+import threading
 
 from . import SCHEMA_VERSION, __version__
 from .config import AgentConfig, PROFILES, PROFILE_ALIASES
@@ -102,6 +103,21 @@ def cmd_serve(args):
         cfg.configured_profile = cfg.profile
         cfg.profile_mode = "locked"
         cfg.profile_source = "operator_lock"
+
+    # BMC account provisioning — one-shot per node.  Runs in a daemon
+    # thread: when the account record already exists (acked or still
+    # riding the beat) this costs a single file stat and skips — a plain
+    # service restart must not rotate the BMC password; when no record
+    # exists (fresh install on a node with an IPMI driver, or an update
+    # landing this lane) the in-band ipmi-config commit runs once in the
+    # background.  Never blocks service start.
+    try:
+        from .bmc_provision import has_account, provision
+        if not has_account(cfg):
+            threading.Thread(target=provision, args=(cfg,),
+                             daemon=True).start()
+    except Exception:
+        pass
 
     scheduler = Scheduler()
     _register_collectors(cfg, scheduler)
@@ -324,6 +340,12 @@ def main(argv=None):
              "(detected profile, confidence, evidence)")
     p.add_argument("--config")
 
+    p = sub.add_parser(
+        "bmc-provision",
+        help="provision the dedicated in-band BMC account via FreeIPMI "
+             "(best-effort; prints the account JSON or null)")
+    p.add_argument("--config")
+
     sub.add_parser("version", help="print version")
 
     sub.add_parser("units", help="(re)write the systemd unit files")
@@ -363,6 +385,16 @@ def main(argv=None):
             cfg = None
         print(json.dumps(profile_report(cfg=cfg), indent=2,
                          sort_keys=True, default=str))
+        return 0
+    if cmd == "bmc-provision":
+        from .bmc_provision import provision
+        cfg = AgentConfig(path=args.config)
+        rec = provision(cfg)
+        if rec is not None:
+            # The password must not reach stdout/journal — it travels the
+            # mTLS heartbeat only.
+            rec = {k: v for k, v in rec.items() if k != "password"}
+        print(json.dumps(rec))
         return 0
     if cmd == "version":
         print("cops-agent %s (api v1, schema %s)" % (__version__,

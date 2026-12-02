@@ -1142,6 +1142,17 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     systemctl enable --now cops-updater cops-agent \
         || bst_die SERVICE_START "service enable/start failed"
     bst_stage SERVICES_STARTED "cops-agent + cops-updater active"
+    # BMC account provisioning (best-effort): create/refresh the dedicated
+    # in-band `cops` BMC user via local FreeIPMI — no network IPMI and no
+    # shared credential profile.  The generated per-node password rides
+    # the mTLS heartbeat to management, where the OOB FreeIPMI lane picks
+    # it up.  A node without a local IPMI driver simply stays unprovisioned.
+    _bmc_prov_out="$(python3 -m cops_agent.cli bmc-provision 2>/dev/null || :)"
+    if [ -n "$_bmc_prov_out" ] && [ "$_bmc_prov_out" != "null" ]; then
+        bst_stage BMC_ACCOUNT "in-band BMC account provisioned"
+    else
+        bst_stage BMC_ACCOUNT "no local IPMI/provisioning — node stays unprovisioned (non-fatal)"
+    fi
 else
     log "installed; enroll with:  cops-agent setup <role>"
     log "roles: compute cpu gpu storage management cluster-head cluster-login"

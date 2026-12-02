@@ -102,8 +102,9 @@ or "IPMI" was the collection transport from a domain name.
 
 `<COPS_MGMT>` reaches each BMC directly over the management/OOB network.
 The `ipmi` source refreshes through `bin/cops-oob-collect` —
-`cops_oob_collect_fleet()` resolves canonical BMC bindings, checks
-credential profiles, and execs FreeIPMI read-only ops
+`cops_oob_collect_fleet()` resolves canonical BMC bindings, checks the
+per-node credential records agents provisioned in-band (legacy profile
+bindings still resolve during migration), and execs FreeIPMI read-only ops
 (`bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`,
 `ipmi-dcmi`, `ipmipower --stat`) over remote IPMI 2.0 LAN:
 

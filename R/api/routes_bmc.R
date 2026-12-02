@@ -106,32 +106,14 @@ cops_api_oob_vnc <- function(params, actor) {
 cops_api_oob_kvm <- cops_api_oob_vnc
 cops_api_oob_idrac <- cops_api_oob_bmc_web
 
-# --- BMC credential-profile administration -----------------------------------
-# Write-only secret handling: list/bind routes never return passwords; the
-# service enforces bmc.creds.manage, atomic 0600 writes, and audit events.
+# --- BMC credential administration -------------------------------------------
+# Credentials are agent-provisioned per node (in-band FreeIPMI account,
+# password reported over mTLS) — there is no operator-managed profile CRUD.
+# Write-only secret handling: list never returns passwords; the service
+# enforces bmc.creds.manage and audit events.
 
 cops_api_bmc_creds_list <- function(params, actor) {
   cops_bmc_creds_list(actor)
-}
-
-cops_api_bmc_creds_upsert <- function(params, actor) {
-  cops_bmc_creds_upsert(actor,
-    id = params$id, username = params$username,
-    password = params$password,
-    vendor_hint = params$vendor_hint,
-    enabled = isTRUE(params$enabled),
-    vnc_enabled = isTRUE(params$vnc_enabled),
-    vnc_port = params$vnc_port,
-    vnc_password = params$vnc_password)
-}
-
-cops_api_bmc_creds_remove <- function(params, actor) {
-  cops_bmc_creds_remove(actor, id = params$id)
-}
-
-cops_api_bmc_creds_bind <- function(params, actor) {
-  cops_bmc_creds_bind(actor, asset = params$asset,
-                      profile_id = params$profile_id)
 }
 
 cops_api_bmc_creds_test <- function(params, actor) {

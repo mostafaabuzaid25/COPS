@@ -274,6 +274,47 @@ expect_equal(hb2$data$status, "enrollment_pending",
 expect(is.null(hb2$data$desired_state),
              "no desired state for a pending agent")
 
+# --- bmc_account heartbeat delivery -------------------------------------------
+# The agent's in-band-provisioned BMC account rides the mTLS heartbeat; the
+# heartbeat stores it as a direct per-node credential record.
+creds_path <- file.path(tmp, "bmc_creds.json")
+source(file.path(repo, "R", "services", "bmc_creds_service.R"))
+cops_bmc_creds_path <- function() creds_path
+hb4 <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a",
+  bmc_account = list(username = "cops", password = "gen-secret-a",
+                     slot = 4L, channel = 1L,
+                     provisioned_at = "2026-12-02T16:00:00Z")))
+expect(isTRUE(hb4$ok), "heartbeat carrying bmc_account is accepted")
+expect(isTRUE(hb4$data$bmc_account_stored),
+       "the reply acknowledges the stored account (send-until-acked)")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+rec <- stored$node_credentials$`rhel-prod-a`
+expect(identical(rec$username, "cops") &&
+       identical(rec$password, "gen-secret-a") &&
+       identical(rec$source, "agent_provisioned"),
+       "bmc_account lands as a direct per-node credential record")
+# The store key is the enrolled asset's canonical hostname — a forged
+# payload hostname cannot rewrite another node's credential record.
+hb_spoof <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "victim-node",
+  bmc_account = list(username = "cops", password = "attacker-secret")))
+expect(isTRUE(hb_spoof$ok), "spoofed-hostname beat still merges")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(is.null(stored$node_credentials$`victim-node`),
+       "a forged hostname never keys the credential store")
+# An unsafe account payload is refused by the store but never rejects the
+# heartbeat itself.
+hb5 <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a",
+  bmc_account = list(username = "bad;user", password = "x")))
+expect(isTRUE(hb5$ok),
+       "an invalid bmc_account never rejects the heartbeat")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(stored$node_credentials$`rhel-prod-a`$password,
+                 "attacker-secret"),
+       "the invalid report left the stored record untouched")
+
 # --- Heartbeat slurm_* precedence ---------------------------------------------
 # Once the controller identity-map owns slurm_* (authoritative), a heartbeat
 # reporting a different os_hostname must not overwrite it and must not spam

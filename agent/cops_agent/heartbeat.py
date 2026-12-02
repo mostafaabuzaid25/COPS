@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import edgeconn
+from . import bmc_provision, edgeconn
 
 REPO_FILE = "/etc/cops-agent/pip-repo.conf"
 
@@ -310,6 +310,10 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         # for nodes whose agent API is unreachable.
         "agent_uptime_s": health.get("uptime_s"),
         "collectors": health.get("collectors"),
+        # Provisioned in-band BMC account — the management side dedups on
+        # the record, stores it in the root-only credential store, and the
+        # OOB FreeIPMI lane authenticates with the node's own account.
+        "bmc_account": bmc_provision.pending_account(cfg),
     }
 
 
@@ -414,9 +418,23 @@ def post_heartbeat(cfg, identity_fn, health_fn, server=None, pin=True):
         return None
     try:
         raw = raw.decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+        reply = json.loads(raw) if raw.strip() else {}
     except Exception:
         return {}
+    # bmc_account acknowledgment — send-until-acked.  The flag rides the
+    # reply's data envelope (edge fast path and R fallback both set it):
+    # True stops re-sending; False clears the flag so a wiped store
+    # self-heals on the next beat.
+    if isinstance(reply, dict):
+        data = reply.get("data") or {}
+        stored = data.get("bmc_account_stored",
+                          reply.get("bmc_account_stored"))
+        if stored is not None:
+            try:
+                bmc_provision.sync_reported(cfg, bool(stored))
+            except Exception:
+                pass
+    return reply
 
 
 class HeartbeatLoop(object):

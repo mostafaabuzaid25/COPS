@@ -1594,6 +1594,32 @@ def _edge_bootstrap_progress(req):
     return envelope(True, data={"job_id": job_id, "stage": stage}), 200
 
 
+_BMC_CREDS_CACHE = {"mtime_ns": None, "records": {}}
+
+
+def _bmc_cred_recorded(hostname):
+    """True when the root-only credential store holds a direct (list)
+    record for this hostname — the agent-provisioned account.  Read-only,
+    mtime-cached: beats only re-parse the JSON when the file changed."""
+    if not hostname:
+        return False
+    path = (os.environ.get("COPS_BMC_CREDS_FILE")
+            or os.environ.get("COPS_BMC_CREDS")
+            or _site_conf("bmc_creds_file", "")
+            or "/etc/cops-hpc/bmc_creds.json")
+    try:
+        st = os.stat(path)
+        if _BMC_CREDS_CACHE["mtime_ns"] != st.st_mtime_ns:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            _BMC_CREDS_CACHE["records"] = data.get("node_credentials") or {}
+            _BMC_CREDS_CACHE["mtime_ns"] = st.st_mtime_ns
+        return isinstance(
+            _BMC_CREDS_CACHE["records"].get(str(hostname).lower()), dict)
+    except Exception:
+        return False
+
+
 def _edge_heartbeat(payload, peer_fp=""):
     """Hot-path agent heartbeat applied directly to the registry sqlite.
 
@@ -1672,6 +1698,12 @@ def _edge_heartbeat(payload, peer_fp=""):
                     ("certificate_fingerprint",
                      payload.get("certificate_fingerprint")))
                 if k in row_keys)
+
+        # A reported BMC account record always drains through R — the
+        # store-side dedup lives in cops_agent_heartbeat /
+        # cops_bmc_creds_store_agent, not this fast path.
+        if payload.get("bmc_account"):
+            dirty = True
 
         # routes_json: agent self-reported IPs are IP SANs on its cert — the
         # last-resort route when no registered name verifies.
@@ -1816,6 +1848,15 @@ def _edge_heartbeat(payload, peer_fp=""):
     return envelope(True, data={
         "asset_id": asset_id, "status": status,
         "desired_state": desired, "heartbeat_sec": hb_sec,
+        # Send-until-acked: the agent re-sends its provisioned BMC account
+        # until this flag holds — then stays quiet until the store loses
+        # the record (self-healing re-report).  Keyed by the enrolled
+        # asset's canonical hostname — never the self-reported field —
+        # and guarded for pre-migration registries that lack the column.
+        "bmc_account_stored": _bmc_cred_recorded(
+            next((str(row[k]) for k in ("canonical_hostname", "os_hostname")
+                  if row is not None and k in set(row.keys()) and row[k]),
+                 hostname) or hostname),
         # Verified failover metadata: after this CA/mTLS-authenticated beat the
         # agent may canonicalize legacy IP-literal servers onto the durable
         # management name and persist the measured multi-edge candidates.

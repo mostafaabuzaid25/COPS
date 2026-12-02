@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Agent in-band BMC account provisioning tests — mocked ipmi-config.
+
+Run: python3 tests/test_agent_bmc_provision.py
+Covers the contract the OOB credential lane depends on: the generated
+password never reaches argv (0600 commit file), provisioning is
+flock-serialized, only empty/`cops` slots are reused, the 16-char
+password dodges firmware truncation caps, and the state file's
+send-until-acked `reported` flag drives heartbeat re-transmission.
+"""
+
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "agent"))
+
+from cops_agent import bmc_provision  # noqa: E402
+
+
+class _Cfg(object):
+    def __init__(self, state_dir):
+        self.state_dir = state_dir
+
+
+def _checkout(username="", enable="No", password=None):
+    lines = ["Section User2"]
+    lines.append("\tUsername\t\t%s" % username)
+    lines.append("\tEnable_User\t\t%s" % enable)
+    if password is not None:
+        lines.append("\tPassword\t\t%s" % password)
+    lines.append("EndSection")
+    return "\n".join(lines)
+
+
+class BmcProvisionTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="cops-bmcprov-")
+        self.cfg = _Cfg(self.dir)
+        self.state = os.path.join(self.dir, bmc_provision.STATE_FILE)
+        self.calls = []
+        # Default world: in-band device present, ipmi-config installed.
+        self.p_glob = patch.object(bmc_provision.glob, "glob",
+                                 return_value=["/dev/ipmi0"])
+        self.p_have = patch.object(bmc_provision, "have",
+                                 return_value=True)
+        self.p_run = patch.object(bmc_provision, "run",
+                                side_effect=self._fake_run)
+        self.p_glob.start(); self.p_have.start(); self.p_run.start()
+        self.addCleanup(patch.stopall)
+
+    # Scriptable ipmi-config double: --checkout emits `self.checkout`
+    # (dict slot->text or single text), --commit records the filename.
+    def _fake_run(self, argv, timeout=0, **_kw):
+        self.calls.append(list(argv))
+        if "--checkout" in argv:
+            slot = [a.split("=", 1)[1] for a in argv
+                    if a.startswith("--section=")][0]
+            out = self.checkout.get(slot, _checkout())
+            return 0, out, ""
+        if "--commit" in argv:
+            fname = [a.split("=", 1)[1] for a in argv
+                     if a.startswith("--filename=")][0]
+            with open(fname, "r", encoding="utf-8") as fh:
+                self.commit_body = fh.read()
+            return 0, "", ""
+        return 0, "", ""
+
+    def _good_world(self):
+        # Every slot checkout reports an empty disabled user; post-commit
+        # re-checkout reports the committed cops account.
+        self.checkout = {}
+
+    def test_no_inband_device_reports_none(self):
+        bmc_provision.glob.glob.return_value = []
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_no_ipmi_config_reports_none(self):
+        bmc_provision.have.return_value = False
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+
+    def test_full_slots_reports_none(self):
+        self.checkout = {"User%d" % s: _checkout("operator%d" % s, "Yes")
+                         for s in bmc_provision.USER_SLOTS}
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+
+    def test_provisions_first_empty_slot_and_stores_record(self):
+        self.checkout = {"User%d" % s: _checkout("named%d" % s)
+                         for s in (2, 3)}
+        # Post-commit checkout must echo Username + Enable_User.
+        real_run = self._fake_run
+        def run_with_echo(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = real_run(argv, timeout, **kw)
+                self.checkout = {"User%d" % s: _checkout(
+                    "cops", "Yes",
+                    password=self._extracted_pw())
+                    for s in bmc_provision.USER_SLOTS}
+                return rc, out, err
+            return real_run(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_with_echo
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["username"], "cops")
+        self.assertEqual(rec["slot"], 4)  # 2,3 are named -> skipped
+        self.assertEqual(len(rec["password"]), 16)
+        self.assertFalse(rec["reported"])
+        # State file landed 0600 with the same record.
+        self.assertEqual(stat.S_IMODE(os.stat(self.state).st_mode), 0o600)
+        with open(self.state, encoding="utf-8") as fh:
+            stored = json.load(fh)
+        self.assertEqual(stored["password"], rec["password"])
+
+    def _extracted_pw(self):
+        for line in getattr(self, "commit_body", "").splitlines():
+            if line.strip().startswith("Password"):
+                return line.split()[-1]
+        return ""
+
+    def test_password_never_on_argv(self):
+        self.checkout = {}
+        def run_with_echo(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = self._fake_run(argv, timeout, **kw)
+                pw = self._extracted_pw()
+                self.checkout = {"User2": _checkout("cops", "Yes", pw)}
+                return rc, out, err
+            return self._fake_run(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_with_echo
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        for argv in self.calls:
+            self.assertNotIn(rec["password"], argv,
+                             "password must not appear on argv")
+            joined = " ".join(argv)
+            self.assertNotIn(rec["password"], joined)
+        # And it must have gone through the commit FILE.
+        self.assertIn(rec["password"], self.commit_body)
+
+    def test_reuses_existing_cops_slot(self):
+        self.checkout = {"User2": _checkout("root", "Yes"),
+                         "User5": _checkout("cops", "Yes")}
+        def run_with_echo(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = self._fake_run(argv, timeout, **kw)
+                self.checkout = {"User2": _checkout("root", "Yes"),
+                                 "User5": _checkout("cops", "Yes",
+                                                    self._extracted_pw())}
+                return rc, out, err
+            return self._fake_run(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_with_echo
+        rec = bmc_provision.provision(self.cfg)
+        self.assertEqual(rec["slot"], 5)
+
+    def test_failed_verification_reports_none(self):
+        # Commit succeeds but the checkout still shows the old state.
+        self.checkout = {}
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_pending_and_reported_flag_roundtrip(self):
+        with open(self.state, "w", encoding="utf-8") as fh:
+            json.dump({"username": "cops", "password": "abc123",
+                       "reported": False}, fh)
+        self.assertIsNotNone(bmc_provision.pending_account(self.cfg))
+        bmc_provision.sync_reported(self.cfg, True)
+        self.assertIsNone(bmc_provision.pending_account(self.cfg))
+        # Wiped-store signal re-arms reporting.
+        bmc_provision.sync_reported(self.cfg, False)
+        self.assertIsNotNone(bmc_provision.pending_account(self.cfg))
+        self.assertEqual(stat.S_IMODE(os.stat(self.state).st_mode), 0o600)
+
+    def test_has_account_gates_restart(self):
+        # Service-start hook semantics: provision only when NO record
+        # exists — an acked record must not rotate on restart.
+        self.assertFalse(bmc_provision.has_account(self.cfg))
+        with open(self.state, "w", encoding="utf-8") as fh:
+            json.dump({"username": "cops", "password": "abc123",
+                       "reported": True}, fh)
+        self.assertTrue(bmc_provision.has_account(self.cfg))
+        # corrupt file -> treated as no account -> provision retried
+        with open(self.state, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.assertFalse(bmc_provision.has_account(self.cfg))
+
+    def test_pending_none_without_state_file(self):
+        self.assertIsNone(bmc_provision.pending_account(self.cfg))
+        # corrupt state file -> None, never raises
+        with open(self.state, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.assertIsNone(bmc_provision.pending_account(self.cfg))
+
+    def test_provision_never_raises_on_weird_failures(self):
+        bmc_provision.run.side_effect = RuntimeError("boom")
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+
+
+if __name__ == "__main__":
+    unittest.main()

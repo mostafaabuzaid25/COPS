@@ -248,13 +248,32 @@ cops_oob_credential_lookup <- function(node, creds_path = NULL) {
   ncreds <- cfg$node_credentials %||% list()
   for (k in keys) {
     v <- ncreds[[k]]
-    if (!is.null(v) && nzchar(as.character(v))) { want <- as.character(v); break }
+    if (is.list(v)) {
+      # Agent-provisioned per-node account — a direct credential record;
+      # a record without a usable secret binds but fails at pass below.
+      want <- v; break
+    }
+    if (!is.null(v) && nzchar(as.character(v))) {
+      want <- as.character(v); break
+    }
   }
-  # Profile id -> {username,password}; fall back to file-level defaults.
+  # Profile id -> {username,password}; direct records carry their own.
   prof <- NULL
-  if (!is.null(want)) {
+  if (is.character(want)) {
     for (p in cfg$profiles %||% list()) {
       if (identical(as.character(p$id %||% ""), want)) { prof <- p; break }
+    }
+  } else if (is.list(want)) {
+    prof <- want
+    if (!nzchar(as.character(prof$password %||% "")) &&
+        nzchar(sup <- as.character(prof$superseded_profile %||% "")[1L])) {
+      # Unusable provisioned record — fall back to the preserved legacy
+      # binding instead of going credential_missing.
+      for (p in cfg$profiles %||% list()) {
+        if (identical(as.character(p$id %||% ""), sup)) {
+          prof <- p; want <- sup; break
+        }
+      }
     }
   }
   user <- as.character(prof$username %||% cfg$username %||% "")
@@ -267,8 +286,10 @@ cops_oob_credential_lookup <- function(node, creds_path = NULL) {
     return(list(ok = FALSE, error_code = "credential_missing",
                 message = "OOB credential username is not a safe BMC account name"))
   }
+  label <- if (is.list(want)) "agent_provisioned"
+    else cops_or_dash(want, "default")
   list(ok = TRUE, username = user, password = pass,
-       profile = cops_or_dash(want, "default"))
+       profile = label)
 }
 
 # --- the single execution boundary ------------------------------------------
@@ -624,29 +645,39 @@ cops_oob_vnc_lookup <- function(node, creds_path = NULL) {
   ncreds <- cfg$node_credentials %||% list()
   for (k in keys) {
     v <- ncreds[[k]]
-    if (!is.null(v) && nzchar(as.character(v))) { want <- as.character(v); break }
+    if (is.list(v)) { want <- v; break }
+    if (!is.null(v) && nzchar(as.character(v))) {
+      want <- as.character(v); break
+    }
   }
   if (is.null(want)) {
     return(list(ok = FALSE, error_code = "credential_missing",
                 profile = "",
-                message = "no BMC credential profile is bound to this asset"))
+                message = "no BMC credential record is bound to this asset"))
   }
   prof <- NULL
-  for (p in cfg$profiles %||% list()) {
-    if (identical(as.character(p$id %||% ""), want)) { prof <- p; break }
+  if (is.character(want)) {
+    for (p in cfg$profiles %||% list()) {
+      if (identical(as.character(p$id %||% ""), want)) { prof <- p; break }
+    }
+  } else {
+    prof <- want
   }
-  vnc <- prof$vnc %||% NULL
+  vnc <- prof$vnc %||% cfg$vnc %||% NULL
   if (is.null(prof) || !is.list(vnc)) {
     return(list(ok = FALSE, error_code = "vnc_not_configured",
-                profile = cops_or_dash(want, ""),
-                message = "no VNC configuration on the bound credential profile"))
+                profile = if (is.list(want)) "agent_provisioned"
+                  else cops_or_dash(want, ""),
+                message = "no VNC configuration on the bound credential record"))
   }
   port <- suppressWarnings(as.integer(as.character(vnc$port %||% "")[1L]))
   if (is.na(port) || port < 1L || port > 65535L) port <- NULL
+  vlabel <- if (is.list(want)) "agent_provisioned"
+    else cops_or_dash(want, "default")
   list(ok = TRUE, enabled = isTRUE(vnc$enabled), port = port,
        password = as.character(vnc$password %||% ""),
        password_configured = nzchar(as.character(vnc$password %||% "")),
-       profile = cops_or_dash(want, "default"))
+       profile = vlabel)
 }
 
 #' VncConsoleProvider.capabilities — the VNC availability descriptor for an

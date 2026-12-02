@@ -299,6 +299,26 @@ expect(!isTRUE(no_cred$ok) &&
          identical(no_cred$error_code, "credential_missing"),
        "missing credential store fails cleanly")
 
+# Agent-provisioned per-node record — node_credentials[host] may be a
+# direct {username,password,...} list instead of a profile-id string.
+creds_direct <- fromJSON(creds_path, simplifyVector = FALSE)
+creds_direct$node_credentials$nodeprov <- list(
+  username = "cops", password = "gen-secret-np",
+  source = "agent_provisioned", slot = 4L, channel = 1L,
+  provisioned_at = "2026-12-02T16:00:00Z",
+  vnc = list(enabled = TRUE, port = 5901L, password = "vnc-secret-np"))
+writeLines(toJSON(creds_direct, auto_unbox = TRUE), creds_path)
+direct <- cops_oob_credential_lookup("nodeprov", creds_path = creds_path)
+expect(isTRUE(direct$ok) && identical(direct$username, "cops") &&
+         identical(direct$password, "gen-secret-np") &&
+         identical(direct$profile, "agent_provisioned"),
+       "a direct per-node credential record resolves")
+vd <- cops_oob_vnc_lookup("nodeprov", creds_path = creds_path)
+expect(isTRUE(vd$ok) && isTRUE(vd$enabled) &&
+         identical(vd$port, 5901L) &&
+         identical(vd$password, "vnc-secret-np"),
+       "a vnc block on the node record resolves")
+
 res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "Error: Unable to establish IPMI v2 / RMCP+ session"))
 expect(!isTRUE(res$ok) &&

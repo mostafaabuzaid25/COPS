@@ -1,0 +1,234 @@
+"""In-band BMC account provisioning for the COPS OOB credential lane.
+
+Runs once per agent install/update (best-effort, never fatal): creates or
+refreshes a dedicated ``cops`` BMC user with administrator privilege on
+the node's LAN channel, using ONLY the local in-band FreeIPMI driver
+(``ipmi-config`` over ``/dev/ipmi*``) — no network IPMI, no ipmitool, no
+shared credential profile.
+
+The generated per-node password is reported to management inside the
+agent's mTLS-bound heartbeat as ``bmc_account`` (send-until-acked — the
+reply's ``bmc_account_stored`` flag flips the record's ``reported``
+state, so the secret leaves the beat once management has it and returns
+only if the store loses it).  The management side stores it in the
+root-only BMC credential store and the OOB FreeIPMI lane
+(ipmipower/ipmi-sensors/ipmi-sel/ipmiconsole) then authenticates with
+the node's own account.  Password rotation happens on every
+re-provision (install or update).
+
+Honest degrade: a node without a usable local IPMI driver or FreeIPMI
+provisioning tools simply reports no account — the OOB lane stays
+``credential_missing`` for that node, same as before this lane existed.
+"""
+
+import fcntl
+import glob
+import json
+import os
+import re
+import secrets
+import stat
+import tempfile
+
+from .util import have, now_iso, run
+
+STATE_FILE = "bmc_account.json"
+LOCK_FILE = "bmc_provision.lock"
+ACCOUNT_NAME = "cops"
+LAN_CHANNEL = "1"
+USER_SLOTS = range(2, 17)
+
+# Keys committed inside a 0600 config file (never argv — the password
+# must not appear in /proc/*/cmdline, matching the OOB adapter's
+# per-execution 0600 freeipmi.conf convention).  Keys a BMC rejects are
+# tolerated individually; the post-commit checkout verifies the account
+# landed before it is reported.
+COMMIT_KEYS = (
+    "Username", "Password", "Enable_User", "Lan_Enable_IPMI_Msgs",
+    "Lan_Enable_Link_Auth", "Lan_Privilege_Limit", "SOL_Payload_Access",
+)
+
+
+def _state_path(cfg):
+    d = getattr(cfg, "state_dir", None) or "/var/lib/cops-agent"
+    return os.path.join(d, STATE_FILE)
+
+
+def _checkout_user(slot):
+    """Return {key: value} for a User<N> section on the LAN channel."""
+    rc, out, err = run(
+        ["ipmi-config", "--checkout", "--section=User%d" % slot,
+         "--lan-channel-number=%s" % LAN_CHANNEL],
+        timeout=15)
+    if rc != 0:
+        return None
+    rec = {}
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("Section") or line.startswith("EndSection"):
+            continue
+        m = re.match(r"^([A-Za-z_]+)\s+(.*)$", line)
+        if m:
+            rec[m.group(1)] = m.group(2).strip()
+    return rec
+
+
+def _find_slot():
+    """First reusable slot: the existing ``cops`` account, else the first
+    slot with an EMPTY Username.  A disabled-but-named slot is an
+    operator's account — never repurposed.  User1 is the factory/root
+    slot — never touched."""
+    for slot in USER_SLOTS:
+        rec = _checkout_user(slot)
+        if rec is not None and rec.get("Username", "") == ACCOUNT_NAME:
+            return slot, rec
+    for slot in USER_SLOTS:
+        rec = _checkout_user(slot)
+        if rec is not None and not rec.get("Username", ""):
+            return slot, rec
+    return None, None
+
+
+def _commit(slot, password):
+    """Commit the account via a 0600 config file (password never on
+    argv).  Returns True when the post-commit checkout shows Username
+    and Enable_User=Yes — and, on BMCs that echo Password back, the
+    committed password."""
+    section = "User%d" % slot
+    values = {
+        "Username": ACCOUNT_NAME,
+        "Password": password,
+        "Enable_User": "Yes",
+        "Lan_Enable_IPMI_Msgs": "Yes",
+        "Lan_Enable_Link_Auth": "Yes",
+        "Lan_Privilege_Limit": "Administrator",
+        "SOL_Payload_Access": "Yes",
+    }
+    lines = ["Section %s" % section]
+    for key in COMMIT_KEYS:
+        lines.append("\t%s\t\t%s" % (key, values[key]))
+    lines.append("EndSection")
+    fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir="/run" if
+                                os.path.isdir("/run") else None)
+    try:
+        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        run(["ipmi-config", "--commit", "--filename=%s" % path,
+             "--lan-channel-number=%s" % LAN_CHANNEL], timeout=20)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    rec = _checkout_user(slot)
+    if not rec or rec.get("Username") != ACCOUNT_NAME:
+        return False
+    if rec.get("Enable_User", "").lower() not in ("yes", "true", "1"):
+        return False
+    echoed = rec.get("Password")
+    if echoed is not None and echoed != password:
+        return False
+    return True
+
+
+def provision(cfg):
+    """Provision the dedicated BMC account.  Returns the account record
+    (with the password) or None when in-band provisioning is impossible.
+    Serialized by a state-dir lock so the installer hook and the
+    service-start check can never interleave commits.  Never raises —
+    enrollment must never fail on BMC provisioning."""
+    try:
+        lock_path = os.path.join(
+            os.path.dirname(_state_path(cfg)), LOCK_FILE)
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        with open(lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                return _provision_locked(cfg)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+    except Exception:
+        return None
+
+
+def _provision_locked(cfg):
+    if not glob.glob("/dev/ipmi*"):
+        return None
+    if not have("ipmi-config"):
+        return None
+    slot, _ = _find_slot()
+    if slot is None:
+        return None
+    # 16 chars of hex — 64 bits, and under the 16-byte cap some firmwares
+    # silently enforce despite the IPMI 2.0 20-byte maximum.
+    password = secrets.token_hex(8)
+    if not _commit(slot, password):
+        return None
+    rec = {
+        "username": ACCOUNT_NAME,
+        "password": password,
+        "slot": slot,
+        "channel": int(LAN_CHANNEL),
+        "provisioned_at": now_iso(),
+        "reported": False,
+    }
+    path = _state_path(cfg)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh)
+    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+    os.replace(tmp, path)
+    return rec
+
+
+def has_account(cfg):
+    """True when a provisioned account record exists (acked or not).
+
+    Distinct from pending_account: an acked record still counts — a
+    service restart must not rotate the password just because the beat
+    stopped carrying it.  Re-provisioning is an install/update act.
+    """
+    try:
+        with open(_state_path(cfg), "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        return bool(rec.get("username") and rec.get("password"))
+    except Exception:
+        return False
+
+
+def pending_account(cfg):
+    """The provisioned account still awaiting mgmt acknowledgment, or
+    None.  Send-until-acked: once the mgmt reply carries
+    ``bmc_account_stored`` the account stops riding the beat — the edge
+    fast path should only queue beats that actually changed."""
+    try:
+        with open(_state_path(cfg), "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        if rec.get("username") and rec.get("password") and \
+                not rec.get("reported"):
+            return rec
+    except Exception:
+        pass
+    return None
+
+
+def sync_reported(cfg, stored):
+    """Apply the mgmt-side ``bmc_account_stored`` reply flag to the state
+    file.  True -> stop re-sending; False -> resume (a wiped/rotated
+    store self-heals on the next beat)."""
+    path = _state_path(cfg)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        if rec.get("reported") is bool(stored):
+            return
+        rec["reported"] = bool(stored)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp, path)
+    except Exception:
+        pass

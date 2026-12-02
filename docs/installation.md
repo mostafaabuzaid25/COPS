@@ -69,8 +69,13 @@ The conventional clean-install tools are:
 implemented merely because units were installed. Setup `READY` is independent
 of the COPS OS container converger's `READY`.
 
-BMC credential profiles are managed in **Config → Infrastructure → BMC
-Credentials** and setup. Passwords are write-only, server-side and protected.
+BMC credentials are **agent-provisioned per node**: each agent creates a
+dedicated `cops` BMC account in-band (local FreeIPMI `ipmi-config` over
+`/dev/ipmi*`) during install/update with a random password, and reports
+it over its mTLS heartbeat into the root-only store.  **Config →
+Infrastructure → BMC Credentials** shows the provisioned accounts and
+can run a read-only reachability probe — there are no operator-managed
+profiles.  Passwords are write-only, server-side and protected.
 Configure SNMP assets/profile references and private credentials independently.
 [Configuration](configuration.md) describes both boundaries.
 

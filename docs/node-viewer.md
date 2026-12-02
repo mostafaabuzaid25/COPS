@@ -158,7 +158,7 @@ type-identified titles:
 - **VNC CONSOLE** (`vnc`) — the BMC's real VNC service through a native
   VNC client (`vncviewer`) on the management host.  The client
   authenticates server-side to `<verified-bmc>:<vnc-port>` using the VNC
-  password from the bound BMC credential profile, renders on a dedicated
+  password from the bound BMC credential record, renders on a dedicated
   Xvfb display, and is exported through x11vnc + websockify to the same
   noVNC popup.  noVNC is only the presentation layer — the VNC password
   never reaches the browser.  Availability requires an explicit
