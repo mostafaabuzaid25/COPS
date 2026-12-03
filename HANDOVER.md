@@ -2937,3 +2937,34 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   NA report field, not a throw).  test-report green.
 - Deploy: backup `/var/backups/cops-docpub/asdate-guard-<ts>`;
   3/3 sha256 match; cops-app + cops-refresh active; :3838 listening.
+
+### Mail links IP->DNS + digest badge tables — FIXED + DEPLOYED (e4b4a010)
+
+- Operator report: digest mail "Open in COPS" links redirected to the
+  raw fnd IP (192.168.216.44), not the registered DNS name; tables were
+  plain-text cells.  Root cause: every mail-link site rendered
+  `cops_site()$fnd` verbatim and prod configures fnd as a bare IP.
+- New `cops_public_url()` (site.R) — precedence: `public_url`/
+  COPS_PUBLIC_URL -> fnd URL-or-hostname -> `auth.cas.service_url`
+  (only when fnd is a bare IP — an IP means "no name configured") ->
+  fnd IP verbatim.  All mail link sites route through it
+  (cops_email_link default, template samples, `data$cops_url` default,
+  warning-engine app urls, brand wrapper {{cops_url}}).
+- Shared `cops_email_badge()` pill extracted from the events-table
+  sev_badge; `cops_email_table_html` now renders severity/state/status/
+  result columns as tone badges (conservative vocabulary map in
+  `cops_email_badge_tone`) and host columns bold-mono — digest, rule
+  and event tables read as one system.  `config/site.template.yml`
+  documents `public_url`.
+- Tests: `cops_public_url` precedence + badge-cell contract in
+  test-notification-templates.R; dashboard-link assertion now checks
+  cops_public_url() instead of raw fnd.  All 8 notification-adjacent
+  suites green.
+- Deploy: backup `/var/backups/cops-docpub/email-publicurl-badges-20261203T225709Z`;
+  6/6 sha256 match; cops-app + cops-refresh active; :3838 listening.
+  Live-verified in CT100 R env: `cops_public_url()` -> "https://cops.case.edu",
+  digest table emits 2 badge cells/row, `cops_email_link()` carries the
+  DNS name.  No site.yml edit needed — the CAS service_url fallback
+  resolves it.
+- Pre-existing (unrelated): `cops-hpc-ops-backup.service` last run
+  `Result=exit-code` while ExecMainStatus=0 — investigate separately.
