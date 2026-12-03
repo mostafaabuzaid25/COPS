@@ -202,17 +202,17 @@
   {
     "name": "fleet table shows PROFILE column",
     "ok": true,
-    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
+    "extra": "Node|Profile|Location|State|Version|Last Seen|Cluster|Certificate|"
   },
   {
     "name": "fleet table shows LOCATION column",
     "ok": true,
-    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
+    "extra": "Node|Profile|Location|State|Version|Last Seen|Cluster|Certificate|"
   },
   {
     "name": "fleet table has no Detected/Effective/Mode columns",
     "ok": true,
-    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
+    "extra": "Node|Profile|Location|State|Version|Last Seen|Cluster|Certificate|"
   },
   {
     "name": "Agents state filter matches Updating label",
@@ -357,7 +357,7 @@
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"Managed assets\\nCanonical rack inventory — placement and the operator BMC assignment are operator-owned; live agents report identity.\\n1 row\\nupdated 9:08:23 PM\\n Columns\\n Filters\\nManaged assets\\n\\tHOSTNAME\"}"
+    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"Managed assets\\nCanonical rack inventory — placement and the operator BMC assignment are operator-owned; live agents report identity.\\n1 row\\nupdated 8:34:16 PM\\n Columns\\n COMPLETE\\n CARDS\\n Filters\\nManaged\"}"
   },
   {
     "name": "Active Inventory has LOCATION column",
@@ -605,52 +605,42 @@
     "extra": ""
   },
   {
-    "name": "BMC Credentials surface renders",
+    "name": "BMC profiles surface renders",
     "ok": true,
-    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nLIVE \nSlurm 4m\nSNAPSHOTS\nACCOUNT\nRAC"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nLIVE \nSlurm 3m\nSNAPSHOTS\nACCOUNT\nRAC"
   },
   {
-    "name": "seeded profile listed",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "password shown as CONFIGURED (never the secret)",
+    "name": "provisioned-accounts empty state shown",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "Add Profile control present",
+    "name": "legacy bindings migration note shown",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "binding controls present",
+    "name": "no credential secret rendered",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "edit form opens for seeded profile",
-    "ok": true,
-    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\",\"vncPwPlaceholder\":\"unchanged\"}"
-  },
-  {
-    "name": "edit form password field blank (write-only)",
+    "name": "no operator profile add/edit/save controls",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "edit form VNC fields present (enabled + port 5901)",
-    "ok": true,
-    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\",\"vncPwPlaceholder\":\"unchanged\"}"
-  },
-  {
-    "name": "edit form VNC password field blank (write-only)",
+    "name": "verify probe hidden without provisioned accounts",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "VNC configured state and port inspectable (never the secret)",
+    "name": "legacy profile bindings listed",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no manual bind controls",
     "ok": true,
     "extra": ""
   },
@@ -667,12 +657,12 @@
   {
     "name": "unverified PDU remains canonically Not placed after Inventory mutations",
     "ok": true,
-    "extra": "[{\"row_id\":219,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-11-02T02:09:03.913Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
+    "extra": "[{\"row_id\":219,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-12-03T01:34:55.204Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
   },
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
     "ok": true,
-    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH06|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH07|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
+    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
   },
   {
     "name": "rack header carries numeric draw (0.95 kW)",
@@ -1252,22 +1242,22 @@
   {
     "name": "workloads processes shows Possible AI workload",
     "ok": true,
-    "extra": "workload_processes table | User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tWorkload\tPolicy\t | ALICE\tlogin01\t4242\tollama\t25"
+    "extra": "workload_processes table | User\tNode\tProcess\tCPU %\tRSS\tRuntime\tClass · Workload\tPolicy\t | ALICE\tlogin01\tollama (pid 4242"
   },
   {
     "name": "workloads processes reveal authorized root username",
     "ok": true,
-    "extra": "workload_processes table | User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tWorkloa"
+    "extra": "workload_processes table | User\tNode\tProcess\tCPU %\tRSS\tRuntime\tClass · Workload\t"
   },
   {
     "name": "workloads violations shows firing row",
     "ok": true,
-    "extra": "workload_findings table | Severity\tPolicy\tNode\tSubject\tWorkload\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlog"
+    "extra": "workload_findings table | Severity\tPolicy\tNode\tSubject\tWorkload\tMeasured\tFirst Seen\tState\t | HIGH\tCPU usage\tlogin01\tALIC"
   },
   {
     "name": "workloads violations active filter excludes acknowledged/resolved",
     "ok": true,
-    "extra": "workload_findings table | Severity\tPolicy\tNode\tSubject\tWorkload\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\tALICE ollama (pid 4242)\t—\t250 % / 1"
+    "extra": "workload_findings table | Severity\tPolicy\tNode\tSubject\tWorkload\tMeasured\tFirst Seen\tState\t | HIGH\tCPU usage\tlogin01\tALICE ollama (pid 4242)\t—\t250 % / 150 %\t2026"
   },
   {
     "name": "workloads Acknowledge confirm overlay appears",
@@ -1312,7 +1302,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= 85|17637"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= ?|17632"
   },
   {
     "name": "rule editor cancel closes modal",
