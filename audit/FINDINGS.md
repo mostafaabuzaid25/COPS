@@ -38,3 +38,5 @@
 | test-inventory-mutation-perf.R (500/2k/10k assets, synthetic) | PASS | fast-path save median 50/74/204ms, p95 960/355/307ms |
 | bin/cops-ui-verify (fixture Shiny + Playwright/chromium-1134) | PASS | **278/278** assertions, zero console/page errors — jobs/racks/agents/inventory/workloads/BMC/OOB/drawers/consoles all wired |
 | bin/cops-ui-verify --live (authenticated read-only at :3838) | BLOCKED | needs COPS_UI_LIVE_TOKEN; minting a prod session row is an external write |
+| bin/cops-ui-verify --setup (wizard lifecycle, fixture) | PASS | **39/39** — token gate + per-session unlock, 10-step adaptive flow, mid-wizard reload resume, activation helper sandboxed, setup.json READY + burned token |
+| bin/ sweep (60 entry points) | CLEAN | argv vectors everywhere; ssh accept-new (never accept-any); mktemp+trap; no eval on dynamic strings; no insecure TLS; rm -rf only on self-created/mktemp paths; cops-api boundary has prior documented review |
