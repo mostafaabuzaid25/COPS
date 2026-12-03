@@ -218,14 +218,44 @@ async function evalSafe(page, fn, fb, ...args) {
   await next(7);
 
   step('8 — Integrations (inventory / SNMP / BMC / Slurm / notify)');
+  // The step renders five optional integrations collapsed into
+  // <details class="cops-setup-opt"> disclosures — open them through the
+  // real summary controls before filling (hidden fields reject clicks).
+  const optPanels = await page.locator('.cops-setup-opt').count();
+  check('integrations step renders disclosure panels', optPanels === 5,
+        'count=' + optPanels);
+  const optTitles = await evalSafe(page, () =>
+    Array.from(document.querySelectorAll(
+      '.cops-setup-opt .cops-setup-opt-title'))
+      .map(e => (e.textContent || '').trim()).join('|'), '');
+  check('disclosures cover all five integrations',
+        /Rack inventory import/.test(optTitles) &&
+        /SNMP credential/.test(optTitles) && /BMC access/.test(optTitles) &&
+        /Slurm cluster/.test(optTitles) && /Alert email/.test(optTitles),
+        optTitles);
+  for (let i = 0; i < optPanels; i++) {
+    const det = page.locator('.cops-setup-opt').nth(i);
+    if ((await det.getAttribute('open')) === null)
+      await det.locator(':scope > summary').click({ timeout: 10000 })
+        .catch(() => null);
+  }
   await fill('setup_inv_csv',
     'HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC_IP\n' +
     'wiz001,KH09,1,1,cpu,192.0.2.90\n' +
     ',,,\n' +
     'wiz002,,,,\n');
   await page.click('#setup_inv_preview', { timeout: 10000 });
-  await page.waitForTimeout(1200);
-  const invPrev = await evalSafe(page, () => document.body.innerText || '', '');
+  // The preview lands in #setup_inv_preview_ui after a renderUI round-trip.
+  // Setting inv_report re-renders the integrations step body (the opt_panel
+  // "saved" flag reads it), which closes the open <details> — read the
+  // target node's textContent (render-state-agnostic), not innerText.
+  await page.waitForFunction(() =>
+    /keep\/repair/i.test(
+      (document.getElementById('setup_inv_preview_ui') || {}).textContent || ''),
+    { timeout: 20000, polling: 300 }).catch(() => null);
+  const invPrev = await evalSafe(page, () =>
+    (document.getElementById('setup_inv_preview_ui') || {}).textContent || '',
+    '');
   check('inventory preview reports keep/repair + quarantine counts',
         /keep\/repair/i.test(invPrev) && /quarantined/i.test(invPrev),
         invPrev.slice(0, 300));
