@@ -213,6 +213,7 @@ cops_site_env <- function() {
   env <- list(
     mgmt = Sys.getenv("COPS_MGMT", ""),
     fnd  = Sys.getenv("COPS_FND", ""),
+    public_url = Sys.getenv("COPS_PUBLIC_URL", ""),
     tls_hostname = Sys.getenv("COPS_TLS_HOSTNAME", Sys.getenv("COPS_FND", "")),
     fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "0")),
     shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "0")),
@@ -487,6 +488,37 @@ cops_mgmt_edge <- function() {
   if (nzchar(site_edge) && !cops_edge_is_wildcard(site_edge))
     return(sub("/+$", "", site_edge))
   ""
+}
+
+#' Canonical public URL for links that leave the management plane — mail,
+#' warnings, incident references.  Precedence:
+#'   1. explicit `public_url` site key / COPS_PUBLIC_URL
+#'   2. `fnd` verbatim when it already is a URL or a hostname
+#'   3. auth.cas.service_url — the CAS-registered public identity — when
+#'      `fnd` is a bare IP (an IP means "no name was configured")
+#'   4. `fnd` IP verbatim — a reachable address beats a guessed name.
+#' Bare values without a scheme get https://; trailing slashes drop.
+cops_public_url <- function() {
+  site <- tryCatch(cops_site(), error = function(e) list())
+  norm <- function(v) {
+    v <- trimws(as.character(v %||% "")[1L])
+    if (!nzchar(v)) return("")
+    if (!grepl("^[a-z][a-z0-9+.-]*://", v, ignore.case = TRUE))
+      v <- paste0("https://", v)
+    sub("/+$", "", v)
+  }
+  pub <- norm(site$public_url)
+  if (nzchar(pub)) return(pub)
+  fnd_raw <- trimws(as.character(site$fnd %||% "")[1L])
+  fnd <- norm(fnd_raw)
+  if (grepl("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?$", fnd_raw) &&
+      exists("cops_auth_cfg", mode = "function")) {
+    svc <- tryCatch(
+      trimws(as.character(cops_auth_cfg("cas", "service_url") %||% "")[1L]),
+      error = function(e) "")
+    if (nzchar(svc)) return(norm(svc))
+  }
+  fnd
 }
 
 #' Measured client-facing edge IP inventory for agent failover.  The

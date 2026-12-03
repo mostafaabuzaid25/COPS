@@ -70,13 +70,9 @@ cops_email_transport_footnote <- "Accepted by local sendmail — not a delivery 
 # Rendering helpers
 # ---------------------------------------------------------------------------
 
-cops_email_host <- function() {
-  tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "cops.example.edu")
-}
-
 cops_email_link <- function(url = NULL, label = "Open in COPS") {
   if (is.null(url) || !nzchar(as.character(url)[1L])) {
-    url <- paste0("https://", cops_email_host())
+    url <- cops_public_url()
   }
   url <- as.character(url)[1L]
   # Only absolute https dashboard links may leave in mail.
@@ -164,6 +160,36 @@ cops_email_cell_label <- function(label) {
          cops_escape_html(label), "</span>")
 }
 
+#' severity/status/result cell text -> tone key for pill display.  Status
+#' vocabulary beyond severities maps conservatively: failures to critical,
+#' open/pending work to warning, healthy/done to recovered; everything
+#' else falls through the severity mapper then a neutral info pill.
+cops_email_badge_tone <- function(v) {
+  s <- toupper(trimws(cops_or_dash(v, "")))
+  if (!nzchar(s) || s %in% c("—", "-", "NA", "N/A")) return("data_quality")
+  if (s %in% c("FAILED", "FAIL", "DOWN", "FATAL", "ERROR", "OFFLINE",
+              "UNREACHABLE", "DENIED")) return("critical")
+  if (s %in% c("OPEN", "TRIGGERED", "PENDING", "QUEUED", "DEGRADED",
+              "STALE", "SYNC", "ACKNOWLEDGED")) return("warning")
+  if (s %in% c("OK", "SUCCESS", "PASSED", "HEALTHY", "COMPLETE",
+              "COMPLETED", "DONE", "ENABLED", "CONFIGURED", "REACHABLE",
+              "LIVE", "ONLINE", "IDLE", "VERIFIED")) return("recovered")
+  cops_email_tone(s)
+}
+
+#' One status pill for every table/kv surface: severity-colored span with
+#' the tone palette — identical chrome in events, digest and rule tables.
+cops_email_badge <- function(label, tone_key = NULL) {
+  label <- cops_email_cell(label)
+  key <- tone_key %||% cops_email_badge_tone(label)
+  t <- COPS_EMAIL_TONES[[key]] %||% COPS_EMAIL_TONES$info
+  paste0("<span style=\"display:inline-block;padding:2px 8px;",
+    "border-radius:999px;background:", t$bg, ";color:", t$color,
+    ";border:1px solid ", t$border, ";font-size:10px;font-weight:700;",
+    "letter-spacing:.05em;white-space:nowrap\">",
+    cops_escape_html(toupper(if (identical(label, "—")) "?" else label)), "</span>")
+}
+
 #' Color-coded notable-events table: severity renders as a tone badge,
 #' node as a bold mono cell, event as wrapped text — same chrome as
 #' cops_email_table_html so digest tables read as one system.
@@ -172,16 +198,7 @@ cops_email_events_html <- function(events_df, rows_limit = 40L) {
       !nrow(events_df)) return(list(html = "", omitted = 0L))
   omitted <- max(0L, nrow(events_df) - rows_limit)
   if (omitted > 0L) events_df <- utils::head(events_df, rows_limit)
-  sev_badge <- function(sev) {
-    label <- cops_email_cell(sev)
-    t <- COPS_EMAIL_TONES[[cops_email_tone(sev)]] %||%
-      COPS_EMAIL_TONES$info
-    paste0("<span style=\"display:inline-block;padding:2px 8px;",
-      "border-radius:999px;background:", t$bg, ";color:", t$color,
-      ";border:1px solid ", t$border, ";font-size:10px;font-weight:700;",
-      "letter-spacing:.05em;white-space:nowrap\">",
-      cops_escape_html(toupper(if (identical(label, "—")) "?" else label)), "</span>")
-  }
+  sev_badge <- cops_email_badge
   th <- paste0("<th scope=\"col\" width=\"18%\" style=\"padding:8px 6px;",
     "text-align:left;background:#e2e8f0;font-size:9px;text-transform:uppercase;",
     "color:#475569\">Severity</th>",
@@ -237,13 +254,25 @@ cops_email_table_html <- function(df, rows_limit = 40L) {
     bg <- if (i %% 2L == 0L) "#f8fafc" else "#ffffff"
     cells <- paste0(vapply(seq_len(n), function(j) {
       v <- cops_email_cell(df[i, j, drop = TRUE])
-      is_host <- tolower(labels[j]) %in% c("hostname", "node", "host")
+      lcol <- tolower(labels[j])
+      is_host <- lcol %in% c("hostname", "node", "host")
+      # severity/state/status/result columns render as tone badges; host
+      # columns get the same bold-mono identity the events table uses.
+      is_badge <- grepl("severity|state|status|result|tone", lcol)
+      content <- if (is_badge && !identical(v, "—")) {
+        cops_email_badge(v)
+      } else if (is_host) {
+        paste0("<span class=\"cops-cell-value\" style=\"font-weight:700;",
+          "color:#0f172a;font-family:Consolas,'Liberation Mono',Menlo,",
+          "monospace;font-size:12px\">", cops_email_breakable(v), "</span>")
+      } else {
+        paste0("<span class=\"cops-cell-value\">", cops_email_breakable(v), "</span>")
+      }
       paste0("<td data-label=\"", cops_escape_html(labels[j]),
         "\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;",
         "white-space:normal;overflow-wrap:anywhere;word-break:break-word;",
         if (is_host) "font-weight:700;color:#0f172a" else "color:#334155",
-        "\">", cops_email_cell_label(labels[j]),
-        "<span class=\"cops-cell-value\">", cops_email_breakable(v), "</span></td>")
+        "\">", cops_email_cell_label(labels[j]), content, "</td>")
     }, ""), collapse = "")
     paste0("<tr style=\"background:", bg, "\">", cells, "</tr>")
   }, "")

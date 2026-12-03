@@ -12,6 +12,10 @@
 # --- Deployment identity (setup wizard replaces these) --------------------
 mgmt: "cops-mgmt"
 fnd: "127.0.0.1"            # frontend address; loopback until wizard sets it
+# Public URL used in links that leave the box (mail, warnings).  When set,
+# it wins over fnd; when unset and fnd is a bare IP, the CAS service_url
+# (the registered public name) is used instead.
+# public_url: "https://cops.case.edu"
 fnd_port: 443
 shiny_port: 3838
 websockify_port: 6080

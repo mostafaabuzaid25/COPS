@@ -40,10 +40,7 @@ cops_uwarn_cfg <- function() {
 #' the branded mail wrapper; fragment URLs stay sub-path/proxy safe and
 #' still require a COPS session to open.
 cops_uwarn_app_url <- function(fragment) {
-  base <- tryCatch({
-    fnd <- as.character(cops_site()$fnd)[1L]
-    if (nzchar(fnd)) paste0("https://", fnd) else ""
-  }, error = function(e) "")
+  base <- tryCatch(cops_public_url(), error = function(e) "")
   paste0(base, fragment)
 }
 

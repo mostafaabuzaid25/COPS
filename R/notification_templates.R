@@ -268,10 +268,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
 #' data the delivery pipeline flattens into each template.
 cops_notify_template_samples <- function() {
   now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
-  sample_host <- tryCatch(as.character(cops_site()$fnd)[1L],
-                          error = function(e) "cops.example.edu")
-  if (!nzchar(sample_host)) sample_host <- "cops.example.edu"
-  common <- list(cops_url = paste0("https://", sample_host),
+  common <- list(cops_url = cops_public_url(),
                  snapshot_timestamp = now, event_id = "EV-SAMPLE-001")
   list(
     access_approved = list(username = "abc123"),
@@ -426,8 +423,7 @@ cops_notification_render <- function(template, data, html = FALSE) {
   if (is.null(tmpl) && is.null(builder_name)) stop("Unknown template: ", template)
 
   if (is.null(data$cops_url) || !nzchar(as.character(data$cops_url)[1L])) {
-    host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "cops.example.edu")
-    data$cops_url <- paste0("https://", host)
+    data$cops_url <- cops_public_url()
   }
   # Timestamp fields render in the display zone; raw UTC stays available
   # as <key>_utc and on the stored event itself.

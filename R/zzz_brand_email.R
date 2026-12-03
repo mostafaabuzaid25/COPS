@@ -24,14 +24,7 @@ cops_email_html_wrap <- function(content, max_width = 680L, preheader = "",
       content, "</div></body></html>"))
   }
   html <- paste(html, collapse = "\n")
-  if (exists("cops_site", mode = "function")) {
-    cops_url <- tryCatch({
-      fnd <- as.character(cops_site()$fnd)[1L]
-      if (nzchar(fnd)) paste0("https://", fnd) else ""
-    }, error = function(e) "")
-  } else {
-    cops_url <- ""
-  }
+  cops_url <- tryCatch(cops_public_url(), error = function(e) "")
   html <- gsub("{{preheader}}", cops_escape_html(cops_or_dash(preheader, "")),
                html, fixed = TRUE)
   html <- gsub("{{title}}", cops_escape_html(cops_or_dash(title, "COPS notification")),

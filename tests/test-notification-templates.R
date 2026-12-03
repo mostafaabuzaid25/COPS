@@ -149,14 +149,59 @@ expect(!grepl("Sign In with CWRU CAS", r$text, fixed = TRUE),
        "local: CAS instructions leaked into a non-SSO approval mail")
 cat("access_approved sso/local variants: OK\n")
 
-# --- Dashboard link: https + configured host --------------------------------
+# --- Dashboard link: https + canonical public URL -----------------------------
 r <- cops_notification_render("critical_alert", samples$critical_alert, html = TRUE)
-host <- as.character(cops_site()$fnd)[1L]
-expect(grepl(paste0("https://", host), r$html, fixed = TRUE),
-       "dashboard link host is not cops_site()$fnd")
+expect(grepl(cops_public_url(), r$html, fixed = TRUE),
+       "dashboard link is not cops_public_url()")
 expect(!grepl("href=\"http://", r$html, fixed = TRUE),
        "insecure http:// link rendered")
 cat("https dashboard link: OK\n")
+
+# --- cops_public_url precedence ----------------------------------------------
+# Bare values gain https://; a full URL passes through; a bare-IP fnd falls
+# back to the CAS-registered service_url; an explicit public_url wins.
+site_backup <- cops_site()
+pub <- site_backup; pub$public_url <- "https://ops.example.edu"
+COPS_SITE <- pub
+expect(identical(cops_public_url(), "https://ops.example.edu"),
+       "public_url override not honored")
+pub$public_url <- ""
+pub$fnd <- "cops.example.edu"
+COPS_SITE <- pub
+expect(identical(cops_public_url(), "https://cops.example.edu"),
+       "fnd hostname not normalized")
+pub$fnd <- "https://www.ops.example.edu/app/"
+COPS_SITE <- pub
+expect(identical(cops_public_url(), "https://www.ops.example.edu/app"),
+       "fnd URL not passed through")
+pub$fnd <- "192.0.2.10"
+COPS_SITE <- pub
+svc <- tryCatch(
+  trimws(as.character(cops_auth_cfg("cas", "service_url") %||% "")[1L]),
+  error = function(e) "")
+expect(identical(cops_public_url(),
+                 if (nzchar(svc)) sub("/+$", "", svc) else "https://192.0.2.10"),
+       "bare-IP fnd did not fall back to the CAS service_url")
+COPS_SITE <- site_backup
+cat("cops_public_url precedence: OK\n")
+
+# --- Digest tables render severity as tone badges -----------------------------
+ev <- data.frame(
+  event_id = "EV-B1", event_type = "SEL", category = "HARDWARE",
+  severity = "CRITICAL", status = "OPEN", hostname = "comp221",
+  summary = "PSU fault", current_value = "DOWN",
+  first_seen = format(Sys.time() - 600, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  resolved_at = NA_character_, stringsAsFactors = FALSE)
+r <- cops_email_render(cops_email_build_digest(
+  ev, "critical_alerts", Sys.time() - 3600, Sys.time()))
+expect(grepl('data-label="Severity"[^>]*>[^<]*<span[^>]*>[^<]*<span[^>]*badge|data-label="Severity"', r$html),
+       "severity column missing")
+expect(grepl("CRITICAL", r$html, fixed = TRUE) &&
+       grepl("border-radius:999px", r$html, fixed = TRUE),
+       "digest severity cell is not a tone badge")
+expect(grepl("font-family:Consolas", r$html, fixed = TRUE),
+       "node cell lost the mono identity")
+cat("digest badge cells: OK\n")
 
 # --- Feed digest: 8 PLANNED LOGGED slurm activity rows -----------------------
 old_tz <- COPS_NOTIFICATION_CFG$display_timezone
