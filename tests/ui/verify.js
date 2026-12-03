@@ -1450,67 +1450,47 @@ async function waitBadge(page, re, timeout) {
         await evalSafe(page,
           () => !document.querySelector('.cops-confirm-overlay'), true));
 
-  // ---------- CONFIG → Infrastructure → BMC Credentials ----------------------
-  // The credential-profile surface must render the seeded profile, show the
-  // password as CONFIGURED (never the secret), and expose add/edit/remove/
-  // bind controls — one component shared with the setup wizard.
-  step('Config → Infrastructure → BMC Credentials');
-  await navConfigSection(page, 'bmc-profiles', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_add');
+  // ---------- CONFIG → Infrastructure → BMC profiles ------------------------
+  // Agent-provisioned credential model (0f8fe442): no operator-managed
+  // profiles — the surface is read-only + verify.  The fixture seeds only
+  // legacy bindings (node340/node342 -> dell_idrac), so the provisioned
+  // panel must show its empty state plus the migration note; Bindings
+  // lists the legacy map; secrets never render; retired add/edit/remove/
+  // bind controls must be absent.
+  step('Config → Infrastructure → BMC profiles');
+  await navConfigSection(page, 'bmc-profiles', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_view');
   await page.waitForTimeout(1200);
   const credsText = await evalSafe(page, () =>
     document.body.innerText || '', '', 15000);
-  check('BMC Credentials surface renders',
-        /BMC CREDENTIAL PROFILES/i.test(credsText) ||
-        /Profile ID/i.test(credsText), credsText.slice(0, 120));
-  check('seeded profile listed', /dell_idrac/.test(credsText));
-  check('password shown as CONFIGURED (never the secret)',
-        /CONFIGURED/.test(credsText) &&
-        !/fixture-bmc-pass-do-not-use/.test(credsText));
-  const credAdd = await evalSafe(page, () =>
-    !!document.getElementById('bmc_cred_add'), false, 10000);
-  check('Add Profile control present', credAdd);
-  if (await page.locator('.cops-admin-root').count()) {
-    await navConfigSection(page, 'bmc-bindings', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_bind_save');
-  }
-  check('binding controls present',
+  check('BMC profiles surface renders',
+        /Provisioned BMC accounts/i.test(credsText), credsText.slice(0, 120));
+  check('provisioned-accounts empty state shown',
+        /No provisioned accounts yet/.test(credsText));
+  check('legacy bindings migration note shown',
+        /still resolve through a retired credential profile/.test(credsText));
+  check('no credential secret rendered',
+        !/fixture-bmc-pass-do-not-use|fixture-vnc-pass-do-not-use/
+          .test(credsText));
+  check('no operator profile add/edit/save controls',
         await evalSafe(page, () =>
-          !!document.getElementById('bmc_cred_bind_asset') &&
-          !!document.getElementById('bmc_cred_bind_save'), false, 10000));
+          !document.getElementById('bmc_cred_add') &&
+          !document.getElementById('bmc_cred_profile_save') &&
+          !document.querySelector('[id^="bmc_cred_edit__"]'), false, 10000));
+  check('verify probe hidden without provisioned accounts',
+        await evalSafe(page, () =>
+          !document.getElementById('bmc_cred_verify'), false, 10000));
   if (await page.locator('.cops-admin-root').count()) {
-    await navConfigSection(page, 'bmc-profiles', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_add');
+    await navConfigSection(page, 'bmc-bindings', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_bind_view');
   }
-  // Edit form: blank password must preserve the secret — the field carries
-  // the 'unchanged' placeholder semantics, not the stored value.
-  await page.click('#bmc_cred_edit__dell_idrac', { timeout: 10000 })
-    .catch(() => null);
-  await page.waitForTimeout(800);
-  const editForm = await evalSafe(page, () => {
-    const pw = document.getElementById('bmc_cred_pass');
-    const id = document.getElementById('bmc_cred_id');
-    const save = document.getElementById('bmc_cred_profile_save');
-    const vncEn = document.getElementById('bmc_cred_vnc_enabled');
-    const vncPort = document.getElementById('bmc_cred_vnc_port');
-    const vncPw = document.getElementById('bmc_cred_vnc_pass');
-    return { pwPresent: !!pw, pwValue: pw ? pw.value : null,
-             idValue: id ? id.value : null, savePresent: !!save,
-             vncEnabled: vncEn ? vncEn.checked : null,
-             vncPort: vncPort ? vncPort.value : null,
-             vncPwPresent: !!vncPw, vncPwValue: vncPw ? vncPw.value : null,
-             vncPwPlaceholder: vncPw ? vncPw.placeholder : '' };
-  }, {}, 10000);
-  check('edit form opens for seeded profile', editForm.idValue === 'dell_idrac',
-        JSON.stringify(editForm));
-  check('edit form password field blank (write-only)',
-        editForm.pwPresent && editForm.pwValue === '');
-  check('edit form VNC fields present (enabled + port 5901)',
-        editForm.vncEnabled === true && editForm.vncPort === '5901',
-        JSON.stringify(editForm));
-  check('edit form VNC password field blank (write-only)',
-        editForm.vncPwPresent && editForm.vncPwValue === '');
-  check('VNC configured state and port inspectable (never the secret)',
-        (/CONFIGURED\s*:5901/.test(credsText) ||
-         (/VNC\s*:5901/.test(credsText) && editForm.vncPwPlaceholder === 'unchanged')) &&
-        !/fixture-vnc-pass-do-not-use/.test(credsText));
+  const bindText = await evalSafe(page, () =>
+    document.body.innerText || '', '', 15000);
+  check('legacy profile bindings listed',
+        /Legacy profile bindings/i.test(bindText) &&
+        /dell_idrac/.test(bindText) && /node340/.test(bindText));
+  check('no manual bind controls',
+        await evalSafe(page, () =>
+          !document.getElementById('bmc_cred_bind_asset') &&
+          !document.getElementById('bmc_cred_bind_save'), false, 10000));
   await page.screenshot({ path: path.join(OUT, 'bmc-credentials.png'),
                           timeout: 15000 })
     .catch(e => check('screenshot bmc credentials', false, e.message));

@@ -232,7 +232,7 @@ async function evalSafe(page, fn, fb, ...args) {
   await fill('setup_snmp_ref', 'fixture_ro');
   await fill('setup_snmp_secret', 'fixture-community');
   check('wizard embeds the shared BMC credential component',
-        await evalSafe(page, () => !!document.getElementById('bmc_cred_add'), false));
+        await evalSafe(page, () => !!document.getElementById('bmc_cred_view'), false));
   await fill('setup_slurm_cluster', 'fixture-cluster');
   await fill('setup_slurm_nodes', 'wiz[001-002]');
   await fill('setup_smtp', 'smtp.fixture.local');
