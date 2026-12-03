@@ -29,3 +29,12 @@
 | agent/cops_agent/ + cops_updater/ | line (server/actions/validator/enroll/mgmt_ca/updater/stager/user_lookup + all shell sites) | clean — mTLS role split (mgmt/self/other), replay cache, fixed op maps, RECORD-verified wheels, no insecure opt-out |
 | DB layer (job_store, identity_registry, user_store, auth_storage, read_models, pagination) | line | clean — additive-column migrations (static literals), allowlist-gated dynamic SQL, ?-bound params, integer rowid IN-lists, pagination metachar gate |
 | config/ + packaging/ | scripts/templates | clean — no secrets in templates, locked ks.cfg accounts, no --insecure anywhere in install.sh |
+
+## Evidence gates (session 3)
+
+| Gate | Result | Evidence |
+|---|---|---|
+| test-p3-scale.R (2k assets / 100k jobs, synthetic) | PASS | all endpoints bounded — worst: 40-page keyset sweep 2.35s (~59ms/page); assets p1 1.47s cold; jobs p1 on 100k journal 101ms; aggregates ≤125ms |
+| test-inventory-mutation-perf.R (500/2k/10k assets, synthetic) | PASS | fast-path save median 50/74/204ms, p95 960/355/307ms |
+| bin/cops-ui-verify (fixture Shiny + Playwright/chromium-1134) | PASS | **278/278** assertions, zero console/page errors — jobs/racks/agents/inventory/workloads/BMC/OOB/drawers/consoles all wired |
+| bin/cops-ui-verify --live (authenticated read-only at :3838) | BLOCKED | needs COPS_UI_LIVE_TOKEN; minting a prod session row is an external write |

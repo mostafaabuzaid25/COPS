@@ -14,11 +14,19 @@ Method: canonical cops-software-wide-deep-review + batch static analysis
   agent_store, app_server sweep, R/api routes, www/*.js, agent py, DB layer,
   config/packaging — ledger `audit/FINDINGS.md` coverage matrix
 
-**Not yet done** (completion gates for a future session):
-- test-p3-scale / test-inventory-mutation-perf benchmarks (runtime perf proof)
-- browser pass (authenticated read-only observation of deployed app)
-- findings ledger remains: F2/F3/F6 OPEN-external, F4 OPEN (agent rollout shipped
-  1.3.6 — activation needs lldpad on nodes OR snmp_assets enrollment)
+**Session 3** — evidence gates closed:
+- test-p3-scale.R PASS (2k assets/100k jobs — bounded pages + keyset sweep)
+- test-inventory-mutation-perf.R PASS (500/2k/10k — median ≤204ms)
+- bin/cops-ui-verify fixture browser PASS **278/278**, 0 console errors
+- Driver drift fixed: verify.js + setup.js asserted retired operator-managed
+  BMC profile controls; now assert the agent-provisioned read-only contract
+  (e433a1cb)
+
+**Not yet done**:
+- bin/cops-ui-verify --live at :3838 — BLOCKED on COPS_UI_LIVE_TOKEN
+  (minting a prod session row is an external write; needs operator creds)
+- findings ledger remains: F2/F3/F6 OPEN-external, F4 OPEN (agent rollout
+  shipped 1.3.6 — activation needs lldpad on nodes OR snmp_assets enrollment)
 
 **Method when resumed**: re-read AGENTS.md + FINDINGS.md; remaining work is
 evidence-gathering (benchmarks, browser) not module review.
