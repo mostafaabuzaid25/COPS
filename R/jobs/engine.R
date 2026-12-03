@@ -301,8 +301,8 @@ cops_job_submit <- function(type, parameters = list(), actor = "",
   duplicate_of <- NULL
   ok <- FALSE
   err <- NULL
-  DBI::dbExecute(con, "BEGIN IMMEDIATE")
   tx_ok <- tryCatch({
+    DBI::dbExecute(con, "BEGIN IMMEDIATE")
     if (nzchar(idem)) {
       dup <- DBI::dbGetQuery(con, paste0(
         "SELECT id, state FROM jobs WHERE actor = ? AND job_type = ? ",
@@ -330,8 +330,16 @@ cops_job_submit <- function(type, parameters = list(), actor = "",
     if (identical(conditionMessage(e), ".__duplicate__.")) return(TRUE)
     err <<- conditionMessage(e); FALSE
   })
-  if (isTRUE(tx_ok)) DBI::dbExecute(con, "COMMIT")
-  else DBI::dbExecute(con, "ROLLBACK")
+  # COMMIT/ROLLBACK failures report instead of escaping — a busy or
+  # broken store is a store_error result, not a thrown condition (this
+  # function's contract is list(ok=...) for every failure mode).
+  if (isTRUE(tx_ok)) {
+    tx_ok <- tryCatch({ DBI::dbExecute(con, "COMMIT"); TRUE },
+                      error = function(e) {
+                        err <<- conditionMessage(e); FALSE })
+  }
+  if (!isTRUE(tx_ok))
+    tryCatch(DBI::dbExecute(con, "ROLLBACK"), error = function(e) NULL)
   if (!is.null(duplicate_of)) {
     row <- cops_job_get(duplicate_of)
     return(list(ok = TRUE, duplicate = TRUE, job_id = duplicate_of,
@@ -443,8 +451,8 @@ cops_jobs_claim <- function(con, worker_id) {
   now <- cops_job_now()
   claimed <- NULL
   claim_err <- NULL
-  DBI::dbExecute(con, "BEGIN IMMEDIATE")
   ok <- tryCatch({
+    DBI::dbExecute(con, "BEGIN IMMEDIATE")
     cand <- DBI::dbGetQuery(con,
       "SELECT id, job_type, attempt, max_attempts, queued_at FROM jobs
        WHERE state = 'queued' AND COALESCE(job_type,'') != ''
@@ -485,8 +493,13 @@ cops_jobs_claim <- function(con, worker_id) {
     }
     TRUE
   }, error = function(e) { claim_err <<- conditionMessage(e); FALSE })
-  if (isTRUE(ok)) DBI::dbExecute(con, "COMMIT")
-  else DBI::dbExecute(con, "ROLLBACK")
+  if (isTRUE(ok)) {
+    ok <- tryCatch({ DBI::dbExecute(con, "COMMIT"); TRUE },
+                   error = function(e) {
+                     claim_err <<- conditionMessage(e); FALSE })
+  }
+  if (!isTRUE(ok))
+    tryCatch(DBI::dbExecute(con, "ROLLBACK"), error = function(e) NULL)
   if (!is.null(claim_err))
     message(sprintf("[jobs] claim failed for worker %s: %s",
                     worker_id, claim_err))

@@ -498,4 +498,45 @@ expect(!grepl("as.POSIXct(fmt(", app_src, fixed = TRUE),
 expect(grepl("parse_job_ts", app_src, fixed = TRUE),
        "job duration parse guard missing")
 
+# --- locked-store contract: submit/claim degrade, never throw --------------
+# The engine's own contract is list(ok=...) / NULL-on-no-claim — every
+# failure path reports, none throws.  A peer holding a write lock makes
+# BEGIN IMMEDIATE raise SQLITE_BUSY; with busy_timeout=0 that surfaces
+# immediately.  Unguarded, the error escapes cops_job_submit as a throw
+# (reaching the fleet-update observer + POST /api/v1/jobs handler) and
+# escapes cops_jobs_claim likewise.  Contract: submit -> ok=FALSE
+# store_error; claim -> NULL.
+lock_con <- cops_job_db()
+DBI::dbExecute(lock_con, "PRAGMA busy_timeout = 0")
+DBI::dbExecute(lock_con, "BEGIN IMMEDIATE")
+DBI::dbExecute(lock_con,
+               "INSERT OR REPLACE INTO job_meta (key, value)
+                VALUES ('lock_probe', '1')")
+
+.cops_job_db_orig <- cops_job_db
+cops_job_db <- function() {
+  c <- .cops_job_db_orig()
+  DBI::dbExecute(c, "PRAGMA busy_timeout = 0")
+  c
+}
+
+sub_res <- tryCatch(cops_job_submit("test.echo", actor = "tester"),
+                    error = function(e) e)
+expect(!inherits(sub_res, "error"),
+       "cops_job_submit threw on a locked store — must return ok=FALSE")
+expect(!isTRUE(sub_res$ok) && identical(sub_res$error, "store_error"),
+       "locked submit must report store_error")
+
+claim_con <- cops_job_db()
+claim_res <- tryCatch(cops_jobs_claim(claim_con, "wrk-locked"),
+                      error = function(e) e)
+expect(!inherits(claim_res, "error"),
+       "cops_jobs_claim threw on a locked store — must return NULL")
+expect(is.null(claim_res), "locked claim must yield no job")
+
+cops_job_db <- .cops_job_db_orig
+DBI::dbExecute(lock_con, "ROLLBACK")
+DBI::dbDisconnect(lock_con)
+DBI::dbDisconnect(claim_con)
+
 cat("jobs engine tests: OK\n")
