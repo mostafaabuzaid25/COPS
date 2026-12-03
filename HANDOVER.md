@@ -2882,3 +2882,25 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   record indices, so First/Last columns show integers for those records —
   producer column mapping for that ipmi-sel output variant is worth a
   follow-up (informational only; ordering no longer crashes).
+
+### SEL N/A stamps + four-field raw fallback — FIXED + DEPLOYED (8f453b39, 2026-12-03 ~01:15 UTC)
+
+- Follow-up to F9/F10: prod SEL events carried literal `"N/A N/A"`
+  timestamps (FreeIPMI emits `N/A` for date/time on records logged before
+  the BMC's RTC synced — the actual crash trigger, not integer ids).
+  Also found: `cops_freeipmi_parse_sel`'s legacy raw emitted four-field
+  lines while `cops_parse_sel_raw` demanded six — every persisted raw in
+  the snapshot silently parsed to zero events on the fallback path.
+- **Fix**: `N/A` sentinels normalize to honest empty at the producer
+  (`cops_freeipmi_parse_sel`), at the `cops_sel_events` boundary
+  (persisted events), and in `cops_parse_sel_raw`.  Producer now emits
+  the documented six-field `id | date | time | sensor | event | state`
+  shape; parser accepts the four-field shape so existing raws still work.
+- **Tests**: N/A→"" + six-field raw in test-freeipmi-adapter.R;
+  boundary normalize + 4/6-field raw parse in test-issues-ui.R —
+  freeipmi-adapter, issues-ui, sel-live, sel-oob all green.
+- **Deploy**: backup `/var/backups/cops-docpub/sel-na-normalize-20261203T011040Z`;
+  2/2 sha256 match; cops-app + cops-refresh active; :3838 listening.
+  Live-verified: **0 events carry N/A stamps**; summary → 243 records /
+  **2,035 events** / 34 nodes (+3 events recovered by the now-working
+  raw fallback).
