@@ -2853,3 +2853,32 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   switch rows + creds in snmp_assets.csv/snmp_creds.json for the deployed
   FDB collector → fdb edges + arp_gateway edges (265 nodes carry ARP
   neighbors today).
+
+### Hardware Issues tab crash — FIXED + DEPLOYED (a2a56823, 2026-12-03 ~00:30 UTC)
+
+- **Symptom**: Hardware Issues tab rendered only "character string is not in
+  a standard unambiguous format" (operator screenshot).
+- **Root cause** (journal stack): `as.POSIXlt.character` → `stop()` inside
+  `.cops_sel_event_time` (R/issues_ui.R:57) via
+  `cops_hardware_issues_summary` → `output$issues_view`.  Prod SEL events
+  carry `timestamp` values outside the six tryFormats (bare sequence
+  numbers from FreeIPMI CSV column variants on ~9 nodes: compt337/338/341/
+  343/344/345/348/371, wmaster).  `as.POSIXct(tryFormats=...)` still
+  `stop()`s when NO format matches — `suppressWarnings` cannot contain a
+  `stop()`.
+- **Fix**: tryCatch → NA at every bare `as.POSIXct(x, tz=)` site lacking
+  format/tryFormats — .cops_sel_event_time (fallback-to-string-order
+  contract restored), retired inventory summary, audit-table day filter,
+  collection freshness gate, TM projection, agent enrolled ordering,
+  workload retention ref.  Files: R/issues_ui.R, R/app_server.R,
+  R/collect.R, R/admin_sections.R, R/agent_ui.R, R/workload_store.R.
+- **Test**: tests/test-issues-ui.R + contract block — "395"/"17"/"PostInit"
+  stamps must not crash and must order as strings.  Suite green.
+- **Deploy**: backup `/var/backups/cops-docpub/sel-parse-guard-20261203T002432Z`;
+  6/6 sha256 match; cops-app + cops-refresh active; live-verified inside
+  CT100 R env: `cops_hardware_issues_summary` → **243 grouped records /
+  2,032 events / 34 affected nodes** (tab now renders the full SEL table).
+- **Open data-quality note**: those nodes' event `timestamp` fields hold
+  record indices, so First/Last columns show integers for those records —
+  producer column mapping for that ipmi-sel output variant is worth a
+  follow-up (informational only; ordering no longer crashes).
