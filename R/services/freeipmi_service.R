@@ -550,10 +550,13 @@ cops_freeipmi_parse_sel <- function(raw) {
                        ev_txt)) {
         severity <- "Warning"
       }
+      date_txt <- cops_or_dash(r$date, "")
+      time_txt <- cops_or_dash(r$time, "")
+      ts_txt <- trimws(paste(if (identical(date_txt, "N/A")) "" else date_txt,
+                             if (identical(time_txt, "N/A")) "" else time_txt))
       events[[length(events) + 1L]] <- list(
         record_id = cops_or_dash(r$record_id, ""),
-        timestamp = trimws(paste(cops_or_dash(r$date, ""),
-                                 cops_or_dash(r$time, ""))),
+        timestamp = ts_txt,
         sensor = cops_or_dash(r$sensor_name, ""),
         sensor_type = cops_or_dash(r$sensor_type, ""),
         description = cops_or_dash(r$event, ""),
@@ -562,13 +565,17 @@ cops_freeipmi_parse_sel <- function(raw) {
         severity = severity)
     }
   }
-  # Legacy-shape raw lines for cops_parse_sel_raw consumers: "id | ts |
-  # sensor | event" — the exact token stream the ipmitool elist parser
-  # already accepts.
+  # Legacy-shape raw lines for cops_parse_sel_raw consumers:
+  # "id | date | time | sensor | event | state" — the six-field ipmitool
+  # elist token stream the parser already accepts.
   legacy <- if (length(events)) {
-    paste(vapply(events, function(e)
-      paste(e$record_id, e$timestamp, e$sensor, e$description, sep = " | "),
-      character(1)), collapse = "\n")
+    paste(vapply(events, function(e) {
+      ts_parts <- strsplit(e$timestamp, "\\s+", perl = TRUE)[[1]]
+      paste(e$record_id,
+            if (length(ts_parts) >= 1L) ts_parts[1L] else "",
+            if (length(ts_parts) >= 2L) paste(ts_parts[-1L], collapse = " ") else "",
+            e$sensor, e$description, e$state, sep = " | ")
+    }, character(1)), collapse = "\n")
   } else ""
   list(events = events, raw = legacy, partial = res$partial)
 }

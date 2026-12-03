@@ -77,6 +77,28 @@ expect_equal(bad$records[[1L]]$first_ts, "17",
 expect_equal(bad$records[[1L]]$last_ts, "395",
              "unparseable stamps must fall back to string order (395 > 17)")
 
+# cops_sel_events boundary: persisted events whose stamp is a bare N/A
+# sentinel (FreeIPMI pre-RTC records) must surface as honest empty to
+# every consumer — "N/A N/A" is not evidence.
+persisted <- cops_sel_events(list(events = list(
+  list(record_id = "9", timestamp = "N/A N/A", sensor = "Fan",
+       description = "Fan event", state = "Nominal", severity = "Info"))))
+expect(identical(persisted[[1]]$timestamp, ""),
+       "persisted N/A N/A stamps normalize at the sel_events boundary")
+
+# Raw-only fallback must accept both producer shapes: six-field ipmitool
+# elist AND the four-field FreeIPMI legacy lines already persisted in
+# snapshots ("id | ts | sensor | event").  Pre-fix snapshots carry the
+# four-field shape — a strict six-field parser silently dropped them.
+four <- cops_parse_sel_raw("1 | Nov-21-2026 19:15:36 | SEL | Log Area Reset/Cleared")
+six <- cops_parse_sel_raw("2 | Nov-21-2026 | 19:15:36 | Fan | Lower non-critical | Asserted")
+expect(length(four) == 1L && identical(four[[1]]$timestamp, "Nov-21-2026 19:15:36") &&
+         identical(four[[1]]$sensor, "SEL"),
+       "four-field FreeIPMI legacy raw must parse with full timestamp")
+expect(length(six) == 1L && identical(six[[1]]$timestamp, "Nov-21-2026 19:15:36") &&
+         identical(six[[1]]$sensor, "Fan") && identical(six[[1]]$state, "Asserted"),
+       "six-field ipmitool elist raw must keep parsing")
+
 live_result <- cops_sel_live_result(c(
   "progress",
   "[cops-sel-live] RESULT action=clear targets=269 succeeded=250 failed=19 patched=250 events=3 discovery_failures=0"

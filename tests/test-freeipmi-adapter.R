@@ -217,6 +217,21 @@ expect(identical(ev$events[[2]]$record_id, "2") &&
          identical(ev$events[[2]]$severity, "Critical") &&
          identical(ev$events[[2]]$sensor, "PSU Status"),
        "SEL events carry record_id + sensor + severity")
+expect(grepl("Sep-11-2026 | 05:18:47 | SEL |", ev$raw, fixed = TRUE),
+       "legacy raw must use the six-field id|date|time|sensor|event|state shape")
+
+# FreeIPMI emits literal "N/A" for date/time on records logged before the
+# BMC's RTC synced — "N/A N/A" stamps crash as.POSIXct with
+# "character string is not in a standard unambiguous format" and are not
+# evidence anyway: normalize to honest empty.
+na_raw <- "7,N/A,N/A,SEL,Event Logging Disabled,Nominal,PreInit timestamped event"
+na_ev <- cops_freeipmi_parse_sel(na_raw)
+expect(length(na_ev$events) == 1L && identical(na_ev$events[[1]]$timestamp, ""),
+       "N/A date/time stamps must normalize to empty timestamp")
+
+# (cops_sel_events / cops_parse_sel_raw boundary contracts live in
+# tests/test-issues-ui.R — they need api_client.R which this file does
+# not source.)
 
 # Captured FreeIPMI 1.6.18 column order: ID,Name,Type,State,Reading,Units,Event
 sensors_raw <- paste(

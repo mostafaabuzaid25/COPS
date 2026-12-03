@@ -1607,14 +1607,30 @@ cops_parse_sel_raw <- function(raw) {
     if (grepl("SEL has no entries", line, ignore.case = TRUE)) next
     parts <- strsplit(line, "|", fixed = TRUE)[[1]]
     parts <- trimws(parts)
-    if (length(parts) < 6) next
-    date_str <- parts[2]
-    time_str <- parts[3]
+    if (length(parts) < 4) next
+    # Two producer shapes: six-field ipmitool elist
+    # ("id | date | time | sensor | event | state") and four-field
+    # FreeIPMI legacy ("id | ts | sensor | event").  A five-field line is
+    # disambiguated by a time-shaped third token.
+    if (length(parts) >= 6 || (length(parts) == 5 &&
+        grepl("^[0-9]{1,2}:[0-9]{2}", parts[3]))) {
+      date_str <- parts[2]
+      time_str <- parts[3]
+      sensor <- parts[4]
+      desc <- parts[5]
+      state <- if (length(parts) >= 6) parts[6] else ""
+    } else {
+      date_str <- ""
+      time_str <- parts[2]
+      sensor <- parts[3]
+      desc <- parts[4]
+      state <- if (length(parts) >= 5) parts[5] else ""
+    }
+    date_str <- if (identical(date_str, "N/A")) "" else date_str
+    time_str <- if (identical(time_str, "N/A")) "" else time_str
     ts <- if (nzchar(date_str) || nzchar(time_str))
       trimws(paste(date_str, time_str)) else ""
-    sensor <- parts[4]
-    desc <- parts[5]
-    state <- parts[6]
+    if (grepl("^(N/A[[:space:]]*)+$", ts)) ts <- ""
     combined <- tolower(paste(desc, sensor))
     state_lower <- tolower(state)
     sev <- if (grepl("deasserted", state_lower)) {
@@ -1644,7 +1660,19 @@ cops_parse_sel_raw <- function(raw) {
 cops_sel_events <- function(sel) {
   if (is.null(sel)) return(list())
   events <- sel$events
-  if (!is.null(events) && length(events) > 0) return(events)
+  if (!is.null(events) && length(events) > 0) {
+    # Persisted events may carry "N/A"-sentinel stamps from tool versions
+    # whose columns didn't align — normalize them to honest empty so every
+    # consumer (issues tab, node SEL drawer) shows the same raw string.
+    events <- lapply(events, function(e) {
+      if (is.list(e) && !is.null(e$timestamp) &&
+          grepl("^(N/A[[:space:]]*)+$", cops_or_dash(e$timestamp, ""))) {
+        e$timestamp <- ""
+      }
+      e
+    })
+    return(events)
+  }
   # Fallback: parse sel.raw
   cops_parse_sel_raw(sel$raw)
 }
