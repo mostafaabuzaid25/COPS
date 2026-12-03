@@ -22,6 +22,15 @@ Method: canonical cops-software-wide-deep-review + batch static analysis
   BMC profile controls; now assert the agent-provisioned read-only contract
   (e433a1cb)
 
+**Session 4**:
+- bin/ sweep (60 entry points) — CLEAN (argv vectors, accept-new SSH,
+  mktemp+trap, no eval/TOFU; cops-api boundary documented in HANDOVER)
+- bin/cops-ui-verify --setup PASS **39/39** — two setup.js drifts fixed
+  (integrations disclosures; inv_report re-render closes details so the
+  preview wait must read textContent) — c2adb5dc
+- config/racks.csv.live-dirty — expected durable dirty-mark (pending
+  live-sync retry), not litter
+
 **Not yet done**:
 - bin/cops-ui-verify --live at :3838 — BLOCKED on COPS_UI_LIVE_TOKEN
   (minting a prod session row is an external write; needs operator creds)
