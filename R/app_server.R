@@ -4082,7 +4082,9 @@ server <- function(input, output, session) {
       sum(nzchar(frame[["Final Snapshot"]]) & frame[["Final Snapshot"]] != "—")
     latest <- "No retirements"
     if (!is.null(frame) && nrow(frame) > 0L) {
-      retired_at <- suppressWarnings(as.POSIXct(frame[["Retired At"]], tz = "UTC"))
+      retired_at <- suppressWarnings(tryCatch(
+        as.POSIXct(frame[["Retired At"]], tz = "UTC"),
+        error = function(e) as.POSIXct(NA, tz = "UTC")))
       if (any(!is.na(retired_at))) {
         latest <- format(max(retired_at, na.rm = TRUE), "%b %d, %Y")
       }
@@ -7874,7 +7876,9 @@ server <- function(input, output, session) {
       if (nzchar(f$days)) {
         d <- suppressWarnings(as.integer(f$days))
         if (!is.na(d) && d > 0L) {
-          ts <- suppressWarnings(as.POSIXct(df$timestamp, tz = "UTC"))
+          ts <- suppressWarnings(tryCatch(
+            as.POSIXct(df$timestamp, tz = "UTC"),
+            error = function(e) as.POSIXct(NA, tz = "UTC")))
           df <- df[!is.na(ts) & ts >= (Sys.time() - d * 86400), , drop = FALSE]
         }
       }

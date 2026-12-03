@@ -54,6 +54,29 @@ expect_equal(skew$records[[1L]]$last_ts, "Dec-02-2026 12:09:14",
 expect(is.null(skew$records[[1L]]$first_ord) && is.null(skew$records[[1L]]$last_ord),
        "internal ordering fields must not leak into emitted records")
 
+# Sentinel/OEM stamps the producer cannot shape (record indices, PostInit
+# markers, non-date text) must NEVER crash the tab: .cops_sel_event_time's
+# contract is "unparseable stamps fall back to string order rather than
+# dropping evidence".  as.POSIXct(tryFormats=...) still stop()s when no
+# format matches — suppressWarnings cannot contain a stop().
+bad_fixture <- list(nodes = list(
+  compt371 = list(sel = list(events = list(
+    list(severity = "Critical", timestamp = "395", sensor = "PS Redundancy", description = "Fully Redundant"),
+    list(severity = "Critical", timestamp = "17", sensor = "PS Redundancy", description = "Fully Redundant"),
+    list(severity = "Warning", timestamp = "PostInit", sensor = "Fan", description = "Fan event")
+  )))
+))
+bad <- tryCatch(cops_hardware_issues_summary(bad_fixture),
+                error = function(e) e)
+expect(!inherits(bad, "error"),
+       paste("unparseable SEL stamps must not crash the summary — got:",
+             if (inherits(bad, "error")) conditionMessage(bad) else "?"))
+expect_equal(bad$total_events, 3L, "unparseable stamps must still count as events")
+expect_equal(bad$records[[1L]]$first_ts, "17",
+             "unparseable stamps must fall back to string order (17 < 395)")
+expect_equal(bad$records[[1L]]$last_ts, "395",
+             "unparseable stamps must fall back to string order (395 > 17)")
+
 live_result <- cops_sel_live_result(c(
   "progress",
   "[cops-sel-live] RESULT action=clear targets=269 succeeded=250 failed=19 patched=250 events=3 discovery_failures=0"

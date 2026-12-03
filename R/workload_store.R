@@ -236,7 +236,8 @@ cops_workload_prune <- function(cfg = NULL, con = NULL, now = NULL) {
   if (!is.finite(days_f) || days_f < 1L) days_f <- 90L
   ref <- now %||% Sys.time()
   if (!inherits(ref, "POSIXct"))
-    ref <- as.POSIXct(ref, tz = "UTC")
+    ref <- suppressWarnings(tryCatch(as.POSIXct(ref, tz = "UTC"),
+      error = function(e) Sys.time()))
   cut_s <- format(ref - days_s * 86400,
                   "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   cut_f <- format(ref - days_f * 86400,

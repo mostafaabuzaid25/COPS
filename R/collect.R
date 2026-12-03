@@ -576,7 +576,8 @@ cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS,
   # The generation itself must still be recent — when sweeps stop entirely
   # the window bound applies and everything goes stale honestly.
   if (!is.null(generation_start)) {
-    gen_start <- suppressWarnings(as.POSIXct(generation_start, tz = "UTC"))
+    gen_start <- suppressWarnings(tryCatch(as.POSIXct(generation_start, tz = "UTC"),
+      error = function(e) as.POSIXct(NA, tz = "UTC")))
     gen_age <- if (is.na(gen_start)) Inf else
       as.numeric(difftime(current, gen_start, units = "secs"))
     if (!is.na(gen_start) && is.finite(gen_age) && gen_age <= limit * 3 &&

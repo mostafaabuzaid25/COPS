@@ -572,12 +572,12 @@ cops_admin_time_machine_ui <- function() {
 #' Projected storage: payload_bytes growth rate over the recorded span ×
 #' configured history retention.  Honest NULL when the span is too short.
 cops_admin_tm_projection <- function(stats, eff) {
-  days_span <- suppressWarnings({
+  days_span <- suppressWarnings(tryCatch({
     oldest <- as.POSIXct(stats$oldest_at %||% "", tz = "UTC")
     newest <- as.POSIXct(stats$newest_at %||% "", tz = "UTC")
     if (is.na(oldest) || is.na(newest)) NA_real_
     else as.numeric(difftime(newest, oldest, units = "days"))
-  })
+  }, error = function(e) NA_real_))
   bytes <- suppressWarnings(as.numeric(stats$payload_bytes %||% NA))
   if (!is.finite(days_span) || days_span < 1 || !is.finite(bytes) || bytes <= 0) {
     return(div(class = "cops-muted cops-admin-tm-projection",

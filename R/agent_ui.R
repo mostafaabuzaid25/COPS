@@ -1188,8 +1188,9 @@ cops_agent_server <- function(id, actor) {
       }
       last_seen <- if ("last_seen" %in% names(enrolled))
         enrolled$last_seen else rep(NA, nrow(enrolled))
-      ord <- order(suppressWarnings(
-        as.POSIXct(last_seen, tz = "UTC")),
+      ord <- order(suppressWarnings(tryCatch(
+        as.POSIXct(last_seen, tz = "UTC"),
+        error = function(e) as.POSIXct(NA, tz = "UTC"))),
         decreasing = TRUE, na.last = TRUE)
       show <- enrolled[utils::head(ord, 5L), , drop = FALSE]
       colv <- function(nm) if (nm %in% names(show)) show[[nm]] else

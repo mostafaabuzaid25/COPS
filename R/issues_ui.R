@@ -54,10 +54,11 @@ cops_sel_live_result <- function(lines) {
 #' back to string order rather than dropping evidence.
 .cops_sel_event_time <- function(ts) {
   if (!nzchar(ts)) return(as.POSIXct(NA, tz = "UTC"))
-  suppressWarnings(as.POSIXct(ts, tz = "UTC", tryFormats = c(
+  suppressWarnings(tryCatch(as.POSIXct(ts, tz = "UTC", tryFormats = c(
     "%Y-%m-%dT%H:%M:%OS", "%Y-%m-%d %H:%M:%OS",
     "%b-%d-%Y %H:%M:%S", "%m/%d/%Y %H:%M:%S",
-    "%b %d %Y %H:%M:%S", "%m-%d-%Y %H:%M:%S")))
+    "%b %d %Y %H:%M:%S", "%m-%d-%Y %H:%M:%S")),
+    error = function(e) as.POSIXct(NA, tz = "UTC")))
 }
 
 #' Collapse repeated SEL events by node, severity, sensor, and description.
