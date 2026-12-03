@@ -3137,8 +3137,12 @@ server <- function(input, output, session) {
     if (!session_capability_cached("*")) return()
     pp <- tm_restore_days()
     if (is.null(pp)) return()
-    day <- suppressWarnings(as.Date(input$tm_restore_date))
-    if (is.na(day)) return()
+    # as.Date(NULL) yields a length-0 Date (is.na -> logical(0) -> the
+    # if() itself throws) and non-ISO input throws outright — a bare
+    # parse inside suppressWarnings is an observer kill.  Guard both.
+    day <- tryCatch(suppressWarnings(as.Date(input$tm_restore_date)),
+                    error = function(e) NULL)
+    if (!length(day) || is.na(day)) return()
     choices <- tm_restore_time_choices(pp, day)
     if (!length(choices)) {
       updateSelectInput(session, "node_restore_snapshot",

@@ -168,4 +168,28 @@ report_css <- paste(readLines("www/reports.css", warn = FALSE), collapse = "\n")
 assert(grepl("font-size: 0.96rem", report_css, fixed = TRUE),
        "report highlight labels must use the larger readable font")
 
+# BIOS date parse resilience — as.Date(tryFormats=...) still stops (not
+# warns) when no format matches, and suppressWarnings cannot contain a
+# stop().  Vendor release-date strings outside the format list must
+# degrade to NA (Insufficient Evidence), never throw through the report
+# builder.
+assert(is.na(tryCatch(cops_rd_bios_date("Dec-02-2026"),
+                      error = function(e) "THREW")),
+       "unparseable BIOS release date threw instead of NA")
+assert(is.na(tryCatch(cops_rd_bios_date("garbage"),
+                      error = function(e) "THREW")),
+       "garbage BIOS release date threw instead of NA")
+lcs <- tryCatch(cops_lc_bios_date_score(c("1999-01-01", "garbage", NA)),
+                error = function(e) "THREW")
+assert(!identical(lcs, "THREW") && length(lcs) == 3L &&
+       is.na(lcs[2L]) && is.na(lcs[3L]) && is.finite(lcs[1L]),
+       "bios_date_score threw or lost rows on mixed input")
+
+# The restore-date observer must not hand a bare as.Date() result to
+# is.na() — as.Date(NULL) returns a length-0 Date (if(logical(0)) throws
+# "argument is of length zero") and non-ISO input throws outright.
+assert(!grepl("day <- suppressWarnings(as.Date(input$tm_restore_date",
+              app, fixed = TRUE),
+       "restore-date observer still parses input unguarded")
+
 cat("data center report tests: OK\n")

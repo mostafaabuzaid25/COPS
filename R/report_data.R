@@ -109,8 +109,13 @@ cops_rd_gpu_summary <- function(node) {
 cops_rd_bios_date <- function(x) {
   value <- cops_rd_text(x)
   if (is.na(value)) return(as.Date(NA))
-  parsed <- suppressWarnings(as.Date(value, tryFormats = c("%m/%d/%Y", "%Y-%m-%d", "%d/%m/%Y")))
-  parsed
+  # tryFormats still stops (not warns) when no format matches — contain
+  # the error so one vendor date shape cannot kill the report build.
+  parsed <- tryCatch(
+    suppressWarnings(as.Date(value, tryFormats = c("%m/%d/%Y", "%Y-%m-%d",
+                                                  "%d/%m/%Y"))),
+    error = function(e) as.Date(NA))
+  if (!length(parsed)) as.Date(NA) else parsed
 }
 
 cops_flatten_node <- function(hostname, node) {

@@ -58,7 +58,15 @@ cops_lc_platform_score <- function(os_name, os_version) {
 }
 
 cops_lc_bios_date_score <- function(bios_date) {
-  date <- as.Date(bios_date)
+  # Per-element parse: a bare as.Date() on the vector throws when ANY
+  # element is non-ISO (uncontained stop()), and one bad vendor stamp
+  # would otherwise take every node's score with it.  Unparseable or
+  # empty elements degrade to NA individually.
+  date <- if (inherits(bios_date, "Date")) bios_date else as.Date(
+    vapply(as.character(bios_date), function(x) {
+      d <- tryCatch(suppressWarnings(as.Date(x)), error = function(e) NULL)
+      if (is.null(d) || !length(d) || is.na(d)) NA_real_ else as.numeric(d)
+    }, numeric(1)), origin = "1970-01-01")
   age_years <- as.numeric(difftime(Sys.Date(), date, units = "days")) / 365.25
   score <- ifelse(is.na(age_years), NA_real_,
                   ifelse(age_years <= 3, 100,
