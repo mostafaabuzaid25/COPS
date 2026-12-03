@@ -2904,3 +2904,36 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   Live-verified: **0 events carry N/A stamps**; summary → 243 records /
   **2,035 events** / 34 nodes (+3 events recovered by the now-working
   raw fallback).
+
+### Jobs-engine locked-store containment — FIXED + DEPLOYED (ef3f4de7)
+
+- Deep-review finding: `cops_job_submit` documented `list(ok=...)` for
+  every failure mode, but its `BEGIN IMMEDIATE` ran outside the
+  tryCatch — a locked/busy jobs store threw through the function into
+  the fleet-update-all observer and POST /api/v1/jobs as an unhandled
+  error. Same latent class in `cops_jobs_claim`.  COMMIT/ROLLBACK now
+  degrade identically (submit -> store_error, claim -> NULL + log).
+- Locked-store regression test: write lock + busy_timeout=0, asserts
+  neither path throws.  jobs-engine, http-api, app-authorization,
+  pagination all green.
+- Deploy: backup `/var/backups/cops-docpub/jobs-tx-guard-<ts>`;
+  sha256 match; cops-app + cops-refresh active; :3838 listening.
+
+### as.Date stop/length-zero guard sweep — FIXED + DEPLOYED (a949f74d)
+
+- Deep-review finding: the F9 parse sweep covered `as.POSIXct` but not
+  `as.Date`, which has identical uncontained semantics — `as.Date` with
+  `tryFormats` still `stop()`s when no format matches
+  (`suppressWarnings` cannot contain a stop), and `as.Date(NULL)`
+  returns a length-0 Date whose `is.na()` yields `logical(0)`, making
+  `if (is.na(day))` throw "argument is of length zero".
+- Three latent sites fixed: `tm_restore_date` observer in
+  `app_server.R` (length+NA guards cover both modes),
+  `cops_rd_bios_date` in `report_data.R` (one unparseable vendor BIOS
+  stamp -> honest NA instead of a dead report build), and
+  `cops_lc_bios_date_score` in `report_lifecycle.R` (per-element parse
+  so one bad stamp can't NA-poison the whole lifecycle score column).
+- Tests: RED contract in test-report.R (unparseable BIOS date ->
+  NA report field, not a throw).  test-report green.
+- Deploy: backup `/var/backups/cops-docpub/asdate-guard-<ts>`;
+  3/3 sha256 match; cops-app + cops-refresh active; :3838 listening.
