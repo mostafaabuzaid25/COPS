@@ -96,6 +96,14 @@
     "ok": true
   },
   {
+    "name": "integrations step renders disclosure panels",
+    "ok": true
+  },
+  {
+    "name": "disclosures cover all five integrations",
+    "ok": true
+  },
+  {
     "name": "inventory preview reports keep/repair + quarantine counts",
     "ok": true
   },
