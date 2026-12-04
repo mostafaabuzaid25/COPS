@@ -1321,9 +1321,18 @@ cops_ai_chat_poll <- function(begun) {
       result$refusal <- NULL
       result$detail <- ""
       result$latency_ms <- lat
+    } else if (is.null(h$finish_reason)) {
+      # Stream ended with no finish frame — the transport (curl -m or the
+      # collect deadline) cut it mid-thought.  Reporting this as
+      # "narration-only" misdiagnoses a timeout: the model was still
+      # reasoning when the wall clock ran out.
+      result <- .cops_ai_refusal("model_timeout",
+        "The model was still working when the request timed out — try a narrower question. (Admin: raise ai.timeout_s.)")
+      result$latency_ms <- lat
     } else {
-      # Streamed text was narration-only — sanitize stripped all of it.
-      # A refusal beats an empty bubble or a leaked reasoning dump.
+      # A real finish frame arrived but every paragraph was narration —
+      # sanitize stripped all of it.  A refusal beats an empty bubble or
+      # a leaked reasoning dump.
       result <- .cops_ai_refusal("unusable_response",
         "Model returned narration-only output (no usable answer) — try again.")
       result$latency_ms <- lat

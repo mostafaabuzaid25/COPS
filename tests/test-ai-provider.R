@@ -334,6 +334,50 @@ check("stream rescue sanitizes CoT",
       grepl("212 nodes", res$result$content))
 check("stream rescue keeps real latency", res$result$latency_ms >= 1000L)
 
+# Timeout-cut stream: deltas accumulated reasoning only, no finish frame
+# ever arrived -> refusal is model_timeout, not narration-only.  Mirrors
+# the 60s-timeout refusal shape seen against a thinking model that never
+# reached its content channel.
+reset_stats()
+out_f2 <- tempfile(); code_f2 <- tempfile()
+writeLines(c('data: {"choices":[{"delta":{"reasoning":"still thinking"}}]}',
+             '', 'data: {"choices":[{"delta":{"reasoning":"more"}}]}'), out_f2)
+writeLines("200", code_f2)
+begun <- list(pending = TRUE, handle = list(
+  files = list(proc = NULL, hdr = tempfile(), out = out_f2,
+               code = code_f2, err = tempfile(),
+               started = as.numeric(Sys.time()), deadline_s = 75),
+  acquired = TRUE, model = "m-fast", cfg = mk(stream = TRUE),
+  t0 = proc.time()[["elapsed"]] - 62, stream = TRUE,
+  sse_offset = nchar(paste(readLines(out_f2), collapse = "\n")) + 1L,
+  acc = "", acc_reasoning = "Let me think about the fleet.",
+  messages = list(), mode = "fast",
+  session = list(user = "u", authenticated = TRUE)))
+res <- cops_ai_chat_poll(begun)
+check("timeout-cut refusal kind", identical(res$result$refusal, "model_timeout"))
+check("timeout-cut names the clock", grepl("timed out", res$result$detail))
+
+# Same reasoning-only accumulation WITH a real finish frame -> the model
+# genuinely ended without an answer -> narration-only refusal survives.
+out_f3 <- tempfile(); code_f3 <- tempfile()
+writeLines(c('data: {"choices":[{"delta":{"reasoning":"hmm"},',
+             '"finish_reason":"length"}]}', '', 'data: [DONE]'), out_f3)
+writeLines("200", code_f3)
+begun <- list(pending = TRUE, handle = list(
+  files = list(proc = NULL, hdr = tempfile(), out = out_f3,
+               code = code_f3, err = tempfile(),
+               started = as.numeric(Sys.time()), deadline_s = 75),
+  acquired = TRUE, model = "m-fast", cfg = mk(stream = TRUE),
+  t0 = proc.time()[["elapsed"]] - 5, stream = TRUE,
+  sse_offset = nchar(paste(readLines(out_f3), collapse = "\n")) + 1L,
+  finish_reason = "length",
+  acc = "", acc_reasoning = "Let me think about the fleet.",
+  messages = list(), mode = "fast",
+  session = list(user = "u", authenticated = TRUE)))
+res <- cops_ai_chat_poll(begun)
+check("finish-framed refusal stays unusable",
+      identical(res$result$refusal, "unusable_response"))
+
 # Status exposes the single model.
 st <- cops_ai_status(mk())
 check("status.model is the configured model", identical(st$model, "m-fast"))

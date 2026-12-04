@@ -86,6 +86,32 @@ mgmt_priv_domain: "priv.local"
 
 node_hosts_file: "/opt/COPS/config/node_hosts.json"
 
+# --- Mr. Kelvin AI assistant ---------------------------------------------
+# provider: disabled | remote | external | local.  remote = OpenAI-
+# compatible endpoint on private space (e.g. a site ollama); external
+# requires egress_allowed + the host in external_allowlist.
+# timeout_s must cover the FULL completion at the endpoint's decode speed —
+# it caps the whole HTTP transfer, not per-token idle.  A thinking model
+# spends invisible reasoning tokens before any visible answer, so a too-
+# small timeout cuts the stream mid-thought and the user sees a refusal.
+# Measure a real prompt's wall time on the endpoint; CPU-side inference
+# (~5 tok/s) needs several minutes, GPU-side needs far less.
+# max_tokens caps reasoning + answer together — raise it if completions
+# end finish_reason=length with empty content.
+# request_overrides merges verbatim into the request body (provider-
+# specific fields such as options.num_ctx to widen the KV window for the
+# roster context).
+# ai:
+#   provider: remote
+#   base_url: "http://127.0.0.1:11434"
+#   model: "qwen3:4b"
+#   timeout_s: 420
+#   max_tokens: 1536
+#   concurrency_limit: 4
+#   request_overrides:
+#     options:
+#       num_ctx: 16384
+
 # cluster_prefix_map: intentionally absent - site-specific hostname-prefix
 # hints belong in the generated site.yml, not the distributed template.
 
