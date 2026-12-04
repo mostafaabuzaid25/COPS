@@ -3160,3 +3160,35 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   (candidates/links/drawer).  Deployed: backup
   `/var/backups/cops-docpub/sw-drawer-20261204T043000Z`, sha256-verified
   pushes, cops-app restarted active.
+
+## 2026-12-04 — Switch Fabric tab: hierarchical topology explorer deployed
+
+- **Backend** `R/network_topo_graph.R`: normalized graph on top of
+  `cops_switch_fabric` edges — canonical link dedupe (same link from
+  lldp+ib_sm+fdb merges, parallel NICs stay distinct), evidence classes
+  verified/inferred/corroborated/conflicting/stale, conflict flags for
+  NIC-claims-two-switches and port-claims-two-hosts, switch rack/role
+  inferred from connectivity + `rack_placements` (never hostnames).
+  View payloads: overview (aggregated only), switch star, matrix,
+  ports, path BFS, health overlay; `cops_topo_graph_json` full dump.
+- **Frontend** `www/topo-explorer.js` + `.css` + vendored
+  `www/vendor/cytoscape.min.js` (3.30.4): 8 views, lazy expand,
+  focus/neighbor dimming, search, filters, hover port labels,
+  inspector, minimap, fullscreen, localStorage prefs, PNG+JSON export.
+- **Channel**: `cops:topo-model` push (fingerprinted aggregate) +
+  `net_topo_view` request/reply with nonce + fingerprint stale-reply
+  rejection; `network_topo_download` exports normalized JSON.
+- Contract tests: `tests/test-network-topo-graph.R` (dedupe/evidence/
+  conflict/matrix/path) + `tests/test-topo-explorer.R` (payload/
+  shell contract) — both green; network-switch suite green.
+- Deployed to CT100: backup `topo-explorer-20261204T050516Z`; 8 runtime
+  files sha256-verified; cops-app restarted active 05:06Z.
+- Live-verified on prod data: graph builds 534 links / 43 switches /
+  260 hosts / 22 rack groups (KH00–KH25 + Unracked); fingerprint
+  `4b243fd4c9156e72`; payload ~268KB.
+- Scope notes (honest): ELK.js/WebGL-worker layout evaluated and
+  deferred — deterministic tiered/concentric layout is synchronous and
+  sufficient at this fleet size; Sigma/WebGL only needed >>10k nodes.
+  Switch-switch (spine↔leaf) edges can't be drawn yet — agent hosts are
+  the only link endpoints in evidence; inter-switch links appear when
+  switch-side LLDP/SNMP-LLDP-MIB lands via switch enrollment.

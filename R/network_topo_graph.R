@@ -149,10 +149,12 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
     hosts[[hk]] <- rec
   }
 
+  links_by_sw0 <- split(seq_along(links),
+                        vapply(links, function(l) l$switch_key, character(1)))
   switches <- list()
   for (key in names(fabric$switches)) {
     sw <- fabric$switches[[key]]
-    sw_links <- Filter(function(l) identical(l$switch_key, key), links)
+    sw_links <- links[links_by_sw0[[key]] %||% integer(0)]
     a <- asset_of(key)
     rack <- placement_of(key)
     rack_src <- "inventory"
@@ -214,6 +216,9 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
                  unname(switches), unname(hosts)),
        edges = links, switches = switches, hosts = hosts,
        fabrics = fabrics, stats = stats,
+       # O(edges) per-switch index so view payloads never rescan the
+       # whole edge set per switch
+       links_by_switch = links_by_sw0,
        inventory_only = fabric$inventory_only)
 }
 
@@ -290,7 +295,7 @@ cops_topo_switch <- function(g, key, expand_hosts = 60L) {
   key <- cops_switch_normalize(key)
   sw <- g$switches[[key]]
   if (is.null(sw)) return(NULL)
-  links <- Filter(function(l) identical(l$switch_key, key), g$edges)
+  links <- g$edges[g$links_by_switch[[key]] %||% integer(0)]
   grp_names <- vapply(links, function(l) {
     h <- g$hosts[[l$host_key]]
     if (!is.null(h)) h$group else "Other" }, character(1))
@@ -316,7 +321,7 @@ cops_topo_matrix <- function(g) {
   groups <- sort(unique(vapply(g$hosts, function(h) h$group, character(1))))
   sws <- g$switches[order(vapply(g$switches, function(s) s$name, character(1)))]
   rows <- lapply(sws, function(sw) {
-    lks <- Filter(function(l) identical(l$switch_key, sw$key), g$edges)
+    lks <- g$edges[g$links_by_switch[[sw$key]] %||% integer(0)]
     cells <- lapply(groups, function(gn) {
       hits <- Filter(function(l) {
         h <- g$hosts[[l$host_key]]

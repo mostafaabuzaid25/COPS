@@ -82,8 +82,8 @@ expect(length(vp_m$payload$switches[[1]]$cells) ==
 
 vp_p <- cops_topo_view_payload(g, model,
                                list(view = "ports", key = "", nonce = 9))
-expect(length(vp_p$payload$rows) >= 3L, "ports view inventories links")
-expect(!is.null(vp_p$payload$rows[[1]]$port), "port rows carry the port name")
+expect(length(vp_p$payload) >= 3L, "ports view inventories links")
+expect(!is.null(vp_p$payload[[1]]$port), "port rows carry the port name")
 
 vp_path <- cops_topo_view_payload(g, model, list(
   view = "path", a = "comp101", b = "comp102", nonce = 10))
@@ -135,9 +135,8 @@ ui <- cops_topo_explorer_ui()
 html <- gsub("\\s+", " ", paste(deparse(ui), collapse = " "))
 for (id in c("cops-topo-canvas", "cops-topo-mode", "cops-topo-search",
              "cops-topo-inspector", "cops-topo-minimap", "cops-topo-status",
-             "cops-topo-fabric-filter", "cops-topo-rack-filter",
-             "cops-topo-switch-filter", "cops-topo-path-a",
-             "network_topo_download"))
+             "cops-topo-fabric-filter", "cops-topo-group-filter",
+             "cops-topo-path-a", "network_topo_download"))
   expect(grepl(id, html, fixed = TRUE), paste("shell contains", id))
 for (mode in names(COPS_TOPO_VIEW_MODES))
   expect(grepl(paste0('value = "', mode, '"'), html, fixed = TRUE) ||

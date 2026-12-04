@@ -13,6 +13,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Switch Fabric tab → hierarchical topology explorer
+
+- The Fabric sub-tab now hosts a Cytoscape-driven progressive-disclosure
+  explorer instead of the flat all-edges SVG.  Default view aggregates
+  fabrics → racks → switches; host groups and hosts expand lazily per
+  switch — the hundreds-of-overlapping-lines rendering is gone.
+- New normalized graph layer (`R/network_topo_graph.R`): one canonical
+  record per verified link, evidence kinds merged, parallel NICs kept
+  distinct, evidence classified `verified` / `inferred` /
+  `corroborated` / `conflicting` / `stale`.  Switch roles and racks are
+  derived from connectivity and inventory placements — never parsed out
+  of hostnames.
+- Eight explorer views: fabric overview, hierarchy, rack topology,
+  switch explorer (star + expandable host groups), connectivity matrix,
+  physical port inventory, path explorer (verified BFS over the
+  host↔switch graph), and a health overlay flagging
+  conflicting/stale/down links.
+- Interactions: zoom/pan, fit-to-screen, fullscreen, canvas minimap,
+  hostname/switch/rack/interface search, fabric + group filters, focus
+  mode (dims non-neighbors), hover interface labels, inspector panel,
+  localStorage layout prefs, PNG/JSON export of the filtered view.
+- Server pushes `cops:topo-model` (aggregated, fingerprinted) and
+  answers `net_topo_view` requests with nonce-checked payloads — stale
+  replies are discarded client-side; `network_topo_download` exports the
+  full normalized graph JSON.
+- `www/vendor/cytoscape.min.js` vendored (3.30.4, MIT); layout is a
+  deterministic tiered/concentric arrangement — ELK.js evaluated and
+  deferred (async worker layout unnecessary at fleet scale).
+
 ### Switches become discovery-sourced, commissionable assets
 
 - **Rack placement editor**: the "Place an existing row" picker gains a

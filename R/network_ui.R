@@ -438,22 +438,10 @@ cops_topo_explorer_ui <- function() {
           tags$option(value = "", "All fabrics"))
       ),
       tags$label(class = "cops-topo-field",
-        span(class = "cops-topo-field-label", "Rack"),
-        tags$select(id = "cops-topo-rack-filter", class = "cops-topo-select",
-                    `aria-label` = "Rack filter",
-          tags$option(value = "", "All racks"))
-      ),
-      tags$label(class = "cops-topo-field",
         span(class = "cops-topo-field-label", "Group"),
         tags$select(id = "cops-topo-group-filter", class = "cops-topo-select",
                     `aria-label` = "Asset group filter",
           tags$option(value = "", "All groups"))
-      ),
-      tags$label(class = "cops-topo-field",
-        span(class = "cops-topo-field-label", "Switch"),
-        tags$select(id = "cops-topo-switch-filter", class = "cops-topo-select",
-                    `aria-label` = "Switch explorer selection",
-          tags$option(value = "", "Pick a switch…"))
       ),
       div(class = "cops-topo-search", role = "search",
         tags$input(id = "cops-topo-search", type = "search",
@@ -675,7 +663,7 @@ cops_topo_view_payload <- function(g, model, req) {
   payload <- if (is.null(g)) NULL else switch(view,
     "switch" = cops_topo_switch(g, key),
     "matrix" = cops_topo_matrix(g),
-    "ports"  = list(key = key, rows = cops_topo_ports(g, key)),
+    "ports"  = cops_topo_ports(g, key),
     "path"   = cops_topo_path(g, cops_or_dash(req$a, ""), cops_or_dash(req$b, "")),
     "health" = cops_topo_health(g),
     "host"   = cops_topo_host_view(g, model %||% list(), key),

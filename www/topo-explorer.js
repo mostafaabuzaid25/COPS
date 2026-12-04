@@ -110,7 +110,7 @@
         "shape": "rectangle", "width": 96, "height": 30,
         "background-color": "#1f2d3d", "border-width": 2,
         "border-color": "#4e9fd8" } },
-      { selector: "node[kind='switch'][managed]", style: {
+      { selector: "node[kind='switch'][?managed]", style: {
         "border-color": "#4e9fd8" } },
       { selector: "node[kind='switch'][!managed]", style: {
         "border-color": "#9a6ee8", "border-style": "dashed" } },
@@ -286,29 +286,29 @@
       fab: fabricOfSwitch(sw) } });
     (payload.groups || []).forEach(function (g) {
       var gid = "grp:" + sw.key + "|" + g.name;
-      els.push({ data: { id: gid, kind: "group", swkey: sw.key,
+      els.push({ data: { id: gid, kind: "group", swkey: sw.key, tier: 2,
         label: g.name + " (" + g.count + ")",
         group: g.name } });
       els.push({ data: { id: "e:" + gid, source: "sw:" + sw.key,
         target: gid, w: Math.min(6, 1 + g.count / 4),
-        elabel: String(g.count), classes: "agg" } });
+        elabel: String(g.count) }, classes: "agg" });
       if (!expandedGroups[sw.key + "|" + g.name]) return;
       (g.members || []).forEach(function (l, i) {
         if (i >= EXPAND_LIMIT) return;
         var hid = "h:" + l.host_key + ":" + l.id;
-        els.push({ data: { id: hid, kind: "host", key: l.host_key,
-          label: l.host, name: l.host, group: g.name,
-          classes: (l.stale ? "stale " : "") + (l.conflicting ? "conflict" : ""),
-          link: l } });
+        els.push({ data: { id: hid, kind: "host", key: l.host_key, tier: 3,
+          label: l.host, name: l.host, group: g.name, link: l },
+          classes: (l.stale ? "stale " : "") +
+                   (l.conflicting ? "conflict" : "") });
         els.push({ data: { id: "le:" + l.id, source: gid, target: hid,
           w: 1.2, elabel: l.port || "",
+          fab: edgeFabrics(l)[0], link: l },
           classes: "member " + linkStateClass(l) +
-            (edgeFabrics(l)[0] === "infiniband" ? " ib" : ""),
-          link: l } });
+            (edgeFabrics(l)[0] === "infiniband" ? " ib" : "") });
       });
       if ((g.members || []).length > EXPAND_LIMIT)
         els.push({ data: { id: gid + ":more", kind: "more", swkey: sw.key,
-          label: "+" + (g.members.length - EXPAND_LIMIT) + " more",
+          tier: 3, label: "+" + (g.members.length - EXPAND_LIMIT) + " more",
           group: g.name } });
     });
     return els;
@@ -373,9 +373,11 @@
       var via = h.via || {};
       els.push({ data: { id: "pe:" + i, source: prev, target: nid,
         w: 3, elabel: (via.port || "") + (via.nic ? " → " + via.nic : ""),
+        fab: (via.evidence || []).indexOf("ib_sm") >= 0 ? "infiniband"
+                                                       : "ethernet",
+        link: via },
         classes: "path " + linkStateClass(via) +
-          ((via.evidence || []).indexOf("ib_sm") >= 0 ? " ib" : ""),
-        link: via } });
+          ((via.evidence || []).indexOf("ib_sm") >= 0 ? " ib" : "") });
       prev = nid;
     });
     cy.add(els);
@@ -596,8 +598,10 @@
   }
 
   function focusSwitch(key) {
+    state.currentSwitch = key;
     if (!state.cy) return;
-    if (!buildSwitchView(state.cy, key)) return;
+    if (!state.expanded[key]) { requestView("switch", { key: key }); return; }
+    render();
     var n = state.cy.$id("sw:" + key);
     if (n.length) { state.cy.center(n); applyFocus(n); }
   }
@@ -646,14 +650,12 @@
     if (state.mode === "path" && state.path && state.path.found) {
       buildPathView(cy, state.path);
     } else if (state.mode === "switch") {
-      var keys = Object.keys(state.expanded);
-      if (!keys.length) {
-        var first = allSwitches()[0];
-        if (first) keys = [first.key];
-      }
-      var built = false;
-      keys.forEach(function (k) { built = buildSwitchView(cy, k) || built; });
-      if (!built && !keys.length) status("No switches discovered.", "empty");
+      var key = state.currentSwitch;
+      if (!key || !switchOf(key))
+        key = (allSwitches()[0] || {}).key;
+      var built = key ? buildSwitchView(cy, key) : false;
+      if (!built) status(key ? "Loading switch…" : "No switches discovered.",
+                         key ? "loading" : "empty");
     } else if (state.mode === "rack") {
       buildRackView(cy);
     } else if (state.mode === "hierarchy") {
@@ -870,6 +872,12 @@
 
   function onModel(m) {
     if (!m) { status("Topology unavailable — permission or no model.", "error"); return; }
+    if (state.fingerprint && m.fingerprint &&
+        m.fingerprint !== state.fingerprint) {
+      /* snapshot moved — every cached view payload is stale */
+      state.expanded = {}; state.expandedGroups = {};
+      state._matrix = null; state._ports = null; state.path = null;
+    }
     state.model = m;
     state.fingerprint = m.fingerprint || "";
     populateFilters();
@@ -895,9 +903,15 @@
     var v = msg.view, p = msg.payload;
     if (v === "switch" && p) {
       state.expanded[p.switch.key] = p;
+      state.currentSwitch = p.switch.key;
       state.expandedGroups[p.switch.key + "|" +
         ((p.groups || [])[0] || {}).name] = true;
       render();
+      if (state._wantHost && state.cy) {
+        var hit = state.cy.nodes("[key='" + state._wantHost + "']");
+        if (hit.length) { state.cy.center(hit); applyFocus(hit); }
+        state._wantHost = null;
+      }
     } else if (v === "matrix") { state._matrix = p; if (state.mode === "matrix") render(); }
     else if (v === "ports") { state._ports = p; if (state.mode === "ports") render(); }
     else if (v === "health") { /* model.health already refreshed */ }
@@ -937,10 +951,17 @@
       var swk = (first.switches || [])[0];
       if (swk) {
         state.expandedGroups = {};
+        if (first.group) state.expandedGroups[swk + "|" + first.group] = true;
+        state.currentSwitch = swk;
+        state._wantHost = first.key;
         setMode("switch");
         if (!state.expanded[swk]) requestView("switch", { key: swk });
-        else { render(); }
-        state._wantHost = first.key;
+        else {
+          render();
+          var hit = state.cy && state.cy.nodes("[key='" + first.key + "']");
+          if (hit && hit.length) { state.cy.center(hit); applyFocus(hit); }
+          state._wantHost = null;
+        }
       }
     } else if (first.t === "r") {
       state.rack = first.key; setMode("rack");

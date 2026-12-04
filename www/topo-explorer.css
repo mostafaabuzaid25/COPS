@@ -60,6 +60,36 @@
   min-width: 140px;
 }
 
+/* explorer-local button — .cops-btn isn't defined globally */
+.cops-btn {
+  background: var(--cops-ds-surface-2, #1a202b);
+  color: var(--cops-fg, #d7dbe4);
+  border: 1px solid var(--cops-border, #2c3646);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.cops-btn:hover {
+  background: var(--cops-ds-surface-hover, #263140);
+  border-color: var(--cops-border-2, #3e4859);
+}
+.cops-btn:focus-visible {
+  outline: 2px solid var(--cops-ds-focus, #6ea8fe);
+  outline-offset: 1px;
+}
+.cops-btn-sm { padding: 3px 8px; font-size: 11px; }
+.cops-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--cops-muted, #8a93a8);
+}
+.cops-btn-ghost:hover {
+  color: var(--cops-fg, #d7dbe4);
+  border-color: var(--cops-border, #2c3646);
+}
+
 .cops-topo-toolbar-actions {
   display: flex;
   align-items: flex-end;
