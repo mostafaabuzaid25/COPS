@@ -13,6 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.10 — vendored lldpd survives the unit's mount namespace
+
+- Root cause of the fleet-wide missing `___NET_LLDP___` evidence after
+  1.3.9: `cops-agent.service` runs `ProtectSystem=strict` — `/var/run`
+  is read-only in the agent's mount namespace, and the vendored lldpd
+  compiled its privsep chroot/socket/pid under `/var/run/lldpd*`.  Every
+  agent-spawned daemon died at startup ("unable to create chroot
+  directory"); manually spawned daemons worked only because SSH shells
+  sit outside the unit namespace.  Binaries rebuilt with
+  `--localstatedir=/var/lib/cops-agent/var` so chroot/socket/pid land
+  inside `ReadWritePaths`; `lldpd_ensure` now mkdirs the state-dir
+  chroot and notes spawn/stage failures on stderr (journal-visible)
+  instead of staying silent.
+
+### Updater 1.3.10 — clean-reprovision gate no longer skips on first runs
+
+- `run_staged` gated `CLEAN_REMOVING` on `resume_at in
+  STAGES[:CLEAN_REMOVING]`.  A normal first pass always has
+  `resume_at="QUEUED"` — not a stage name — so every clean dispatch
+  silently skipped stop/uninstall/purge and went straight to
+  `pip install --ignore-installed`.  The gate now skips only on a
+  resume from CLEAN_REMOVING or later.
+
 ### Agent 1.3.9 — PATH primed before lldpd early-returns
 
 - `lldpd_ensure` now prepends the staged bin dir to PATH *before* the

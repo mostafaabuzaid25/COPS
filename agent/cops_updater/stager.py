@@ -595,12 +595,13 @@ def run_staged(request_id, package, desired_version, server,
     # --- CLEAN_REMOVING (reprovision) ---------------------------------
     # Remove-then-reinstall: the operator asked for a clean node —
     # service stopped, package uninstalled, runtime state purged
-    # (agent_id + /etc/cops-agent survive).  Only on the first pass or
+    # (agent_id + /etc/cops-agent survive).  Runs on the first pass or
     # a resume from BEFORE this stage — a later resume must not purge
-    # state the fresh install already wrote.
+    # state the fresh install already wrote.  ``resume_at`` is the prior
+    # record's stage value; "QUEUED" (the pre-run marker) and any
+    # non-stage value count as "before", not "past".
     if clean and dist == "cops-agent" and \
-            (not resume_at or
-             resume_at in STAGES[:STAGES.index("CLEAN_REMOVING")]):
+            resume_at not in STAGES[STAGES.index("CLEAN_REMOVING"):]:
         job.stage("CLEAN_REMOVING")
         svc = _SERVICE_FOR.get(dist, "")
         if svc and not skip_restart:

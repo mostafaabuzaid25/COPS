@@ -56,7 +56,8 @@ class EnsureTests(unittest.TestCase):
              mock.patch.object(le, "_query_ok", return_value=False), \
              mock.patch.object(le, "_lldpd_alive", side_effect=[False, True]), \
              mock.patch.object(le, "_spawn",
-                               side_effect=lambda s: spawned.append(s)) as sp:
+                               side_effect=lambda s, sd=None:
+                                   spawned.append(s)) as sp:
             with mock.patch.object(le, "_VENDOR", tempfile.mkdtemp()):
                 # fake vendor payload
                 for b in le._BINARIES:
@@ -82,7 +83,7 @@ class EnsureTests(unittest.TestCase):
                     with open(os.path.join(le._VENDOR, b), "w") as f:
                         f.write("bin\n")
                 self.assertEqual(le.ensure(self.state), "spawned")
-                sp.assert_called_once_with(self.stage)
+                sp.assert_called_once_with(self.stage, self.state)
 
     def test_unavailable_without_client_or_vendor(self):
         """No client anywhere + no vendored payload → 'unavailable'."""
