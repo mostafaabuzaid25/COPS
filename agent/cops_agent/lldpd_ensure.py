@@ -23,6 +23,7 @@ module makes them live:
   daemon is respawned by the next collection sweep.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -66,6 +67,14 @@ def _path_prepend(stage):
                                                         "/usr/bin:/bin")
 
 
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _stage(stage):
     """Copy vendor binaries into <state>/bin when content differs; keep
     the exec bit.  Returns the stage dir or "" on failure."""
@@ -77,8 +86,12 @@ def _stage(stage):
         for name in _BINARIES:
             src = os.path.join(vendor, name)
             dst = os.path.join(stage, name)
+            # Content compare, not size: a rebuild that only changes a
+            # compiled-in path can land byte-for-byte at the same size
+            # (observed: --localstatedir swap, identical sizes), and a
+            # size-only check would keep the stale binary staged forever.
             if not (os.path.isfile(dst)
-                    and os.path.getsize(dst) == os.path.getsize(src)):
+                    and _sha256(dst) == _sha256(src)):
                 # Atomic publish: a direct copyfile holds dst open-for-
                 # write, and a concurrent ensure()'s execve on it fails
                 # ETXTBSY.  Rename is atomic — the running/execs path

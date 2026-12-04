@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.11 — staged-binary staleness check hashes content
+
+- `_stage` compared staged vs vendored binaries by **size** — a rebuild
+  that only changes a compiled-in path can land at the same size
+  (`--localstatedir` swap: both lldpd and lldpcli did), leaving the
+  stale binary staged forever.  Compares sha256 now.
+
 ### Agent 1.3.10 — vendored lldpd survives the unit's mount namespace
 
 - Root cause of the fleet-wide missing `___NET_LLDP___` evidence after
