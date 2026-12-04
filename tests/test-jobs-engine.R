@@ -300,6 +300,34 @@ expect_equal(tolower(jrow("par-2")$state), "cancelled",
              "cancelled parent was overwritten by rollup")
 DBI::dbDisconnect(con)
 
+# A parent still DISPATCHING must not seal on all-terminal children —
+# the dispatch loop is still creating rows, so "all current children
+# done" is transient (chunk-boundary flush observed sealing a sweep at
+# 110/287 while dispatch continued detached).
+con <- cops_job_db()
+cops_engine_job_insert(con, list(id = "par-disp", job_type = "",
+                                 actor = "tester"))
+DBI::dbExecute(con, "UPDATE jobs SET state='running', status='running',
+                     stage='DISPATCHING' WHERE id='par-disp'")
+for (k in 1:2)
+  cops_engine_job_insert(con, list(id = sprintf("par-disp-c%d", k),
+    job_type = "", parent_job_id = "par-disp", actor = "tester"))
+DBI::dbExecute(con, "UPDATE jobs SET state='completed', status='done',
+                     progress=1 WHERE parent_job_id='par-disp'")
+cops_jobs_parent_refresh(con, "par-disp")
+j <- jrow("par-disp")
+expect_equal(tolower(j$state), "running",
+             "parent sealed while still DISPATCHING")
+expect(is.null(j$completed_at) || !nzchar(cops_or_dash(j$completed_at, "")),
+       "dispatching parent carried completed_at")
+# Dispatch finished -> waiting/VERIFYING -> the same refresh seals it.
+DBI::dbExecute(con, "UPDATE jobs SET state='waiting', stage='VERIFYING'
+                     WHERE id='par-disp'")
+cops_jobs_parent_refresh(con, "par-disp")
+expect_equal(tolower(jrow("par-disp")$state), "completed",
+             "post-dispatch parent did not seal on terminal children")
+DBI::dbDisconnect(con)
+
 # --- retry lineage ------------------------------------------------------------
 
 res <- cops_job_retry(bj2, actor = "tester")

@@ -635,7 +635,18 @@ cops_jobs_parent_refresh <- function(con, parent_id) {
     na.rm = TRUE) else 0
   if (is.na(prog)) prog <- 0
   now <- cops_job_now()
-  if (done == total) {
+  # Sealing requires dispatch to be finished — during DISPATCHING the
+  # handler is still creating children, so "all current children
+  # terminal" can be true transiently at a chunk-boundary flush and
+  # would seal the parent mid-sweep (observed live: parent went
+  # completed_with_errors at 110/287 while dispatch continued).  A
+  # parent whose worker dies mid-dispatch is reaped on lease expiry —
+  # it must not seal as a child rollup either way.
+  prow_stage <- tryCatch(toupper(cops_or_dash(DBI::dbGetQuery(con,
+    "SELECT stage FROM jobs WHERE id = ?", list(parent_id))$stage[1L],
+    "")), error = function(e) "")
+  dispatching <- identical(prow_stage, "DISPATCHING")
+  if (done == total && !dispatching) {
     # A cancelled parent seals 'cancelled' — children that already
     # committed keep their terminal state; the parent records the
     # operator's intent, not a synthetic success.
