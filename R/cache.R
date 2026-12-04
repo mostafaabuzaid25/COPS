@@ -113,8 +113,9 @@ cops_asset_manifest <- function() {
       "Slurm" = list(css = v("clusters.css"), js = list()),
       "Hardware Issues" = list(css = v("issues.css"), js = v("issues.js")),
       "Network Topology" = list(
-        css = v("network-topology.css"),
-        js  = v("network-topology.js")),
+        css = v(c("network-topology.css", "topo-explorer.css")),
+        js  = v(c("vendor/cytoscape.min.js", "network-topology.js",
+                  "topo-explorer.js"))),
       "Workloads" = list(css = v("workloads.css"), js = list()),
       "Documentation" = list(css = v("docs.css"), js = v("docs.js")),
       "Config" = list(css = v(c("rule-editor.css", "admin-center.css",

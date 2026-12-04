@@ -2230,6 +2230,30 @@ server <- function(input, output, session) {
     tryCatch(cops_switch_fabric(m, assets), error = function(e) NULL)
   })
 
+  # Normalized topology graph for the Fabric explorer — one build per
+  # snapshot, reusing session_fabric()'s edge extraction so LLDP/IB/ARP
+  # correlation runs once.  Rack placements override connectivity-inferred
+  # rack membership; a NULL graph degrades the explorer to an honest
+  # empty state, never fabricated topology.
+  session_topo_graph <- reactive({
+    cache_mtime()
+    fabric <- session_fabric()
+    if (is.null(fabric)) return(NULL)
+    m <- tryCatch(network_model(), error = function(e) NULL)
+    if (is.null(m))
+      m <- tryCatch(cops_network_build(
+        cops_cache_read_full() %||% view_data()), error = function(e) NULL)
+    if (is.null(m)) return(NULL)
+    assets <- tryCatch(cops_registry_list_assets(), error = function(e) NULL)
+    if (!is.null(assets) && nrow(assets) &&
+        "lifecycle_state" %in% names(assets))
+      assets <- assets[!(tolower(cops_or_dash(assets$lifecycle_state, "")) %in%
+                         COPS_ASSET_LIFECYCLE_PARKED), , drop = FALSE]
+    placements <- tryCatch(cops_topo_placements(), error = function(e) NULL)
+    tryCatch(cops_topology_graph(m, assets, placements = placements,
+                                 fabric = fabric), error = function(e) NULL)
+  })
+
   # Server-side search of canonical Not-placed rows plus LLDP/IB-discovered
   # switches — bounded results; selecting a row fills the hostname field
   # (identity already canonical).  Switch picks additionally pin the
@@ -11653,10 +11677,55 @@ server <- function(input, output, session) {
         cops_config_badge(sprintf("%s%% interfaces verified", st$coverage_pct),
                           "shield-alt", if (st$coverage_pct >= 50) "good" else "warn"),
         if (nzchar(inv_note)) cops_config_badge(inv_note, "exclamation-triangle", "warn")),
-      cops_switch_fabric_svg(fabric, cops_switch_fabric_layout(fabric)))
+      cops_topo_explorer_ui(),
+      inv_list_ui)
   })
 
   outputOptions(output, "network_fabric", suspendWhenHidden = TRUE)
+
+  # --- Topology explorer data channel --------------------------------------
+  # Push/pull of the aggregated model (fabrics/racks/switches — never per-host
+  # rows) plus on-demand per-view payloads.  Every reply carries the graph
+  # fingerprint and the request nonce so the client discards stale responses.
+
+  .topo_model_push <- function() {
+    if (!session_data_allowed("nodes:view")) {
+      session$sendCustomMessage("cops:topo-model", NULL)
+      return(invisible(NULL))
+    }
+    session$sendCustomMessage(
+      "cops:topo-model", cops_topo_model_payload(session_topo_graph()))
+  }
+
+  observeEvent(input$net_topo_request, {
+    .topo_model_push()
+  }, ignoreNULL = TRUE)
+
+  observeEvent(list(cache_mtime(), input$main_nav), {
+    req(isTRUE(authenticated()), identical(input$main_nav, "Network Topology"))
+    .topo_model_push()
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$net_topo_view, {
+    if (!session_data_allowed("nodes:view")) return()
+    req <- input$net_topo_view
+    session$sendCustomMessage("cops:topo-view",
+      cops_topo_view_payload(session_topo_graph(),
+                             tryCatch(network_model(), error = function(e) NULL),
+                             req))
+  }, ignoreNULL = TRUE)
+
+  output$network_topo_download <- downloadHandler(
+    filename = function()
+      sprintf("cops-topology-%s.json", format(Sys.time(), "%Y%m%d-%H%M%S")),
+    content = function(file) {
+      g <- session_topo_graph()
+      jsonlite::write_json(
+        if (!is.null(g)) cops_topo_graph_json(g)
+          else list(error = "no topology graph"), file,
+        auto_unbox = TRUE, pretty = TRUE, digits = NA)
+    }
+  )
 
   observeEvent(input$cops_network_tree_expand, {
     if (!session_data_allowed("nodes:view")) return()

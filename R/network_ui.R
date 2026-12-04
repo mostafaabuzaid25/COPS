@@ -79,9 +79,9 @@ cops_network_toolbar_ui <- function(model) {
                     options = list(dropdownClass = "cops-network-selectize-dropdown"))
       ),
       div(class = "cops-network-export-actions",
-        downloadButton("network_download_csv", "Export CSV", icon = shiny::icon("file-csv"),
+        shiny::downloadButton("network_download_csv", "Export CSV", icon = shiny::icon("file-csv"),
                        class = "btn btn-sm btn-default"),
-        downloadButton("network_download_json", "Export JSON", icon = shiny::icon("file-code"),
+        shiny::downloadButton("network_download_json", "Export JSON", icon = shiny::icon("file-code"),
                        class = "btn btn-sm btn-default")
       )
     )
@@ -394,4 +394,286 @@ cops_network_tree_detail_ui <- function(detail) {
     ),
     div(class = "cops-tree-detail-body", do.call(tagList, rows))
   )
+}
+
+# ---------------------------------------------------------------------------
+# Topology explorer (Fabric tab) — hierarchical Cytoscape explorer backed by
+# the normalized graph layer in R/network_topo_graph.R.  The shell renders
+# empty; www/topo-explorer.js owns the canvas and requests payloads over the
+# cops:topo-* custom-message channel.  Payload shaping lives here so it stays
+# testable without a browser.
+
+COPS_TOPO_VIEW_MODES <- c(
+  "overview"  = "Fabric overview",
+  "hierarchy" = "Hierarchy",
+  "rack"      = "Rack topology",
+  "switch"    = "Switch explorer",
+  "matrix"    = "Connectivity matrix",
+  "ports"     = "Port inventory",
+  "path"      = "Path explorer",
+  "health"    = "Health overlay"
+)
+
+#' Explorer shell — toolbar, canvas, inspector, status line.  All controls are
+#' plain HTML wired client-side; nothing here depends on a live graph so the
+#' empty/loading states degrade honestly.
+cops_topo_explorer_ui <- function() {
+  mode_options <- as.list(setNames(names(COPS_TOPO_VIEW_MODES),
+                                   unname(COPS_TOPO_VIEW_MODES)))
+  div(class = "cops-topo", id = "cops-topo",
+    div(class = "cops-topo-toolbar", role = "toolbar",
+        `aria-label` = "Topology explorer controls",
+      tags$label(class = "cops-topo-field",
+        span(class = "cops-topo-field-label", "View"),
+        tags$select(id = "cops-topo-mode", class = "cops-topo-select",
+                    `aria-label` = "Visualization mode",
+          lapply(seq_along(mode_options), function(i)
+            tags$option(value = mode_options[[i]], names(mode_options)[i]))
+        )
+      ),
+      tags$label(class = "cops-topo-field",
+        span(class = "cops-topo-field-label", "Fabric"),
+        tags$select(id = "cops-topo-fabric-filter", class = "cops-topo-select",
+                    `aria-label` = "Fabric filter",
+          tags$option(value = "", "All fabrics"))
+      ),
+      tags$label(class = "cops-topo-field",
+        span(class = "cops-topo-field-label", "Rack"),
+        tags$select(id = "cops-topo-rack-filter", class = "cops-topo-select",
+                    `aria-label` = "Rack filter",
+          tags$option(value = "", "All racks"))
+      ),
+      tags$label(class = "cops-topo-field",
+        span(class = "cops-topo-field-label", "Group"),
+        tags$select(id = "cops-topo-group-filter", class = "cops-topo-select",
+                    `aria-label` = "Asset group filter",
+          tags$option(value = "", "All groups"))
+      ),
+      tags$label(class = "cops-topo-field",
+        span(class = "cops-topo-field-label", "Switch"),
+        tags$select(id = "cops-topo-switch-filter", class = "cops-topo-select",
+                    `aria-label` = "Switch explorer selection",
+          tags$option(value = "", "Pick a switch…"))
+      ),
+      div(class = "cops-topo-search", role = "search",
+        tags$input(id = "cops-topo-search", type = "search",
+                   class = "cops-topo-search-input",
+                   placeholder = "Host, IP, switch, rack or interface…",
+                   `aria-label` = "Search topology"),
+        tags$button(id = "cops-topo-search-go", type = "button",
+                    class = "btn btn-default btn-sm", "Search")
+      ),
+      div(class = "cops-topo-toolbar-actions",
+        tags$button(id = "cops-topo-fit", type = "button",
+                    class = "btn btn-default btn-sm",
+                    title = "Fit topology to screen", `aria-label` = "Fit to screen",
+                    shiny::icon("expand")),
+        tags$button(id = "cops-topo-focus-clear", type = "button",
+                    class = "btn btn-default btn-sm",
+                    title = "Clear focus", `aria-label` = "Clear focus highlight",
+                    shiny::icon("eye-slash")),
+        tags$button(id = "cops-topo-fullscreen", type = "button",
+                    class = "btn btn-default btn-sm",
+                    title = "Fullscreen", `aria-label` = "Toggle fullscreen",
+                    shiny::icon("expand-arrows-alt")),
+        tags$button(id = "cops-topo-export-view", type = "button",
+                    class = "btn btn-default btn-sm",
+                    title = "Export the currently filtered view (JSON + PNG)",
+                    `aria-label` = "Export filtered view", shiny::icon("camera")),
+        shiny::downloadButton("network_topo_download", "Export",
+                       class = "btn btn-default btn-sm")
+      )
+    ),
+    div(class = "cops-topo-pathbar", id = "cops-topo-pathbar", hidden = NA,
+      tags$label(span(class = "cops-topo-field-label", "From"),
+        tags$input(id = "cops-topo-path-a", type = "text",
+                   class = "cops-topo-search-input",
+                   placeholder = "hostname or switch")),
+      shiny::icon("long-arrow-alt-right", class = "cops-topo-pathbar-arrow"),
+      tags$label(span(class = "cops-topo-field-label", "To"),
+        tags$input(id = "cops-topo-path-b", type = "text",
+                   class = "cops-topo-search-input",
+                   placeholder = "hostname or switch")),
+      tags$button(id = "cops-topo-path-go", type = "button",
+                  class = "btn btn-default btn-sm", "Trace"),
+      div(class = "cops-topo-pathbar-status", id = "cops-topo-path-status",
+          `aria-live` = "polite")
+    ),
+    div(class = "cops-topo-main",
+      div(class = "cops-topo-canvas-wrap", id = "cops-topo-canvas-wrap",
+        div(id = "cops-topo-canvas", class = "cops-topo-canvas",
+            role = "application",
+            `aria-label` = "Interactive network topology graph"),
+        div(id = "cops-topo-matrix", class = "cops-topo-matrix", hidden = NA),
+        div(id = "cops-topo-ports", class = "cops-topo-ports", hidden = NA),
+        tags$canvas(id = "cops-topo-minimap", class = "cops-topo-minimap",
+               `aria-hidden` = "true"),
+        div(id = "cops-topo-tip", class = "cops-topo-tip", hidden = NA)
+      ),
+      div(id = "cops-topo-inspector", class = "cops-topo-inspector",
+          `aria-live` = "polite",
+        div(class = "cops-topo-inspector-empty",
+            shiny::icon("info-circle"), "Select a node or edge for details")
+      )
+    ),
+    div(class = "cops-topo-status", id = "cops-topo-status",
+        `aria-live` = "polite",
+      span(class = "cops-topo-status-msg", id = "cops-topo-status-msg",
+           "Requesting topology…"),
+      div(class = "cops-topo-legend", id = "cops-topo-legend")
+    )
+  )
+}
+
+#' Map registered asset rack placements to switch-name keys for the graph
+#' layer.  Returns a named list normalized-name -> rack (NULL when no
+#' placements) — placement stays authoritative over connectivity inference.
+cops_topo_placements <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) {
+    con <- tryCatch(cops_registry_db(), error = function(e) NULL)
+    if (is.null(con)) return(NULL)
+    on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  }
+  rows <- tryCatch(
+    cops_registry_query(con,
+      paste("SELECT a.asset_id, a.inventory_name, a.hostname, a.os_hostname,",
+            "a.fqdn, a.canonical_hostname, p.rack",
+            "FROM rack_placements p JOIN assets a ON a.asset_id = p.asset_id")),
+    error = function(e) NULL)
+  if (is.null(rows) || !nrow(rows)) return(NULL)
+  out <- list()
+  name_cols <- c("inventory_name", "hostname", "os_hostname", "fqdn",
+                 "canonical_hostname", "asset_id")
+  for (i in seq_len(nrow(rows))) {
+    rk <- rows$rack[i]
+    if (is.na(rk) || !nzchar(rk)) next
+    for (col in name_cols) {
+      k <- cops_switch_normalize(cops_or_dash(rows[[col]][i], ""))
+      if (nzchar(k) && is.null(out[[k]])) out[[k]] <- rk
+    }
+  }
+  if (!length(out)) NULL else out
+}
+
+#' Per-host detail payload: the host's links from the graph plus interface
+#' rows (IPs, MAC, media, state) resolved from the network model.  Used by the
+#' inspector when a host node is expanded.
+cops_topo_host_view <- function(g, model, host) {
+  host <- cops_or_dash(host, "")
+  if (is.null(g) || !nzchar(host))
+    return(list(host = host, links = list(), interfaces = list()))
+  hkey <- names(g$hosts)[tolower(names(g$hosts)) == tolower(host)][1L]
+  if (is.na(hkey)) hkey <- host
+  links <- Filter(function(e) identical(tolower(e$host), tolower(hkey)), g$edges)
+  ifaces <- list()
+  for (iface in (model$interfaces %||% list())) {
+    if (!identical(tolower(cops_or_dash(iface$hostname, "")), tolower(hkey))) next
+    ips <- iface$ips %||% iface$addresses %||% character(0)
+    if (is.list(ips)) ips <- unlist(ips, use.names = FALSE)
+    ifaces[[length(ifaces) + 1L]] <- list(
+      interface = cops_or_dash(iface$interface, ""),
+      mac = cops_or_dash(iface$mac, ""),
+      ips = as.character(ips %||% character(0)),
+      state = cops_or_dash(iface$state, ""),
+      speed = iface$speed %||% NA,
+      classification = cops_or_dash(iface$classification, "")
+    )
+  }
+  h <- g$hosts[[hkey]]
+  list(
+    host = hkey,
+    rack = if (!is.null(h)) h$rack else "",
+    group = if (!is.null(h)) h$group else "",
+    stale = isTRUE(!is.null(h) && h$stale),
+    links = lapply(links, function(e)
+      list(id = e$id, nic = e$nic, switch = e$switch %||% "",
+           switch_key = e$switch_key, port = e$port %||% "",
+           evidence = unname(e$evidence), state = e$state, speed = e$speed,
+           verified = isTRUE(e$verified), inferred = isTRUE(e$inferred),
+           corroborated = isTRUE(e$corroborated),
+           conflicting = isTRUE(e$conflicting), stale = isTRUE(e$stale))),
+    interfaces = ifaces
+  )
+}
+
+#' Bounded server-side topology search.  Matches hostnames, switch names/keys,
+#' racks, groups, NICs and switch ports.  Returns which switch keys must be
+#' expanded to reveal each hit so the client can lazy-load before focusing.
+cops_topo_search <- function(g, q, limit = 25L) {
+  out <- list(hosts = list(), switches = list(), racks = character(0),
+              groups = character(0))
+  if (is.null(g)) return(out)
+  q <- tolower(trimws(cops_or_dash(q, "")))
+  if (!nzchar(q)) return(out)
+  hit_host <- 0L
+  for (hn in names(g$hosts)) {
+    if (hit_host >= limit) break
+    h <- g$hosts[[hn]]
+    if (grepl(q, tolower(h$name), fixed = TRUE)) {
+      sw_keys <- unique(vapply(g$edges, function(e)
+        if (identical(e$host, hn)) e$switch_key else "", character(1)))
+      sw_keys <- sw_keys[nzchar(sw_keys)]
+      out$hosts[[length(out$hosts) + 1L]] <- list(
+        key = hn, name = h$name, rack = h$rack %||% "",
+        group = h$group %||% "", switches = sw_keys)
+      hit_host <- hit_host + 1L
+    }
+  }
+  hit_sw <- 0L
+  for (s in g$switches) {
+    if (hit_sw >= limit) break
+    if (grepl(q, tolower(s$name), fixed = TRUE) ||
+        grepl(q, tolower(s$key), fixed = TRUE)) {
+      out$switches[[length(out$switches) + 1L]] <- list(
+        key = s$key, name = s$name, rack = s$rack %||% "",
+        in_inventory = isTRUE(s$in_inventory))
+      hit_sw <- hit_sw + 1L
+    }
+  }
+  out$racks <- unique(vapply(g$hosts, function(h) h$rack %||% "", character(1)))
+  out$racks <- out$racks[nzchar(out$racks) &
+    grepl(q, tolower(out$racks), fixed = TRUE)]
+  out$groups <- unique(vapply(g$hosts, function(h) h$group %||% "", character(1)))
+  out$groups <- out$groups[nzchar(out$groups) &
+    grepl(q, tolower(out$groups), fixed = TRUE)]
+  out
+}
+
+#' Shape the full explorer model message pushed/requested over cops:topo-model.
+#' Carries the aggregated overview (fabrics/racks/switches, no per-host rows —
+#' hosts arrive via lazy switch expansion) plus the health id sets and a
+#' content fingerprint the client uses for caching + stale-reply rejection.
+cops_topo_model_payload <- function(g) {
+  if (is.null(g)) return(NULL)
+  fp <- digest::digest(list(g$stats, vapply(g$edges, `[[`, character(1), "id")),
+                       algo = "xxhash64")
+  list(
+    fingerprint = fp,
+    generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    overview = cops_topo_overview(g),
+    health = cops_topo_health(g)
+  )
+}
+
+#' Dispatch one client view request to the graph layer.  Returns the
+#' cops:topo-view reply envelope; unknown views return a NULL payload so the
+#' client can show an honest error rather than stale data.
+cops_topo_view_payload <- function(g, model, req) {
+  fp <- if (!is.null(g))
+    digest::digest(list(g$stats, vapply(g$edges, `[[`, character(1), "id")),
+                   algo = "xxhash64") else ""
+  view <- cops_or_dash(req$view, "")
+  key <- cops_or_dash(req$key, "")
+  payload <- if (is.null(g)) NULL else switch(view,
+    "switch" = cops_topo_switch(g, key),
+    "matrix" = cops_topo_matrix(g),
+    "ports"  = list(key = key, rows = cops_topo_ports(g, key)),
+    "path"   = cops_topo_path(g, cops_or_dash(req$a, ""), cops_or_dash(req$b, "")),
+    "health" = cops_topo_health(g),
+    "host"   = cops_topo_host_view(g, model %||% list(), key),
+    "search" = cops_topo_search(g, cops_or_dash(req$q, "")),
+    NULL)
+  list(fingerprint = fp, nonce = req$nonce %||% "", view = view,
+       key = key, payload = payload)
 }
