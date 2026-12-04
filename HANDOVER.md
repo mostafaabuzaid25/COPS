@@ -3044,3 +3044,50 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   email_verified=1 source=cwru_ldap; warning previews for them now pass
   the missing_email gate (13 other mail-less profiles fill lazily on
   preview via cops_uwarn_ldap_fill).
+
+### Vendored lldpd rollout — 1.3.7→1.3.9, F4 gate LIT (2026-12-04 ~01:45-02:30 UTC)
+
+- Context: F4 "0 of 1,318 interfaces carry LLDP/IB peer evidence" —
+  nodes had no lldpd/lldpad and no reachable package manager.  User
+  directed: build lldpd from source, vendor in the agent wheel, roll
+  out via agent update.
+- 1.3.7 (commit 038a1d5a): vendored lldpd/lldpcli 1.0.23 built on lab1
+  (glibc 2.28, embedded libevent, libc-only), `lldpd_ensure` module +
+  wheel `payload` support.  Rolled fleet-wide: 266 agents updated.
+- **Three live bugs found post-rollout, all fixed:**
+  1. `cops_parse_net_lldp` (R side) iterated `names(j$lldp)` but real
+     `lldpcli -f json` nests under `lldp.interface` — dict for one NIC,
+     array-of-one-key-objects for several.  Every neighbor dropped.
+     → unwrap all three shapes (4c95c4f4); deployed to CT100.
+  2. `ensure()` raced at serve-start: hook thread vs priming collect —
+     copyfile held the staged binary open-for-write while the other's
+     execve hit ETXTBSY; both lost the spawn silently (staged, no
+     daemon, zero journal lines).  → module lock + atomic tmp/replace
+     stage + verified spawn retry (1.3.8, same commit).
+  3. **The deep one**: the detached daemon outlives agent restarts —
+     every post-update ensure() hit the alive-check early-return
+     *before* `_path_prepend`, so the probe's `command -v lldpcli`
+     resolved nothing → `___NET_LLDP___` empty forever (verified live
+     on dgxt001: daemon answering, snapshot network$lldp empty).
+     → unconditional PATH prime at top of ensure() (1.3.9, 0f9c7964).
+- **Engine bug found + fixed en route** (43392f75): `cops_jobs_parent_
+  refresh` sealed the update_all parent `completed_with_errors` at
+  110/287 because a chunk-boundary flush ran when all *existing*
+  children were terminal — dispatch continued detached.  Now skips the
+  done==total seal while parent stage is DISPATCHING; dead workers
+  still reap on lease expiry.  Regression test added; verified live —
+  the 1.3.9 parent parked at VERIFYING, dispatched 287/287, sealed at
+  full completion.
+- Fleet truth (agent-registry.sqlite): **266 on 1.3.9**; 279 NA
+  (pre-existing unreachable), 19×1.2.1, 2×1.3.3.  Failures both
+  sweeps: classct*/classt*/labNt*/compt373/gput05x/hpc5 =
+  UPDATER_UNREACHABLE (environmental, report-only per policy).
+- **F4 verified live**: dgxt001 collection.node → `network$lldp` =
+  {enp226s0→hpcc-kh08-msn2201 swp4, enp225s0f1→hpcc-leaf-kh08 swp4};
+  `cops_switch_fabric` verified_links **2** (was 0) — counter climbs
+  as the collection sweep hits remaining nodes on their cycles.
+- Deploy: backups under `/var/backups/cops-docpub/lldp-parse-20261204T011701Z`
+  (collect.R, engine.R); sha256-verified pushes; cops-app active.
+- Note: manual daemons spawned during diagnosis on dgxt001/cradle3215t
+  are the same vendored `-r` binaries — ensure() manages them as the
+  "running" lane; left in place deliberately.
