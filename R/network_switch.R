@@ -317,19 +317,24 @@ cops_switch_asset_label <- function(asset) {
 #' Index assets by normalized hostname for switch matching.
 cops_switch_inventory_index <- function(assets) {
   out <- list(by_name = new.env(parent = emptyenv()), assets = list())
+  if (is.data.frame(assets)) {
+    # Registry results arrive as data.frames — is.list() is TRUE on a
+    # data.frame, so rows must be coerced BEFORE the generic-list check
+    # or the loop iterates columns and the index stays empty.
+    assets <- if (nrow(assets))
+      lapply(seq_len(nrow(assets)), function(i) as.list(assets[i, ]))
+    else list()
+  }
   if (is.null(assets) || !is.list(assets)) {
-    # Data frames arrive as rows — coerce generically so callers can pass
-    # either the registry list or a data.frame.
-    if (is.data.frame(assets) && nrow(assets) > 0L)
-      assets <- lapply(seq_len(nrow(assets)), function(i) as.list(assets[i, ]))
-    else return(list(by_name = list(), assets = list()))
+    return(list(by_name = list(), assets = list()))
   }
   for (asset in assets) {
     if (!is.list(asset)) next
     # Index every name the asset answers to — LLDP may report the OS
     # hostname, the inventory name, or the FQDN depending on the switch.
     keys <- unique(Filter(nzchar, vapply(
-      list(asset$inventory_name, asset$hostname, asset$name,
+      list(asset$inventory_name, asset$canonical_hostname,
+           asset$hostname, asset$name,
            asset$os_hostname, asset$fqdn),
       function(v) cops_switch_normalize(cops_switch_sw_or(v)), character(1))))
     if (!length(keys)) next

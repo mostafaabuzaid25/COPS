@@ -126,6 +126,27 @@ expect_equal(f2$stats$inventory_matched, 0L, "no assets -> no matches")
 expect(isFALSE(f2$switches[["hpcc_leaf_22"]]$in_inventory),
        "no assets -> in_inventory FALSE")
 
+# Registry query results arrive as a DATA.FRAME — is.list() is TRUE on a
+# data.frame, so without row coercion the index iterated columns and
+# in_inventory was always FALSE (registered switches wrongly listed as
+# commission candidates, inventory_only/inventory_matched always empty).
+assets_df <- do.call(rbind, lapply(assets, function(a)
+  data.frame(asset_id = a$asset_id %||% "",
+             inventory_name = a$inventory_name %||% "",
+             os_hostname = a$os_hostname %||% "",
+             profile = a$profile %||% "",
+             vendor = a$vendor %||% "", model = a$model %||% "",
+             stringsAsFactors = FALSE)))
+fdf <- cops_switch_fabric(fabric_model, assets_df)
+expect(isTRUE(fdf$switches[["hpcc_leaf_22"]]$in_inventory),
+       "data.frame assets: leaf22 must match inventory")
+expect_equal(fdf$stats$inventory_matched, 3L,
+             "data.frame assets: all 3 switches matched")
+expect_equal(length(fdf$inventory_only), 1L,
+             "data.frame assets: one unverified inventory switch")
+expect_equal(nrow(cops_switch_commission_candidates(fdf, "")), 0L,
+             "data.frame assets: registered switches are not candidates")
+
 # --- honest empty states ------------------------------------------------------
 
 e1 <- cops_switch_fabric(NULL, assets)
