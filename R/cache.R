@@ -97,7 +97,12 @@ cops_asset_version <- function(path) {
 #' `tabs` entries load once, on first activation of the named main_nav tab.
 #' All URLs carry stable cops_asset_version() fingerprints.
 cops_asset_manifest <- function() {
-  v <- function(p) as.list(paste0(p, "?v=", cops_asset_version(file.path("www", p))))
+  # cops_asset_version is strictly length-1 — map per file so bundle
+  # vectors get real fingerprints instead of "?v=0" fallbacks (a
+  # never-changing URL leaves browsers serving stale JS/CSS forever).
+  v <- function(p) as.list(paste0(
+    p, "?v=",
+    vapply(file.path("www", p), cops_asset_version, character(1))))
   list(
     common = list(
       # topology.css is common, not Network-only: the node/infra drawer

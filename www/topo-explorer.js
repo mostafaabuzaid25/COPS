@@ -1025,6 +1025,7 @@
 
   function onModel(m) {
     if (!m) { status("Topology unavailable — permission or no model.", "error"); return; }
+    var prevFp = state.fingerprint;
     if (state.fingerprint && m.fingerprint &&
         m.fingerprint !== state.fingerprint) {
       /* snapshot moved — every cached view payload is stale */
@@ -1047,7 +1048,11 @@
       if (p.fabric) state.fabric = p.fabric;
       if (p.group) state.group = p.group;
     }
-    render();
+    /* identical content on an already-painted canvas — keep the user's
+     * focus/zoom/expansion instead of tearing down and rebuilding */
+    if (!(prevFp && prevFp === state.fingerprint && cy &&
+          cy.elements().length))
+      render();
   }
   var COPS_TOPO_MODES = { overview: 1, hierarchy: 1, rack: 1, switch: 1,
                          matrix: 1, ports: 1, path: 1, health: 1 };

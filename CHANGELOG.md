@@ -37,7 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Server pushes `cops:topo-model` (aggregated, fingerprinted) and
   answers `net_topo_view` requests with nonce-checked payloads — stale
   replies are discarded client-side; `network_topo_download` exports the
-  full normalized graph JSON.
+  full normalized graph JSON.  Republishes whose rebuilt graph
+  fingerprints identically skip the push (and the client skips the
+  canvas rebuild), so collection cycles never reset focus/zoom/
+  expansion.
 - `www/vendor/cytoscape.min.js` vendored (3.30.4, MIT); layout is a
   deterministic tiered/concentric arrangement — ELK.js evaluated and
   deferred (async worker layout unnecessary at fleet scale).

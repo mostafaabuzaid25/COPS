@@ -11696,13 +11696,24 @@ server <- function(input, output, session) {
   # rows) plus on-demand per-view payloads.  Every reply carries the graph
   # fingerprint and the request nonce so the client discards stale responses.
 
-  .topo_model_push <- function() {
+  # Fingerprint of the last model pushed to this session — NA until the
+  # first send.  Republishes whose rebuilt graph fingerprints identically
+  # skip the push entirely, so unchanged snapshots never tear down the
+  # client's canvas state (focus/zoom/expansion) or resend ~300KB.
+  topo_pushed_fp <- reactiveVal(NA)
+
+  .topo_model_push <- function(force = TRUE) {
     if (!session_data_allowed("nodes:view")) {
       session$sendCustomMessage("cops:topo-model", NULL)
       return(invisible(NULL))
     }
+    g <- session_topo_graph()
+    fp <- if (is.null(g)) "" else cops_topo_fingerprint(g)
+    if (!force && identical(fp, isolate(topo_pushed_fp())))
+      return(invisible(NULL))
+    topo_pushed_fp(fp)
     session$sendCustomMessage(
-      "cops:topo-model", cops_topo_model_payload(session_topo_graph()))
+      "cops:topo-model", cops_topo_model_payload(g))
   }
 
   observeEvent(input$net_topo_request, {
@@ -11712,10 +11723,16 @@ server <- function(input, output, session) {
   # A collector republish storms cache_mtime(); every push rebuilds the
   # full topology graph on the session event loop (~seconds at fleet
   # scale), starving interactive view requests behind back-to-back
-  # rebuilds.  Debounce snapshot ticks so bursts coalesce — navigation
-  # and explicit client requests still run immediately.
+  # rebuilds.  Debounce snapshot ticks so bursts coalesce and skip the
+  # push when the rebuilt graph fingerprints identically — navigation
+  # and explicit client requests still run immediately and forced.
   topo_mtime_debounced <- debounce(reactive(cache_mtime()), 12000)
-  observeEvent(list(topo_mtime_debounced(), input$main_nav), {
+  observeEvent(topo_mtime_debounced(), {
+    req(isTRUE(authenticated()), identical(input$main_nav, "Network Topology"))
+    .topo_model_push(force = FALSE)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$main_nav, {
     req(isTRUE(authenticated()), identical(input$main_nav, "Network Topology"))
     .topo_model_push()
   }, ignoreInit = TRUE)

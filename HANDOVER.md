@@ -3228,14 +3228,32 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   named list → `switches` serialized as a JSON object → `unname(rows)`;
   JS `arr()` now also unpacks object-shaped arrays and unboxed scalars
   (auto_unbox) across all payload fields.
-- Deployed hashes (CT100, sha256): `R/app_server.R` `44d6eb35`,
-  `R/network_topo_graph.R` `b82a19fb`, `www/topo-explorer.js` `4b2be0ee`
+- Deployed hashes (CT100, sha256): `R/app_server.R` `4fabb9d4`,
+  `R/network_topo_graph.R` `b82a19fb`, `www/topo-explorer.js` `70b8e4c8`
   — all match working tree; `cops-app` active.
+- Push dedupe (o): `topo_pushed_fp` reactiveVal tracks the last pushed
+  fingerprint (NA until first send); debounced `cache_mtime` republishes
+  whose rebuilt graph fingerprints identically skip `sendCustomMessage`
+  entirely — unchanged snapshots no longer tear down client canvas state
+  or resend ~300KB.  Nav changes and explicit `net_topo_request` stay
+  forced.  Client mirror: `onModel` skips `render()` when fingerprint is
+  unchanged and the canvas is already painted (a DOM-wiped shell re-binds
+  a fresh cy → 0 elements → renders normally).
 - Live-verified authenticated, light + dark themes — all 8 views:
   overview 131 els (wrapped tier layout), hierarchy 66, rack KH00 5,
   switch star + lazy groups, matrix table (43 sw × 3 groups, cell
   counts), ports 534-row table, path "Found — 2 hop(s)"
   (hpc-ww1→hpcc-kh10-m1-e1→hpc11), health "all clear"; focus/inspector/
   minimap/filters all working; view replies arrive promptly.
+- Contrast fix (p): `topo-explorer.css` used the nonexistent token
+  `--cops-fg` (10 sites) → fell back to #d7dbe4 → washed-out text on the
+  light theme; switched to `--cops-text` and bumped matrix hit-cell fill
+  22%→30%. (q) `cops_asset_manifest()` passed `c(...)` vectors into
+  length-1 `cops_asset_version` → every manifest asset emitted `?v=0`
+  → browsers cached stale JS/CSS indefinitely (the source of every
+  "hard-refresh" issue this session); `v()` now maps per-file so all
+  deferred bundles carry real mtime+size fingerprints and self-bust on
+  deploy. Deployed `www/topo-explorer.css` `a4e7ac75`, `R/cache.R`
+  `da2ec2d6` — verified live via natural load (no cache-bust).
 - Suites: `test-network-topo-graph.R`, `test-network-switch.R`,
   `test-topo-explorer.R` OK; `node --check` + R `parse()` clean.
