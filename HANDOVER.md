@@ -3091,3 +3091,48 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Note: manual daemons spawned during diagnosis on dgxt001/cradle3215t
   are the same vendored `-r` binaries — ensure() manages them as the
   "running" lane; left in place deliberately.
+
+## 2026-12-04 — F4 actually lit fleet-wide: the ProtectSystem root cause (agent 1.3.11)
+
+- **The real blocker found**: `cops-agent.service` runs
+  `ProtectSystem=strict` — `/var/run` is read-only in the agent's mount
+  namespace.  Vendored lldpd 1.0.23 compiled its privsep chroot,
+  control socket and pidfile under `/var/run/lldpd*`; every
+  agent-spawned daemon died at startup ("unable to create chroot
+  directory") while `ensure()`'s swallowed OSError kept it silent.
+  The three nodes that "worked" (dgxt001, cradle3215t, compt300) ran
+  SSH-spawned daemons from my diagnosis — outside the unit namespace —
+  which masked the fleet-wide failure.
+- **Fix (4c5082f8)**: rebuilt binaries on lab1 with
+  `--localstatedir=/var/lib/cops-agent/var` — chroot/socket/pid all
+  land inside the unit's `ReadWritePaths`; `lldpd_ensure` mkdirs the
+  state-dir chroot + notes spawn/stage failures on stderr (journal
+  visible).  Verified live on compt301: fresh 1.3.11 process spawns
+  the daemon inside the hardened unit, real neighbors flow.
+- **Second bug in the same release (30604792)**: `_stage` compared
+  staged vs vendored binaries by SIZE — the rebuild was byte-identical
+  in size, so nodes kept old binaries (old socket path) after 1.3.10.
+  Now sha256.
+- **Updater bug (same commit, cops-updater 1.3.10 published)**:
+  `run_staged` gated CLEAN_REMOVING on `resume_at in STAGES[:3]` —
+  every first pass has resume_at="QUEUED" (not a stage) so clean
+  dispatches silently skipped stop/uninstall/purge.  Gate now skips
+  only on resume from CLEAN_REMOVING+.  Fleet updaters remain 1.3.3 —
+  the fix propagates whenever an `updater.update` sweep is ordered.
+- **Rollout accident worth recording**: `agent.update_all` with empty
+  parameters resolves "latest" from registered `releases.state=
+  AVAILABLE` rows — 1.3.6 at the time — so two sweeps DOWNGRADED 266
+  agents to 1.3.6 (pre-lldpd).  Repaired by explicit
+  `parameters=list(version="1.3.11")`.  If releases should track
+  "latest", register new versions via `cops_agent_release_register` —
+  1.3.10/1.3.11 wheels are published but unregistered.
+- **F4 final state**: collection.full sweep post-1.3.11 →
+  `nodes_with_lldp` **260/287**, `cops_switch_fabric` stats:
+  verified_links **534**, verified_hosts **260**, switches **43**.
+  Remaining 27 empty = 21 UPDATER_UNREACHABLE cohort + transient.
+- Stale node-side manual daemons cleaned up on compt300/cradle3215t/
+  dgxt001 before 1.3.10 landed (old-socket daemons would have blocked
+  the alive-check respawn).
+- Commits this session: 4c5082f8 (chroot rebuild + clean-gate),
+  30604792 (sha256 staging, 1.3.11).  Wheels live in prod repo:
+  cops_agent-1.3.11, cops_updater-1.3.10.
