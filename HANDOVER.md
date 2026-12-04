@@ -3010,3 +3010,37 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   The app is safe — cops-app.service sets LANG=C.UTF-8 — but any
   Rscript/cron path that loads site.yml MUST run with a UTF-8 locale
   or it reads a truncated config.
+
+### LDAP directory enabled + NSS placeholder GECOS stripped — DEPLOYED (a12cae27, bd6ee6a4)
+
+- Operator report: warning-email preview `SENDABLE no — missing_email`
+  for mxa1026, and the user card rendered literal "mxa1026 LDAP User"
+  as the display name.
+- Two roots: (1) prod site.yml `directory.enabled: no` — the CWRU LDAP
+  adapter (anonymous-bind verified: uid=mxa1026 -> mail + displayName)
+  never ran, so NSS-only profiles carried no mail.  (2) The node's NSS
+  GECOS for this user is the service boilerplate "<uid> LDAP User" —
+  persisted verbatim as display_name; `cops_uwarn_ldap_fill` only filled
+  *empty* fields so the placeholder blocked the real directory name.
+- Code: `cops_user_strip_placeholder_name` (user_identity.R) — "<uid>
+  LDAP User" -> "<uid>", bare "(LDAP|System|Unix|NSS|AD) User"/"User"
+  -> "".  Applied in `cops_user_identity_normalize` (both agent+local
+  ingest paths), counted as a fillable gap in `cops_uwarn_ldap_fill`,
+  and stripped at render by `cops_uwarn_friendly_name` so stale rows
+  clean up on display ahead of their next sync.  exists() guards keep
+  partial-source test envs honest.
+- Config: prod `directory.enabled: yes` — the block already carried
+  ldap.case.edu/base_dn/attrs; comment updated (adapter now supplies
+  mail/name/title/dept).  site.template.yml documents the block.
+- Tests: strip contract (uid+placeholder/bare placeholder/real name),
+  normalize never persists placeholder GECOS, friendly_name strip,
+  ldap_fill replaces a placeholder name + supplies mail.
+  test-user-warnings/userdir-card/user-api all green.
+- Deploy: backup `/var/backups/cops-docpub/ldap-email-gecos-20261204T001851Z`;
+  2/2 + template sha256 match; cops-app active.
+- Live-verified in CT100: `cops_user_sync` healed all three placeholder
+  rows — mxa1026 -> Mostafa Abouzaid <mostafa.abouzaid@case.edu>,
+  dxn150 -> Dinh Duy An Nguyen, mxh1029 -> Mohsen Hariri — all
+  email_verified=1 source=cwru_ldap; warning previews for them now pass
+  the missing_email gate (13 other mail-less profiles fill lazily on
+  preview via cops_uwarn_ldap_fill).
