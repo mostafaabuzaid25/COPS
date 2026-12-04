@@ -13,6 +13,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.8 — lldpd spawn race fix; R-side lldpcli JSON shape fix
+
+- `lldpd_ensure.ensure()` is now serialized by a module lock: the
+  serve-start hook and the scheduler's startup-priming `collect_ssh`
+  raced each other — one's `copyfile` held the staged binary open-for-
+  write while the other's `execve` failed ETXTBSY — and both callers
+  silently lost the spawn (observed live: staged binaries, no daemon).
+- `_stage` publishes atomically (tmp file + `os.replace`) so a running
+  or exec-ing path never sees a partial binary; the spawn is verified
+  and retried once with a stderr note when it cannot stay up.
+- `cops_parse_net_lldp` unwraps the real `lldpcli -f json` envelope:
+  records live under `lldp.interface`, a *dict* when one NIC has peers
+  and an *array of one-key objects* when several do (singleton collapse).
+  The parser previously iterated `names(j$lldp)`, saw the literal key
+  `"interface"`, and dropped every neighbor — the F4 gate could never
+  light regardless of daemon state.  Flat `lldp.<ifname>` payloads keep
+  working.
+
 ### Agent 1.3.7 — bundled receive-only lldpd for fleet LLDP evidence
 
 - The wheel now vendors upstream `lldpd`/`lldpcli` 1.0.23

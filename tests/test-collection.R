@@ -576,6 +576,37 @@ expect_equal(length(cops_parse_net_lldp("not json")), 0L,
 expect_equal(length(cops_parse_net_lldp('{"lldp":{}}')), 0L,
              "lldp payload with no interfaces yields no neighbors")
 
+# Real `lldpcli -f json` (lldpd 1.0.x) nests records under "interface" —
+# a single neighbor-bearing NIC collapses to a named object...
+lldp_one <- paste0(
+  '{"lldp":{"interface":{"enp5s0f0":{"via":"LLDP","age":"0 day, 00:00:03",',
+  '"chassis":{"hpcc-leaf-kh05":{"id":{"type":"mac","value":"24:8a:07:56:c7:e4"},',
+  '"descr":"Cumulus Linux","mgmt-ip":["192.168.190.15"]}},',
+  '"port":{"id":{"type":"ifname","value":"swp8s1"},"ttl":"120"}}}}}')
+lldp1 <- cops_parse_net_lldp(lldp_one)
+expect_equal(length(lldp1), 1L, "lldp interface-dict shape parses")
+expect_equal(lldp1$enp5s0f0[[1]]$remote_system, "hpcc-leaf-kh05",
+             "lldp dict-shape chassis name is the switch")
+expect_equal(lldp1$enp5s0f0[[1]]$port_id, "swp8s1",
+             "lldp dict-shape port id")
+# ...while multiple NICs emit "interface" as an array of one-key objects.
+lldp_multi <- paste0(
+  '{"lldp":{"interface":[',
+  '{"enp226s0":{"via":"LLDP","age":"0 day, 00:02:21",',
+  '"chassis":{"hpcc-kh08-msn2201":{"id":{"type":"mac","value":"04:c5:cd:5c:6e:28"}}},',
+  '"port":{"id":{"type":"ifname","value":"swp4"},"ttl":"120"}}},',
+  '{"eno1":{"via":"LLDP","age":"0 day, 00:00:11",',
+  '"chassis":{"hpcc-kh05-msn2201":{"id":{"type":"mac","value":"aa:bb:cc:dd:ee:ff"}}},',
+  '"port":{"id":{"type":"ifname","value":"swp1"},"ttl":"120"}}}]}}')
+lldp2 <- cops_parse_net_lldp(lldp_multi)
+expect_equal(length(lldp2), 2L, "lldp interface-array shape parses both NICs")
+expect_equal(lldp2$enp226s0[[1]]$remote_system, "hpcc-kh08-msn2201",
+             "lldp array-shape first chassis")
+expect_equal(lldp2$eno1[[1]]$remote_system, "hpcc-kh05-msn2201",
+             "lldp array-shape second chassis")
+expect_equal(lldp2$enp226s0[[1]]$port_id, "swp4",
+             "lldp array-shape port id")
+
 # --- InfiniBand sysfs dump parsing ----------------------------------------------
 # Agent ___NET_IB___ section -> per-netdev IB port records.
 ib_txt <- paste(

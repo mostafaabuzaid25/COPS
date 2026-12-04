@@ -22,6 +22,8 @@ module makes them live:
 import os
 import shutil
 import subprocess
+import sys
+import threading
 import time
 
 from .util import have, run
@@ -30,6 +32,10 @@ _STATE_DIR = os.environ.get("COPS_AGENT_STATE_DIR", "/var/lib/cops-agent")
 _VENDOR = os.path.join(os.path.dirname(__file__), "vendor", "lldpd")
 _BINARIES = ("lldpd", "lldpcli")
 _CHROOT = "/var/run/lldpd"   # upstream privsep chroot — tmpfs, re-made per boot
+_LOCK = threading.Lock()   # serve-start races the priming collect on
+                           # ensure(): an unlocked stage truncates the
+                           # binary the other thread's execve reads —
+                           # ETXTBSY — and both callers lose the spawn.
 
 
 def _vendor_dir():
@@ -60,7 +66,14 @@ def _stage(stage):
             dst = os.path.join(stage, name)
             if not (os.path.isfile(dst)
                     and os.path.getsize(dst) == os.path.getsize(src)):
-                shutil.copyfile(src, dst)
+                # Atomic publish: a direct copyfile holds dst open-for-
+                # write, and a concurrent ensure()'s execve on it fails
+                # ETXTBSY.  Rename is atomic — the running/execs path
+                # never sees a partial file.
+                tmp = "%s.tmp-%d" % (dst, os.getpid())
+                shutil.copyfile(src, tmp)
+                os.chmod(tmp, 0o755)
+                os.replace(tmp, dst)
             os.chmod(dst, 0o755)
     except OSError:
         return ""
@@ -118,7 +131,16 @@ def ensure(state_dir=None):
     """Make LLDP peer evidence collectable.  Returns the lane taken:
     ``system`` (an operator-owned daemon answers), ``running``/``spawned``
     (the vendored daemon), or ``unavailable`` (no client anywhere and
-    nothing vendored).  Never raises — collection must not fail over LLDP."""
+    nothing vendored).  Never raises — collection must not fail over LLDP.
+
+    Serialized in-process: the serve-start hook and the priming collect
+    fire ensure() concurrently, and an unlocked stage+spawn pair can both
+    lose (see _LOCK)."""
+    with _LOCK:
+        return _ensure_impl(state_dir)
+
+
+def _ensure_impl(state_dir=None):
     try:
         stage = _stage_dir(state_dir)
         client = _client()
@@ -134,10 +156,16 @@ def ensure(state_dir=None):
                 os.path.join(stage, "lldpd")) else "system"
         if _stage(stage):
             _path_prepend(stage)
-            _spawn(stage)
-            time.sleep(0.5)   # privsep + socket bind beat
-            if _lldpd_alive():
-                return "spawned"
+            # Verify the spawn, retry once — a silent loss here is the
+            # staged-but-dead state the F4 gate then reports as missing.
+            for _attempt in (1, 2):
+                _spawn(stage)
+                for _wait in range(4):
+                    time.sleep(0.5)   # privsep + socket bind beat
+                    if _lldpd_alive():
+                        return "spawned"
+            sys.stderr.write(
+                "cops-agent: lldpd spawn did not stay up\n")
         return "system" if client else "unavailable"
     except Exception:
         return "unavailable"

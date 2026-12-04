@@ -2441,9 +2441,23 @@ cops_parse_net_lldp <- function(txt) {
   if (!nzchar(txt)) return(out)
   j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
   if (!is.list(j) || is.null(j$lldp)) return(out)
-  for (iface in names(j$lldp)) {
+  # Real `lldpcli show neighbors -f json` nests records under "interface":
+  # a single neighbor-bearing NIC collapses to a named object while several
+  # emit as an array of one-key objects.  Older flat payloads carry the
+  # ifname -> record map directly under `lldp`.  Normalize all three.
+  im <- j$lldp$interface
+  if (is.null(im)) im <- j$lldp
+  if (length(im) && (is.null(names(im)) || any(!nzchar(names(im))))) {
+    flat <- list()
+    for (entry in im) {
+      if (is.list(entry) && length(names(entry)))
+        flat[names(entry)] <- entry
+    }
+    im <- flat
+  }
+  for (iface in names(im)) {
     neighbors <- list()
-    entry <- j$lldp[[iface]]
+    entry <- im[[iface]]
     if (!is.null(entry$chassis)) {
       for (ch in names(entry$chassis)) {
         nbr <- list(local_if = iface, remote_system = ch, age = cops_or_empty(entry$age, ""))
