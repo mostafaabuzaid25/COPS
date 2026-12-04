@@ -135,7 +135,9 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
   }
 
   hosts <- list()
-  for (l in links) {
+  group_map <- new.env(parent = emptyenv())  # host_key -> group label
+  for (i in seq_along(links)) {
+    l <- links[[i]]
     hk <- l$host_key
     if (!nzchar(hk)) next
     hev <- host_ev[[l$host]]
@@ -147,6 +149,11 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
     rec$n_links <- rec$n_links + 1L
     rec$stale <- rec$stale || isTRUE(hev$stale)
     hosts[[hk]] <- rec
+    grp <- if (exists(hk, envir = group_map, inherits = FALSE))
+      get(hk, envir = group_map) else { g_ <- rec$group
+        assign(hk, g_, envir = group_map); g_ }
+    l$group <- grp
+    links[[i]] <- l
   }
 
   links_by_sw0 <- split(seq_along(links),
@@ -250,7 +257,8 @@ cops_topo_graph_json <- function(g) {
        conflicting = isTRUE(l$conflicting), stale = isTRUE(l$stale),
        state = l$state,
        speed = if (length(l$speed) && is.finite(l$speed[1])) l$speed[1] else NULL,
-       zone = l$zone, rack = l$rack, cluster = l$cluster)
+       zone = l$zone, rack = l$rack, cluster = l$cluster,
+       group = cops_or_dash(l$group, "Other"))
 }
 
 .topo_switch_json <- function(sw) {
@@ -296,9 +304,8 @@ cops_topo_switch <- function(g, key, expand_hosts = 60L) {
   sw <- g$switches[[key]]
   if (is.null(sw)) return(NULL)
   links <- g$edges[g$links_by_switch[[key]] %||% integer(0)]
-  grp_names <- vapply(links, function(l) {
-    h <- g$hosts[[l$host_key]]
-    if (!is.null(h)) h$group else "Other" }, character(1))
+  grp_names <- vapply(links, function(l)
+    cops_or_dash(l$group, "Other"), character(1))
   groups <- lapply(sort(unique(grp_names)), function(gn) {
     gl <- links[grp_names == gn]
     members <- lapply(utils::head(gl, expand_hosts), .topo_link_json)
@@ -323,9 +330,7 @@ cops_topo_matrix <- function(g) {
   rows <- lapply(sws, function(sw) {
     lks <- g$edges[g$links_by_switch[[sw$key]] %||% integer(0)]
     cells <- lapply(groups, function(gn) {
-      hits <- Filter(function(l) {
-        h <- g$hosts[[l$host_key]]
-        !is.null(h) && identical(h$group, gn) }, lks)
+      hits <- Filter(function(l) identical(l$group, gn), lks)
       list(count = length(hits),
            links = vapply(hits, function(l) l$id, character(1)))
     })
