@@ -58,6 +58,10 @@ DISTRIBUTIONS = {
         "summary": "COPS Target Agent - telemetry, identity, lifecycle API",
         "scripts": {"cops-agent": "cops_agent.cli:main",
                     "cops-exporter": "cops_agent.cli:main"},
+        # Bundled lldpd + lldpcli (see packaging/vendor/lldpd/BUILD.md) —
+        # extracted under cops_agent/vendor/lldpd/ by pip; the agent's
+        # ensure step stages + spawns the receive-only daemon.
+        "payload": [("packaging/vendor/lldpd", "cops_agent/vendor/lldpd")],
     },
     "cops-updater": {
         "src": "cops_updater",
@@ -143,6 +147,24 @@ def build_wheel(dist, version, out_dir):
             arc = os.path.join(src_pkg, rel).replace(os.sep, "/")
             with open(full, "rb") as f:
                 entries[arc] = f.read()
+    # Extra payload — vendored binaries etc.  ``payload`` maps a repo-side
+    # directory onto an in-package arcname prefix; every file rides RECORD
+    # integrity like the .py sources.  Exec bits are preserved through
+    # external_attr so staged tools need no fixup beyond RECORD.
+    payload_modes = {}
+    for src_sub, pkg_prefix in spec.get("payload", ()):
+        payload_dir = os.path.join(REPO_ROOT, src_sub)
+        if not os.path.isdir(payload_dir):
+            raise RuntimeError("missing payload dir %s" % payload_dir)
+        for root, _dirs, files in os.walk(payload_dir):
+            for fn in sorted(files):
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, payload_dir)
+                arc = os.path.join(pkg_prefix, rel).replace(os.sep, "/")
+                with open(full, "rb") as f:
+                    entries[arc] = f.read()
+                if os.stat(full).st_mode & 0o111:
+                    payload_modes[arc] = 0o755
 
     requires = "".join("Requires-Dist: %s\n" % r
                        for r in spec.get("requires", ()))
@@ -177,7 +199,7 @@ def build_wheel(dist, version, out_dir):
         for arc in sorted(entries):
             zi = zipfile.ZipInfo(arc, date_time=_ZIP_EPOCH)
             zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = 0o644 << 16
+            zi.external_attr = (payload_modes.get(arc, 0o644)) << 16
             z.writestr(zi, entries[arc])
     return path
 

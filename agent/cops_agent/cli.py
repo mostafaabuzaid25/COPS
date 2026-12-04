@@ -119,6 +119,16 @@ def cmd_serve(args):
     except Exception:
         pass
 
+    # Bundled lldpd — F4 topology evidence needs a neighbor table on every
+    # node and fleet package managers are unreachable.  Stages the vendored
+    # binaries + spawns the receive-only daemon unless an operator-owned
+    # client/daemon already answers.  Daemon thread: never delays serve.
+    try:
+        from .lldpd_ensure import ensure as _ensure_lldpd
+        threading.Thread(target=_ensure_lldpd, daemon=True).start()
+    except Exception:
+        pass
+
     scheduler = Scheduler()
     _register_collectors(cfg, scheduler)
     server = build_server(cfg, scheduler)

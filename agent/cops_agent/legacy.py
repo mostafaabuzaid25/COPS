@@ -174,6 +174,13 @@ def collect_ipmi():
 
 
 def collect_ssh():
+    # Lazy re-ensure — respawns the vendored daemon if it died since
+    # serve-start; a no-op stat-scan when anything already answers.
+    try:
+        from .lldpd_ensure import ensure as _ensure_lldpd
+        _ensure_lldpd()
+    except Exception:
+        pass
     rc, out, err = run(COPS_SSH_PROBE, timeout=SSH_TIMEOUT, shell=True)
     return {
         "status": rc,

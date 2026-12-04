@@ -13,6 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.7 — bundled receive-only lldpd for fleet LLDP evidence
+
+- The wheel now vendors upstream `lldpd`/`lldpcli` 1.0.23
+  (`packaging/vendor/lldpd`, embedded-libevent build, libc-only).  Nodes
+  have no reachable package manager — the agent's one update channel now
+  carries the LLDP daemon itself.
+- `lldpd_ensure.ensure()` runs at serve-start and lazily per collection:
+  a working system `lldpcli`/`lldpctl` wins; otherwise binaries stage to
+  `<state>/bin`, prepend PATH so the probe's `command -v` resolves, and
+  `lldpd -r -L <cli>` spawns — **receive-only** (Transmitted stays 0;
+  CDP/EDP/FDP/SONMP stay off), privsep `daemon:daemon`, `-L` required
+  because upstream starts paused until its client runs startup config.
+- `cops-repo-publish` gains a `payload` spec mapping repo dirs onto
+  in-package arcnames with exec bits preserved through RECORD.
+
 ### Agent 1.3.6 — lldpad link evidence, BMC-provisioned credentials, fabric map
 
 - `___NET_LLDPAD___` section: per-interface `lldptool -V` TLV queries
