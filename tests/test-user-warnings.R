@@ -334,6 +334,50 @@ expect(!g$ok && identical(g$reason, "disabled"),
        "disabled feature blocks sends")
 COPS_NOTIFICATION_CFG$user_warning_email$enabled <- TRUE
 
+# --- NSS placeholder GECOS never becomes a name ------------------------------
+expect_equal(cops_user_strip_placeholder_name("mxa1026 LDAP User"),
+             "mxa1026", "uid + LDAP User placeholder strips to uid")
+expect_equal(cops_user_strip_placeholder_name("LDAP User"), "",
+             "bare LDAP User strips to empty")
+expect_equal(cops_user_strip_placeholder_name("System User"), "",
+             "bare System User strips to empty")
+expect_equal(cops_user_strip_placeholder_name("Mostafa Abouzaid"),
+             "Mostafa Abouzaid", "real names survive the stripper")
+expect_equal(cops_user_strip_placeholder_name("JDoe2 AD User"),
+             "JDoe2", "AD User placeholder tail strips")
+n <- cops_user_identity_normalize(list(
+  username = "jdoe1", display_name = "jdoe1 LDAP User", uid = 1, gid = 1))
+expect_equal(n$display_name, "jdoe1",
+             "normalize never persists a placeholder GECOS")
+n2 <- cops_user_identity_normalize(list(
+  username = "jdoe1", display_name = "LDAP User", uid = 1, gid = 1))
+expect_equal(n2$display_name, "jdoe1",
+             "pure-placeholder GECOS falls back to uid")
+expect_equal(cops_uwarn_friendly_name("mxa1026 LDAP User", "fb"),
+             "mxa1026", "friendly name strips placeholder tail")
+expect_equal(cops_uwarn_friendly_name("LDAP User", "fb"),
+             "fb", "pure-placeholder name falls back")
+expect_equal(cops_uwarn_friendly_name("Mostafa Abouzaid", "fb"),
+             "Mostafa Abouzaid", "friendly name keeps real names")
+
+# ldap_fill treats a placeholder name as a gap and overwrites it.
+cuid_ph <- cops_canonical_user_id("jph1")
+cops_user_upsert(list(network_id = "jph1",
+                      display_name = "jph1 LDAP User"))
+u_ph <- cops_user_get(canonical_user_id = cuid_ph)
+ldap_stub <- list(network_id = "jph1",
+                  display_name = "Mostafa Abouzaid",
+                  email = "ma@case.edu", title = "Researcher",
+                  department = "Math", ldap_dn = "uid=jph1,ou=x")
+cops_directory_lookup <- function(...) ldap_stub
+cops_directory_cfg <- function() list(enabled = TRUE, provider = "cwru_ldap",
+                                      cache_ttl = 3600L)
+filled <- cops_uwarn_ldap_fill(u_ph)
+expect_equal(filled$display_name, "Mostafa Abouzaid",
+             "ldap_fill replaces a placeholder display name")
+expect_equal(filled$email, "ma@case.edu", "ldap_fill supplies mail")
+rm(cops_directory_lookup, cops_directory_cfg)
+
 DBI::dbDisconnect(con); DBI::dbDisconnect(con2); DBI::dbDisconnect(outbox)
 DBI::dbDisconnect(con_o)
 cat("user warning tests: OK\n")

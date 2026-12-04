@@ -112,6 +112,19 @@ cops_user_lookup_local <- function(username) {
     source = "local_nss")
 }
 
+#' NSS/SSSD placeholder GECOS — "LDAP User", "mxa1026 LDAP User",
+#' "System User", bare "User" — is boilerplate, never a person's name.
+#' Strip the placeholder tail; empty residue means the record carried no
+#' name at all (callers then fall back to the username).
+cops_user_strip_placeholder_name <- function(dn) {
+  dn <- trimws(cops_or_dash(dn, ""))
+  dn <- trimws(sub("\\s+((ldap|system|unix|nss|ads?|adfs)\\s+user)s?$",
+                   "", dn, ignore.case = TRUE, perl = TRUE))
+  if (grepl("^((ldap|system|unix|nss|ads?|adfs)\\s+)?users?$", dn,
+            ignore.case = TRUE)) dn <- ""
+  dn
+}
+
 #' Normalize an NSS record into the canonical registry shape.
 cops_user_identity_normalize <- function(rec, source = "", node = "",
                                          cluster = "") {
@@ -120,7 +133,9 @@ cops_user_identity_normalize <- function(rec, source = "", node = "",
                        cops_or_dash(rec$cluster, "")))
   list(
     network_id = cops_or_dash(rec$username, ""),
-    display_name = cops_or_dash(rec$display_name, rec$username %||% ""),
+    display_name = cops_or_dash(
+      cops_user_strip_placeholder_name(rec$display_name),
+      rec$username %||% ""),
     # NSS never carries mail/title/department — leave NULL so the email
     # stays unverified instead of guessing user@domain.
     email = rec$email, email_verified = FALSE, email_source = "",

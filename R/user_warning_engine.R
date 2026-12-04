@@ -50,6 +50,10 @@ cops_uwarn_app_url <- function(fragment) {
 #' through unchanged.
 cops_uwarn_friendly_name <- function(display_name, fallback = "there") {
   nm <- cops_or_dash(display_name, "")
+  # NSS placeholder GECOS ("LDAP User", "<uid> LDAP User") is not a
+  # name — strip the boilerplate; whatever remains, else the fallback.
+  if (exists("cops_user_strip_placeholder_name", mode = "function"))
+    nm <- cops_user_strip_placeholder_name(nm)
   if (!nzchar(nm)) return(cops_or_dash(fallback, "there"))
   if (grepl(";", nm, fixed = TRUE)) {
     parts <- trimws(strsplit(nm, ";", fixed = TRUE)[[1]])
@@ -104,9 +108,21 @@ cops_uwarn_cluster <- function(cluster, node = NULL, slurm_cluster = "") {
 #' enrichment: only empty fields are filled, existing values are never
 #' overwritten, and the fill is persisted so later renders reuse it.
 cops_uwarn_ldap_fill <- function(user, node = NULL) {
-  need <- any(vapply(c("display_name", "email", "title", "department"),
-                     function(f) !nzchar(cops_or_dash(user[[f]], "")),
-                     logical(1)))
+  # A placeholder-or-username display_name ("mxa1026 LDAP User", bare
+  # "LDAP User") counts as a gap — NSS boilerplate and uid echoes are
+  # missing data, not a name worth keeping.  The stripper lives in
+  # user_identity.R; degrade to empty-only checks when it is unsourced.
+  has_strip <- exists("cops_user_strip_placeholder_name", mode = "function")
+  name_missing <- has_strip && {
+    stripped <- cops_user_strip_placeholder_name(user$display_name)
+    !nzchar(stripped) ||
+      identical(tolower(stripped),
+                tolower(cops_or_dash(user$network_id, "")))
+  }
+  need <- name_missing ||
+    any(vapply(c("display_name", "email", "title", "department"),
+               function(f) !nzchar(cops_or_dash(user[[f]], "")),
+               logical(1)))
   if (!need) return(user)
   dcfg <- tryCatch(cops_directory_cfg(), error = function(e) NULL)
   if (is.null(dcfg) || !isTRUE(dcfg$enabled)) return(user)
@@ -116,8 +132,15 @@ cops_uwarn_ldap_fill <- function(user, node = NULL) {
     error = function(e) NULL)
   if (is.null(rec) || cops_lookup_failed(rec)) return(user)
   for (f in c("display_name", "email", "title", "department", "ldap_dn")) {
-    if (!nzchar(cops_or_dash(user[[f]], "")) &&
-        nzchar(cops_or_dash(rec[[f]], ""))) user[[f]] <- rec[[f]]
+    cur <- cops_or_dash(user[[f]], "")
+    gap <- !nzchar(cur) ||
+      (has_strip && identical(f, "display_name") && {
+        s <- cops_user_strip_placeholder_name(cur)
+        !nzchar(s) ||
+          identical(tolower(s),
+                    tolower(cops_or_dash(user$network_id, "")))
+      })
+    if (gap && nzchar(cops_or_dash(rec[[f]], ""))) user[[f]] <- rec[[f]]
   }
   tryCatch(cops_user_record_upsert(rec, enrich_only = TRUE),
            error = function(e) NULL)
