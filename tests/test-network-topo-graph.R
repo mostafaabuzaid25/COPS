@@ -49,6 +49,10 @@ topo_model <- list(interfaces = list(
            ib = list(peer_switch = "sw-b", peer_port = "4")),
   # h5: ARP-gateway only (bridge mac resolves to sw-b) -> inferred link
   mk_iface("h5", "eno1", rack = "R2", zone = "Compute",
+           neighbor_macs = "4c:d9:8f:11:22:33"),
+  # h6: second portless ARP link on sw-b — two empty port claims must not
+  # collide into a fabricated same-port conflict
+  mk_iface("h6", "eno1", rack = "R2", zone = "Compute",
            neighbor_macs = "4c:d9:8f:11:22:33")),
   host_evidence = list(h4 = list(stale = TRUE), h2 = list(stale = FALSE)))
 
@@ -99,6 +103,20 @@ expect(h5[[1]]$inferred && !h5[[1]]$verified,
 expect(g$stats$conflicting == 2L, "stats conflicting count")
 expect(g$stats$stale == 1L, "stats stale count")
 
+# --- portless links assert no port — never a same-port conflict ----------------
+
+h6 <- Filter(function(l) l$host == "h6", g$edges)
+expect_equal(length(h6), 1L, "second arp link resolves to sw_b")
+expect(!isTRUE(h5[[1]]$conflicting) && !isTRUE(h6[[1]]$conflicting),
+       "two portless links on one switch are not a port conflict")
+
+# --- fabrics: one link belongs to exactly one fabric -----------------------------
+
+expect_equal(g$fabrics$infiniband$link_count, 2L,
+             "h1 merged + h4 ib links -> infiniband only")
+expect_equal(g$fabrics$ethernet$link_count, 6L,
+             "lldp/arp links -> ethernet; merged link not double-counted")
+
 # --- switch nodes: registration, rack + role inference -------------------------
 
 swa <- g$switches[["sw_a"]]
@@ -130,6 +148,12 @@ ov_json <- paste(deparse(jsonlite::toJSON(ov)), collapse = " ")
 expect(!grepl("eno1", ov_json, fixed = TRUE) &&
        !grepl("\"h4\"", ov_json, fixed = TRUE),
        "overview never leaks per-host/NIC rows")
+expect(all(c("Compute", "GPU", "Storage") %in% ov$groups),
+       "overview carries the group labels for the group filter")
+swa_ov <- unlist(lapply(ov$racks, function(r)
+  Filter(function(s) identical(s$key, "sw_a"), r$switches)), recursive = FALSE)
+expect(all(c("ethernet", "infiniband") %in% swa_ov[[1]]$fabrics),
+       "switch JSON keeps fabric membership (dual-fabric sw_a)")
 
 # --- switch view ------------------------------------------------------------------
 
@@ -193,5 +217,12 @@ expect_equal(length(gj$nodes$switches), length(g$switches),
 expect_equal(gj$stats$conflicting, 2L, "json stats preserved")
 js_txt <- jsonlite::toJSON(gj, auto_unbox = TRUE)
 expect(nchar(as.character(js_txt)) > 100, "json serializes")
+
+# --- search: racks are a switch-side dimension -----------------------------------
+
+g3 <- cops_topology_graph(topo_model, topo_assets, fdb_dir = fdb_dir,
+                          placements = c(sw_c = "R99"))
+expect("R99" %in% cops_topo_search(g3, "R99")$racks,
+       "rack only a switch sits in is still searchable")
 
 cat("network topology graph tests: OK\n")

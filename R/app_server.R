@@ -11743,6 +11743,7 @@ server <- function(input, output, session) {
     filename = function()
       sprintf("cops-topology-%s.json", format(Sys.time(), "%Y%m%d-%H%M%S")),
     content = function(file) {
+      if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")
       g <- session_topo_graph()
       jsonlite::write_json(
         if (!is.null(g)) cops_topo_graph_json(g)

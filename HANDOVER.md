@@ -3192,3 +3192,26 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   Switch-switch (spine↔leaf) edges can't be drawn yet — agent hosts are
   the only link endpoints in evidence; inter-switch links appear when
   switch-side LLDP/SNMP-LLDP-MIB lands via switch enrollment.
+- **Deep-review fix round (same day)**: (a) `layeredRun` tier-name vs
+  numeric-tier mismatch produced NaN positions → empty canvas; fixed +
+  `cy.resize/fit` after tiered renders. (b) Canvas palette was hardcoded
+  dark-hex — cytoscape can't evaluate CSS var() — now resolves every
+  color from `--cops-*` tokens at style-build and rebuilds on
+  `data-theme` flips (minimap + PNG export too). (c) Focus `.dim` and
+  filter `.dim` clobbered each other → filter dimming now `.dimf`;
+  detached-node focus guarded. (d) `.topo_switch_json` dropped
+  `fabrics` → restored; dual-fabric switches filter correctly via
+  `fabs[]`. (e) Portless (ARP/inferred) links no longer collide into
+  fabricated same-port conflicts. (f) Single-fabric semantics —
+  `cops_topo_link_fabric` (ib_sm wins) ends ethernet+IB double-count.
+  (g) Overview carries `groups` → Group filter populates pre-expansion.
+  (h) `cops_topo_search` unions switch racks with host racks.
+  (i) `network_topo_download` gained the `nodes:view` guard its sibling
+  handlers enforce. (j) `mk()` path classes hoisted out of `data`;
+  rack-view taps lazy-expand switch stars; `+N more` chips expand fully;
+  null payloads surface a status warning.
+- Redeployed after fixes: backup `topo-fix2-20261204T053746Z`; 4 files sha256-verified;
+  re-verified on prod: 534 links / 43 sw / 260 hosts, eth 534 / ib 0,
+  conflicting 0, groups populate, search hits switch racks.
+- Still open: no authenticated browser pass yet (needs operator session) —
+  layout/colors verified by user screenshot on dark theme only.

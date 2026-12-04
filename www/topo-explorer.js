@@ -580,20 +580,22 @@
     var ox = (w - bb.w * s) / 2 - bb.x1 * s, oy = (h - bb.h * s) / 2 - bb.y1 * s;
     cy.edges().forEach(function (e) {
       var p = e.source().position(), q = e.target().position();
-      ctx.strokeStyle = "rgba(120,140,170,.5)"; ctx.lineWidth = 1;
+      ctx.strokeStyle = pal().border2; ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(p.x * s + ox, p.y * s + oy);
       ctx.lineTo(q.x * s + ox, q.y * s + oy); ctx.stroke();
     });
+    ctx.globalAlpha = 1;
     cy.nodes().forEach(function (n) {
       var p = n.position();
-      ctx.fillStyle = n.data("kind") === "switch" ? "#4e9fd8"
-        : n.data("kind") === "rack" ? "#8a93a8"
-        : n.data("kind") === "fabric" ? "#9a6ee8" : "#5e7d95";
+      ctx.fillStyle = n.data("kind") === "switch" ? pal().accent
+        : n.data("kind") === "rack" ? pal().border3
+        : n.data("kind") === "fabric" ? pal().ib : pal().dim;
       ctx.beginPath(); ctx.arc(p.x * s + ox, p.y * s + oy, 2.4, 0, 7);
       ctx.fill();
     });
     var ext = cy.extent();
-    ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 1;
+    ctx.strokeStyle = pal().warn; ctx.lineWidth = 1;
     ctx.strokeRect(ext.x1 * s + ox, ext.y1 * s + oy,
                    (ext.x2 - ext.x1) * s, (ext.y2 - ext.y1) * s);
     mm._scale = s; mm._ox = ox; mm._oy = oy;
@@ -612,24 +614,35 @@
   function applyFocus(node) {
     var cy = state.cy; if (!cy) return;
     cy.elements().removeClass("dim hilite");
-    if (!node) return;
+    /* a node carried over from a previous render is detached — treating it
+     * as live focus would dim the entire rebuilt graph */
+    if (!node || (typeof node.removed === "function" && node.removed()) ||
+        node.cy() !== cy) return;
     var nb = node.closedNeighborhood();
     cy.elements().difference(nb).addClass("dim");
     nb.addClass("hilite");
   }
   function applyFilters() {
+    /* Filter dimming uses .dimf so it composes with focus .dim instead of
+     * clobbering it — a focused neighborhood stays lit only when it also
+     * passes the active fabric/group filters. */
     var cy = state.cy; if (!cy) return;
-    cy.elements().removeClass("dim");
+    cy.elements().removeClass("dimf");
     if (state.fabric)
       cy.elements().forEach(function (el) {
-        var fab = el.data("fab");
-        if (fab && fab !== state.fabric && el.data("kind") !== "fabric")
-          el.addClass("dim");
+        if (el.data("kind") === "fabric") return;
+        var fabs = el.data("fabs");
+        if (fabs && fabs.length) {
+          if (fabs.indexOf(state.fabric) < 0) el.addClass("dimf");
+        } else {
+          var fab = el.data("fab");
+          if (fab && fab !== state.fabric) el.addClass("dimf");
+        }
       });
     if (state.group)
       cy.nodes().forEach(function (n) {
         var g = n.data("group");
-        if (g && g !== state.group) n.addClass("dim");
+        if (g && g !== state.group) n.addClass("dimf");
       });
   }
 
@@ -754,6 +767,16 @@
       if (k === "switch") {
         inspectSwitch(n.data("sw") || switchOf(n.data("key")) || n.data());
         applyFocus(n);
+        /* rack view drills in place — fetch the star so it expands under
+         * the tapped switch instead of forcing a mode change */
+        var sk = n.data("key");
+        if (state.mode === "rack" && sk && !state.expanded[sk])
+          requestView("switch", { key: sk });
+      } else if (k === "more") {
+        /* "+N more" chips expand the group fully (payload members are
+         * already fetched — the cap is display-only) */
+        state.groupExpandAll[n.data("swkey") + "|" + n.data("group")] = true;
+        render();
       } else if (k === "group") {
         var gkey = n.data("swkey") + "|" + n.data("group");
         state.expandedGroups[gkey] = !state.expandedGroups[gkey];
@@ -829,7 +852,7 @@
       var cy = state.cy;
       if (cy && !$("cops-topo-canvas").hidden) {
         var a = document.createElement("a");
-        a.href = cy.png({ full: true, scale: 2, bg: "#14181f" });
+        a.href = cy.png({ full: true, scale: 2, bg: pal().bg2 });
         a.download = "cops-topology-view.png"; a.click();
       }
       var blob = new Blob([JSON.stringify({
@@ -889,18 +912,24 @@
         o.value = f.kind; o.textContent = f.name; fabSel.appendChild(o);
       });
     if (grpSel) {
-      var seen = {}, groups = [];
-      allSwitches().forEach(function (s) {
-        var p = state.expanded[s.key];
-        (p && p.groups || []).forEach(function (g) {
-          if (!seen[g.name]) { seen[g.name] = 1; groups.push(g.name); }
+      /* the overview payload carries every group label — rebuilt whenever
+       * the option set changes, preserving the active selection */
+      var groups = (state.model && state.model.overview.groups) || [];
+      var cur = grpSel.value;
+      var same = grpSel.options.length === groups.length + 1 &&
+        groups.every(function (g, i) {
+          return grpSel.options[i + 1].value === g; });
+      if (!same) {
+        grpSel.innerHTML = "";
+        var all = document.createElement("option");
+        all.value = ""; all.textContent = "All groups";
+        grpSel.appendChild(all);
+        groups.forEach(function (g) {
+          var o = document.createElement("option");
+          o.value = g; o.textContent = g; grpSel.appendChild(o);
         });
-      });
-      /* groups also derivable from health/model — keep what we know */
-      groups.forEach(function (g) {
-        var o = document.createElement("option");
-        o.value = g; o.textContent = g; grpSel.appendChild(o);
-      });
+        grpSel.value = groups.indexOf(cur) >= 0 ? cur : "";
+      }
     }
     if (rackSel && rackSel.options.length !== racks().length + 1) {
       rackSel.innerHTML = "";
@@ -932,6 +961,7 @@
         m.fingerprint !== state.fingerprint) {
       /* snapshot moved — every cached view payload is stale */
       state.expanded = {}; state.expandedGroups = {};
+      state.groupExpandAll = {};
       state._matrix = null; state._ports = null; state.path = null;
     }
     state.model = m;
@@ -957,6 +987,9 @@
     if (msg.fingerprint && state.fingerprint &&
         msg.fingerprint !== state.fingerprint) return;   // stale reply
     var v = msg.view, p = msg.payload;
+    if ((v === "switch" || v === "path") && !p)
+      status(v === "switch" ? "Switch data unavailable."
+                            : "No path data for those endpoints.", "warn");
     if (v === "switch" && p) {
       state.expanded[p.switch.key] = p;
       state.currentSwitch = p.switch.key;
@@ -1031,6 +1064,13 @@
     HANDLERS_BOUND = true;
     Shiny.addCustomMessageHandler("cops:topo-model", onModel);
     Shiny.addCustomMessageHandler("cops:topo-view", onView);
+    /* canvas colors live outside CSS — rebuild the stylesheet when the
+     * app theme flips (same data-theme contract docs.js observes) */
+    new MutationObserver(function (ms) {
+      for (var i = 0; i < ms.length; i++)
+        if (ms[i].attributeName === "data-theme") { themeRefresh(); break; }
+    }).observe(document.documentElement,
+               { attributes: true, attributeFilter: ["data-theme"] });
     document.addEventListener("fullscreenchange", function () {
       setTimeout(function () { if (state.cy) { state.cy.resize();
         state.cy.fit(30); } }, 120);

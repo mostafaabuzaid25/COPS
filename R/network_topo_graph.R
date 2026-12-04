@@ -131,7 +131,8 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
   links <- lapply(links, function(l) {
     k1 <- paste(l$host_key, l$nic)
     k2 <- paste(l$switch_key, l$port)
-    if (isTRUE(n_sw[[k1]] > 1) || isTRUE(n_host[[k2]] > 1)) l$conflicting <- TRUE
+    # n_host[k2] is NA for portless links — isTRUE() keeps that non-fatal
+    if (isTRUE(n_sw[[k1]] > 1) || isTRUE(unname(n_host[k2]) > 1)) l$conflicting <- TRUE
     l
   })
 
