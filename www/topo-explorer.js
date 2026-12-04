@@ -179,28 +179,25 @@
     return state.cy;
   }
 
-  function layeredRun(cy, tiers) {
-    /* Deterministic tiered layout — fabrics/racks/switches/groups/hosts.
-     * Rows are centered per tier; positions are stable across re-renders
-     * so telemetry updates never reshuffle the canvas. */
-    var xs = {}, spacing = { x: 150, y: 92 };
-    tiers.forEach(function (t, i) { xs[t] = i; });
+  function layeredRun(cy) {
+    /* Deterministic tiered layout — nodes carry a numeric `tier` field
+     * (fabric 0, rack 1, switch 2, group 3, host 4); tiers are drawn as
+     * columns left→right and each column is vertically centered around
+     * the tallest, so positions stay stable across re-renders. */
+    var spacing = { x: 170, y: 92 };
     var counts = {};
     cy.nodes().forEach(function (n) {
-      var tier = n.data("tier"); if (tier == null) tier = 0;
+      var tier = n.data("tier"); if (tier == null || !isFinite(tier)) tier = 0;
       counts[tier] = (counts[tier] || 0) + 1;
-      var idx = counts[tier] - 1;
-      n.position({ x: 60 + xs[tier] * spacing.x + (idx % 1) * 0,
-                   y: 50 + idx * spacing.y });
+      n.position({ x: 60 + tier * spacing.x,
+                   y: 50 + (counts[tier] - 1) * spacing.y });
     });
-    /* center each tier vertically around the tallest */
     var max = 1; Object.keys(counts).forEach(function (k) {
       if (counts[k] > max) max = counts[k]; });
     cy.nodes().forEach(function (n) {
-      var tier = n.data("tier");
-      var h = counts[tier] * spacing.y;
-      var off = (max * spacing.y - h) / 2;
-      n.position("y", n.position("y") + off);
+      var tier = n.data("tier"); if (tier == null || !isFinite(tier)) tier = 0;
+      var off = (max * spacing.y - counts[tier] * spacing.y) / 2;
+      n.position({ x: n.position("x"), y: n.position("y") + off });
     });
   }
 
@@ -245,7 +242,7 @@
       });
     });
     cy.add(els);
-    layeredRun(cy, ["fabric", "rack", "switch", "group", "host"]);
+    layeredRun(cy);
   }
 
   function buildHierarchy(cy) {
@@ -349,7 +346,7 @@
           .slice(1).forEach(function (e) { els.push(e); });
     });
     cy.add(els);
-    layeredRun(cy, ["rack", "switch", "group", "host"]);
+    layeredRun(cy);
   }
 
   function buildPathView(cy, p) {
@@ -663,6 +660,9 @@
     } else {
       buildOverview(cy);
     }
+    cy.resize();
+    if (state.mode === "overview" || state.mode === "rack")
+      cy.fit(cy.elements(), 40);
     applyFilters();
     var extra = [];
     if (stats.conflicting) extra.push(stats.conflicting + " conflicting");
@@ -761,7 +761,9 @@
     if (grpSel) grpSel.addEventListener("change", function () {
       state.group = grpSel.value; prefsSave(); applyFilters();
     });
-    on("cops-topo-fit", function () { if (state.cy) state.cy.fit(30); });
+    on("cops-topo-fit", function () {
+      if (state.cy) state.cy.fit(state.cy.elements(), 30);
+    });
     on("cops-topo-focus-clear", function () { applyFocus(null); applyFilters(); });
     on("cops-topo-fullscreen", function () {
       var w = $("cops-topo-canvas-wrap");
