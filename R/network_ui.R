@@ -619,7 +619,10 @@ cops_topo_search <- function(g, q, limit = 25L) {
       hit_sw <- hit_sw + 1L
     }
   }
-  out$racks <- unique(vapply(g$hosts, function(h) h$rack %||% "", character(1)))
+  # racks are a switch-side dimension in the overview — union host and
+  # switch racks so a rack full of switches but few hosts is still found
+  out$racks <- unique(c(vapply(g$hosts, function(h) h$rack %||% "", character(1)),
+                        vapply(g$switches, function(s) s$rack %||% "", character(1))))
   out$racks <- out$racks[nzchar(out$racks) &
     grepl(q, tolower(out$racks), fixed = TRUE)]
   out$groups <- unique(vapply(g$hosts, function(h) h$group %||% "", character(1)))

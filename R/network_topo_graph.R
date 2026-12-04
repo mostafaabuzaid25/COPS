@@ -17,6 +17,12 @@ COPS_TOPO_EVIDENCE_VERIFIED <- c("lldp", "ib_sm", "snmp_fdb")
 COPS_TOPO_EVIDENCE_ALL <- c("lldp", "ib_sm", "snmp_fdb", "arp_gateway")
 COPS_TOPO_FABRICS <- c("ethernet", "infiniband")
 
+# One physical link belongs to one fabric: an InfiniBand link carrying LLDP
+# corroboration is still an IB link — ib_sm evidence wins, else Ethernet.
+# The frontend's edgeFabrics() encodes the same rule.
+cops_topo_link_fabric <- function(l)
+  if (any(l$evidence %in% "ib_sm")) "infiniband" else "ethernet"
+
 # Host-group labels keyed on the registered asset profile — discovery
 # zones stay honest fallbacks, never a fabricated classification.
 COPS_TOPO_GROUP_LABELS <- c(
@@ -110,9 +116,16 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
   sw_of_iface <- split(vapply(links, function(l) l$switch_key, character(1)),
                        paste(vapply(links, function(l) l$host_key, character(1)),
                              vapply(links, function(l) l$nic, character(1))))
+  # A link with no claimed port (ARP/inferred evidence) asserts nothing about
+  # which switch port it uses — keying portless links by their own index keeps
+  # them from colliding into a fabricated same-port conflict.
+  lnk_port <- vapply(links, function(l) l$port, character(1))
+  port_key <- ifelse(nzchar(lnk_port),
+                     paste(vapply(links, function(l) l$switch_key, character(1)),
+                           lnk_port),
+                     paste0("unclaimed|", seq_along(links)))
   host_of_port <- split(vapply(links, function(l) l$host, character(1)),
-                        paste(vapply(links, function(l) l$switch_key, character(1)),
-                              vapply(links, function(l) l$port, character(1))))
+                        port_key)
   n_sw <- vapply(sw_of_iface, function(v) length(unique(v)), numeric(1))
   n_host <- vapply(host_of_port, function(v) length(unique(v)), numeric(1))
   links <- lapply(links, function(l) {
@@ -188,8 +201,7 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
       n_links = length(sw_links),
       n_hosts = length(unique(vapply(sw_links, function(l) l$host, character(1)))),
       evidence = unique(unlist(lapply(sw_links, function(l) l$evidence))),
-      fabrics = unique(unlist(lapply(sw_links, function(l)
-        if (any(l$evidence %in% "ib_sm")) "infiniband" else "ethernet"))))
+      fabrics = unique(unlist(lapply(sw_links, cops_topo_link_fabric))))
   }
 
   fabrics <- list(
@@ -197,9 +209,7 @@ cops_topology_graph <- function(model, assets = NULL, fdb_dir = NULL,
     infiniband = list(id = "fabric:infiniband", name = "InfiniBand",
                       kind = "infiniband"))
   for (fb in names(fabrics)) {
-    fl <- Filter(function(l)
-      if (fb == "infiniband") any(l$evidence %in% "ib_sm")
-        else any(l$evidence %in% c("lldp", "snmp_fdb", "arp_gateway")), links)
+    fl <- Filter(function(l) identical(cops_topo_link_fabric(l), fb), links)
     fabrics[[fb]]$link_count <- length(fl)
     fabrics[[fb]]$host_count <- length(unique(vapply(fl, function(l) l$host,
                                                      character(1))))
@@ -262,7 +272,7 @@ cops_topo_graph_json <- function(g) {
 }
 
 .topo_switch_json <- function(sw) {
-  sw$fabrics <- NULL
+  sw$fabrics <- unname(sw$fabrics %||% character(0))
   sw$evidence <- unname(sw$evidence %||% character(0))
   sw
 }
@@ -292,6 +302,10 @@ cops_topo_overview <- function(g) {
     stats = g$stats,
     fabrics = unname(lapply(g$fabrics, function(fb) fb)),
     racks = rack_list,
+    # every group label present on normalized links — the Group filter is
+    # populated from this, not from lazily-expanded switch payloads
+    groups = sort(unique(vapply(g$edges, function(e)
+      cops_or_dash(e$group, "Other"), character(1)))),
     inventory_only_count = length(g$inventory_only %||% list()))
 }
 

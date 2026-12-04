@@ -17,6 +17,8 @@
     cy: null, bound: false,
     expanded: {},          // switch key -> switch payload
     expandedGroups: {},    // "swkey|group" -> true
+    groupExpandAll: {},    // "swkey|group" -> show every member
+    pal: null,             // theme-resolved palette (rebuilt on data-theme)
     hostDetail: {},        // host key -> host payload
     path: null,
     nonce: 0, lastNonce: 0,
@@ -87,80 +89,116 @@
 
   /* ---------- cytoscape ------------------------------------------------------ */
 
+  /* The canvas renderer cannot evaluate CSS var() — every color must be
+   * resolved from the live theme tokens here, and the stylesheet rebuilt
+   * when data-theme flips (docs.js uses the same observer pattern). */
+  function cssTok(name, fallback) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+    v = (v || "").trim();
+    return v || fallback;
+  }
+  function palette() {
+    return {
+      fg:      cssTok("--cops-text", "#d7dbe4"),
+      dim:     cssTok("--cops-text-dim", "#9aa3b5"),
+      bg2:     cssTok("--cops-bg-2", "#121923"),
+      bg3:     cssTok("--cops-bg-3", "#192330"),
+      bg4:     cssTok("--cops-bg-4", "#1f2b3a"),
+      surface: cssTok("--cops-surface", "#121923"),
+      border:  cssTok("--cops-border", "#2b394a"),
+      border2: cssTok("--cops-border-2", "#3a4b5f"),
+      border3: cssTok("--cops-border-3", "#4f5d6f"),
+      accent:  cssTok("--cops-accent", "#3b82f6"),
+      good:    cssTok("--cops-good", "#2fb344"),
+      warn:    cssTok("--cops-warn", "#ffb020"),
+      bad:     cssTok("--cops-bad", "#f03e3e"),
+      info:    cssTok("--cops-info", "#58a6ff"),
+      /* fabric identity hues stay literal — they are a semantic encoding
+       * (ethernet vs infiniband), not theme chrome */
+      ib:      "#9a6ee8"
+    };
+  }
+  function pal() { return state.pal || (state.pal = palette()); }
+
   function cyStyle() {
-    var fg = getComputedStyle(document.documentElement)
-      .getPropertyValue("--cops-fg") || "#d7dbe4";
+    var p = pal();
     return [
       { selector: "node", style: {
-        "label": "data(label)", "font-size": 10, "color": fg,
+        "label": "data(label)", "font-size": 10, "color": p.fg,
         "text-valign": "bottom", "text-margin-y": 4,
         "text-wrap": "wrap", "text-max-width": "110px",
-        "background-color": "#3a4254", "border-width": 1,
-        "border-color": "#5a6478", "min-zoomed-font-size": 7 } },
+        "background-color": p.bg3, "border-width": 1,
+        "border-color": p.border2, "min-zoomed-font-size": 7 } },
       { selector: "node[kind='fabric']", style: {
         "shape": "round-rectangle", "width": 130, "height": 44,
         "font-size": 12, "font-weight": "bold",
-        "background-color": "#2c3550", "border-width": 2,
+        "background-color": p.bg3, "border-width": 2,
         "border-color": "data(fabColor)" } },
       { selector: "node[kind='rack']", style: {
         "shape": "round-rectangle", "width": 110, "height": 36,
-        "background-color": "#26303f", "border-style": "dashed",
-        "border-color": "#6a7386" } },
+        "background-color": p.bg2, "border-style": "dashed",
+        "border-color": p.border3 } },
       { selector: "node[kind='switch']", style: {
         "shape": "rectangle", "width": 96, "height": 30,
-        "background-color": "#1f2d3d", "border-width": 2,
-        "border-color": "#4e9fd8" } },
+        "background-color": p.bg4, "border-width": 2,
+        "border-color": p.accent } },
       { selector: "node[kind='switch'][?managed]", style: {
-        "border-color": "#4e9fd8" } },
+        "border-color": p.accent } },
       { selector: "node[kind='switch'][!managed]", style: {
-        "border-color": "#9a6ee8", "border-style": "dashed" } },
+        "border-color": p.ib, "border-style": "dashed" } },
       { selector: "node[kind='group']", style: {
         "shape": "round-rectangle", "width": "label", "height": 22,
         "padding": "6px", "font-size": 10,
-        "background-color": "#243244", "border-width": 1,
-        "border-color": "#57708f" } },
+        "background-color": p.bg2, "border-width": 1,
+        "border-color": p.border2 } },
       { selector: "node[kind='host']", style: {
         "shape": "ellipse", "width": 22, "height": 22,
-        "font-size": 8, "background-color": "#31424f",
-        "border-color": "#5e7d95" } },
+        "font-size": 8, "background-color": p.bg3,
+        "border-color": p.border3 } },
       { selector: "node[kind='host'].stale", style: {
-        "border-style": "dashed", "border-color": "#c9a227",
+        "border-style": "dashed", "border-color": p.warn,
         "border-width": 2 } },
       { selector: "node[kind='host'].conflict", style: {
-        "border-color": "#d95f5f", "border-width": 2.5 } },
+        "border-color": p.bad, "border-width": 2.5 } },
       { selector: "node[kind='more']", style: {
         "shape": "round-rectangle", "width": "label", "height": 18,
         "font-size": 9, "background-color": "transparent",
-        "border-style": "dotted", "border-color": "#5a6478",
-        "color": "#9aa3b5" } },
+        "border-style": "dotted", "border-color": p.border3,
+        "color": p.dim } },
       { selector: "edge", style: {
         "width": "data(w)", "curve-style": "bezier",
-        "line-color": "#4a5670", "target-arrow-shape": "none",
-        "label": "data(elabel)", "font-size": 8, "color": fg,
+        "line-color": p.border2, "target-arrow-shape": "none",
+        "label": "data(elabel)", "font-size": 8, "color": p.fg,
         "text-rotation": "autorotate", "min-zoomed-font-size": 6 } },
       { selector: "edge.member", style: {
         "curve-style": "bezier", "width": 1.2 } },
       { selector: "edge.agg", style: {
-        "line-color": "#57708f", "width": "data(w)" } },
+        "line-color": p.border3, "width": "data(w)" } },
       { selector: "edge.inferred", style: { "line-style": "dotted" } },
       { selector: "edge.stale", style: { "line-style": "dashed",
-        "line-color": "#8a7a35" } },
-      { selector: "edge.conflict", style: { "line-color": "#d95f5f",
+        "line-color": p.warn } },
+      { selector: "edge.conflict", style: { "line-color": p.bad,
         "line-style": "solid", "width": 2.5,
         "source-arrow-shape": "triangle", "target-arrow-shape": "triangle",
-        "source-arrow-color": "#d95f5f", "target-arrow-color": "#d95f5f" } },
+        "source-arrow-color": p.bad, "target-arrow-color": p.bad } },
       { selector: "edge.down", style: { "line-style": "dashed",
-        "line-color": "#d95f5f" } },
-      { selector: "edge.ib", style: { "line-color": "#9a6ee8" } },
-      { selector: ".dim", style: { "opacity": 0.14 } },
+        "line-color": p.bad } },
+      { selector: "edge.ib", style: { "line-color": p.ib } },
+      { selector: ".dim, .dimf", style: { "opacity": 0.15 } },
       { selector: ".hilite", style: { "border-width": 3,
-        "border-color": "#ffd166", "line-color": "#ffd166",
+        "border-color": p.warn, "line-color": p.warn,
         "width": 3, "z-index": 20 } },
       { selector: "node.path", style: { "border-width": 3,
-        "border-color": "#ffd166" } },
-      { selector: "edge.path", style: { "line-color": "#ffd166",
+        "border-color": p.warn } },
+      { selector: "edge.path", style: { "line-color": p.warn,
         "width": 3 } }
     ];
+  }
+
+  /* Re-resolve tokens + restyle the live graph when the app theme flips. */
+  function themeRefresh() {
+    state.pal = palette();
+    if (state.cy) { state.cy.style(cyStyle()); minimapDraw(); }
   }
 
   function ensureCy() {
@@ -204,10 +242,19 @@
   /* ---------- element builders ---------------------------------------------- */
 
   function fabColor(kind) {
-    return kind === "infiniband" ? "#9a6ee8" : "#4e9fd8";
+    return kind === "infiniband" ? pal().ib : pal().info;
   }
   function fabricOfSwitch(sw) {
     return (sw.fabrics && sw.fabrics[0]) || "ethernet";
+  }
+  /* Rack fabric membership = union of its member switches' fabrics — used
+   * for filtering so a dual-fabric rack stays lit under either filter. */
+  function rackFabrics(r) {
+    var set = {};
+    (r.switches || []).forEach(function (sw) {
+      (sw.fabrics || ["ethernet"]).forEach(function (f) { set[f] = 1; });
+    });
+    return Object.keys(set);
   }
 
   function buildOverview(cy) {
@@ -224,14 +271,15 @@
       els.push({ data: { id: rid, kind: "rack", tier: 1,
         label: r.name + (r.inferred ? " (inferred)" : "") + "\n" +
                r.switch_count + " sw · " + r.host_count + " hosts",
-        rack: r.name } });
+        rack: r.name, fabs: rackFabrics(r) } });
       (r.switches || []).forEach(function (sw) {
         var sid = "sw:" + sw.key;
         els.push({ data: { id: sid, kind: "switch", tier: 2, key: sw.key,
           label: sw.name + "\n" + sw.n_links + " links" +
                  (sw.in_inventory ? "" : "  ◦ discovered"),
           managed: sw.in_inventory ? 1 : 0, rack: r.name,
-          fab: fabricOfSwitch(sw), name: sw.name, sw: sw } });
+          fab: fabricOfSwitch(sw), fabs: sw.fabrics || ["ethernet"],
+          name: sw.name, sw: sw } });
         els.push({ data: { id: "e:" + rid + ":" + sid, source: rid,
           target: sid, w: 2 } });
         fabrics().forEach(function (f) {
@@ -261,12 +309,14 @@
           return (s.fabrics || []).indexOf(f.kind) >= 0; })) parent = f.id;
       });
       els.push({ data: { id: "rack:" + r.name, kind: "rack",
-        label: r.name, parent: parent || undefined, rack: r.name } });
+        label: r.name, parent: parent || undefined, rack: r.name,
+        fabs: rackFabrics(r) } });
       (r.switches || []).forEach(function (sw) {
         els.push({ data: { id: "sw:" + sw.key, kind: "switch", key: sw.key,
           label: sw.name, parent: "rack:" + r.name,
           managed: sw.in_inventory ? 1 : 0,
-          fab: fabricOfSwitch(sw), name: sw.name, sw: sw } });
+          fab: fabricOfSwitch(sw), fabs: sw.fabrics || ["ethernet"],
+          name: sw.name, sw: sw } });
       });
     });
     cy.add(els);
@@ -280,7 +330,7 @@
     els.push({ data: { id: "sw:" + sw.key, kind: "switch", key: sw.key,
       label: sw.name + "\n" + payload.stats.n_links + " links",
       managed: sw.in_inventory ? 1 : 0, name: sw.name, sw: sw,
-      fab: fabricOfSwitch(sw) } });
+      fab: fabricOfSwitch(sw), fabs: sw.fabrics || ["ethernet"] } });
     (payload.groups || []).forEach(function (g) {
       var gid = "grp:" + sw.key + "|" + g.name;
       els.push({ data: { id: gid, kind: "group", swkey: sw.key, tier: 2,
@@ -290,8 +340,10 @@
         target: gid, w: Math.min(6, 1 + g.count / 4),
         elabel: String(g.count) }, classes: "agg" });
       if (!expandedGroups[sw.key + "|" + g.name]) return;
+      var lim = state.groupExpandAll[sw.key + "|" + g.name]
+        ? (g.members || []).length : EXPAND_LIMIT;
       (g.members || []).forEach(function (l, i) {
-        if (i >= EXPAND_LIMIT) return;
+        if (i >= lim) return;
         var hid = "h:" + l.host_key + ":" + l.id;
         els.push({ data: { id: hid, kind: "host", key: l.host_key, tier: 3,
           label: l.host, name: l.host, group: g.name, link: l },
@@ -303,9 +355,10 @@
           classes: "member " + linkStateClass(l) +
             (edgeFabrics(l)[0] === "infiniband" ? " ib" : "") });
       });
-      if ((g.members || []).length > EXPAND_LIMIT)
+      var shown = Math.min(lim, (g.members || []).length);
+      if ((g.members || []).length > shown)
         els.push({ data: { id: gid + ":more", kind: "more", swkey: sw.key,
-          tier: 3, label: "+" + (g.members.length - EXPAND_LIMIT) + " more",
+          tier: 3, label: "+" + (g.count - shown) + " more",
           group: g.name } });
     });
     return els;
@@ -338,7 +391,7 @@
       els.push({ data: { id: "sw:" + sw.key, kind: "switch", tier: 1,
         key: sw.key, label: sw.name + "\n" + sw.n_links + " links",
         managed: sw.in_inventory ? 1 : 0, name: sw.name, sw: sw,
-        fab: fabricOfSwitch(sw) } });
+        fab: fabricOfSwitch(sw), fabs: sw.fabrics || ["ethernet"] } });
       els.push({ data: { id: "e:r" + i, source: "rack:" + r.name,
         target: "sw:" + sw.key, w: 2 } });
       if (state.expanded[sw.key])
@@ -352,8 +405,9 @@
   function buildPathView(cy, p) {
     var els = [], prev = null;
     var mk = function (id, kind, label, extra) {
-      els.push({ data: Object.assign({ id: id, kind: kind, label: label,
-        classes: "path" }, extra || {}) });
+      els.push({ data: Object.assign({ id: id, kind: kind, label: label },
+                                     extra || {}),
+                 classes: "path" });
     };
     var startId = p.start;
     var st = switchOf(startId.replace(/^sw:/, ""));
