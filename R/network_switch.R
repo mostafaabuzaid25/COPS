@@ -538,3 +538,140 @@ cops_switch_fabric_svg <- function(fabric, layout) {
                  class = "cops-switch-fabric-svg"),
             comps))
 }
+
+# ---------------------------------------------------------------------------
+# Commissioning + switch drawer — discovery is the source of truth.
+# ---------------------------------------------------------------------------
+
+#' Discovered switches offered by the rack placement editor's row picker.
+#' A switch is a candidate only while it is NOT registered in inventory —
+#' registered-but-unplaced rows already surface through
+#' cops_inventory_unplaced_search(), and placed ones are commissioned.
+#' @param fabric cops_switch_fabric() result built against non-parked assets
+#' @param q operator search text (substring, case-insensitive; "" = all)
+#' @return data.frame(name, n_links, kinds) ordered by link count
+cops_switch_commission_candidates <- function(fabric, q = "", limit = 20L) {
+  empty <- data.frame(name = character(0), n_links = integer(0),
+                      kinds = character(0), stringsAsFactors = FALSE)
+  if (is.null(fabric) || !is.list(fabric$switches)) return(empty)
+  sw <- Filter(function(s) !isTRUE(s$in_inventory), fabric$switches)
+  if (!length(sw)) return(empty)
+  df <- data.frame(
+    name = vapply(sw, function(s) cops_switch_sw_or(s$name), character(1)),
+    n_links = vapply(sw, function(s) as.integer(s$n_links %||% 0L), integer(1)),
+    kinds = vapply(sw, function(s) paste(s$kinds %||% character(0),
+                                         collapse = "+"), character(1)),
+    stringsAsFactors = FALSE)
+  df <- df[nzchar(df$name), , drop = FALSE]
+  q <- tolower(trimws(cops_or_dash(q, "")))
+  if (nzchar(q))
+    df <- df[grepl(q, tolower(df$name), fixed = TRUE), , drop = FALSE]
+  if (!nrow(df)) return(empty)
+  df <- df[order(-df$n_links, df$name), , drop = FALSE]
+  utils::head(df, as.integer(limit %||% 20L))
+}
+
+#' Verified links reported for ONE switch — the drawer contract: every
+#' row is a connected node with its switch port and the node's own NIC.
+#' `switch_name` accepts any spelling of the peer sysName; normalization
+#' folds separators into the fabric's key space.
+#' @return list of edge lists (host, switch_port, interface, evidence…)
+cops_switch_links <- function(fabric, switch_name) {
+  key <- cops_switch_normalize(switch_name)
+  if (!nzchar(key) || is.null(fabric) || !is.list(fabric$edges))
+    return(list())
+  edges <- Filter(function(e) identical(e$switch_key, key), fabric$edges)
+  cops_switch_links_order(edges)
+}
+
+#' host+interface ordering shared by the name-keyed and asset-keyed lookups.
+cops_switch_links_order <- function(edges) {
+  if (!length(edges)) return(list())
+  order_key <- paste(
+    vapply(edges, function(e) cops_net_or(e$host, ""), character(1)),
+    vapply(edges, function(e) cops_net_or(e$interface, ""), character(1)))
+  edges[order(order_key)]
+}
+
+#' Switch drawer — the connected-node list IS the content: which nodes
+#' land on this switch, on which port, through which NIC.  Header pills
+#' carry the aggregate truth (verified links, hosts, evidence kinds,
+#' inventory state); SNMP reachability stays on the asset's own surface.
+cops_switch_drawer <- function(asset, fabric) {
+  name <- cops_or_dash(asset$hostname %||% asset$inventory_name %||%
+                       asset$asset_id, "switch")
+  # The registered name may differ from the LLDP sysName — try every
+  # name the asset answers to and use whichever lands on a fabric key.
+  candidates <- unique(Filter(nzchar, vapply(
+    list(asset$hostname, asset$inventory_name, asset$os_hostname,
+         asset$asset_id, asset$fqdn, asset$name, name),
+    function(v) cops_switch_normalize(cops_switch_sw_or(v)), character(1))))
+  sw_key <- ""
+  if (!is.null(fabric) && is.list(fabric$switches)) {
+    hit <- candidates[candidates %in% names(fabric$switches)]
+    if (length(hit)) sw_key <- hit[1L]
+  }
+  if (!nzchar(sw_key) && length(candidates)) sw_key <- candidates[1L]
+  links <- if (nzchar(sw_key))
+    Filter(function(e) identical(e$switch_key, sw_key), fabric$edges %||% list())
+    else list()
+  links <- cops_switch_links_order(links)
+  sw <- if (nzchar(sw_key) && !is.null(fabric)) fabric$switches[[sw_key]]
+    else NULL
+  if (!is.null(sw) && nzchar(cops_switch_sw_or(sw$name)))
+    name <- cops_switch_sw_or(sw$name)
+  in_inv <- if (!is.null(sw)) isTRUE(sw$in_inventory) else TRUE
+  hosts <- unique(vapply(links, function(e) cops_net_or(e$host, ""),
+                         character(1)))
+  kinds <- unique(vapply(links, function(e) cops_net_or(e$evidence, ""),
+                         character(1)))
+
+  badge <- function(label, value, cls = "info") {
+    span(class = paste0("cops-pdu-badge cops-pdu-badge-", cls),
+         span(class = "cops-pdu-badge-label", label),
+         span(class = "cops-pdu-badge-value", value))
+  }
+
+  header <- div(class = "cops-drawer-head cops-pdu-head",
+    div(class = "cops-drawer-title", name),
+    div(class = "cops-drawer-sub",
+      paste(c(sprintf("Asset %s", cops_or_dash(asset$asset_id, "—")),
+              sprintf("Rack %s", cops_or_dash(asset$rack, "—")),
+              cops_or_dash(asset$vendor, ""), cops_or_dash(asset$model, "")),
+            collapse = "  ·  ")),
+    div(class = "cops-drawer-pills",
+      badge("VERIFIED LINKS", length(links),
+            if (length(links)) "good" else "warn"),
+      badge("NODES", length(hosts), "info"),
+      badge("EVIDENCE", if (length(kinds)) toupper(paste(kinds, collapse = "+"))
+            else "—", "neutral"),
+      badge("INVENTORY", if (in_inv) "REGISTERED" else "DISCOVERED",
+            if (in_inv) "info" else "warn")))
+
+  rows <- lapply(links, function(e) {
+    host <- cops_net_or(e$host, "")
+    shiny::tags$tr(
+      shiny::tags$td(
+        if (nzchar(host)) shiny::tags$button(
+          type = "button", class = "cops-sw-node-link",
+          onclick = sprintf(
+            "Shiny.setInputValue('node_click','%s',{priority:'event'});$('.modal').modal('hide');",
+            cops_js_string(host)), host)
+        else "—"),
+      shiny::tags$td(cops_net_or(e$switch_port, "—")),
+      shiny::tags$td(cops_net_or(e$interface, "—")))
+  })
+
+  tagList(
+    header,
+    div(class = "cops-section-title", "Connected nodes"),
+    if (!length(links))
+      cops_ds_empty(sprintf(
+        "No verified link evidence reports %s — LLDP/IB peers appear here once collected.",
+        name))
+    else shiny::tags$table(
+      class = "table table-condensed cops-pdu-table cops-sw-drawer-table",
+      shiny::tags$thead(shiny::tags$tr(
+        lapply(c("Node", "Switch port", "Node NIC"), shiny::tags$th))),
+      shiny::tags$tbody(rows)))
+}

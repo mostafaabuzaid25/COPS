@@ -13,6 +13,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Switches become discovery-sourced, commissionable assets
+
+- **Rack placement editor**: the "Place an existing row" picker gains a
+  discovered-switches lane sourced from live LLDP/IB peer evidence
+  (`cops_switch_commission_candidates`) — switches no longer need a
+  hand-maintained inventory row to be placed.  Picking a switch fills
+  the hostname and pins the profile selector to `network`.
+- **Switch drawer redefined**: a network-class asset's drawer now shows
+  the verified link table — connected node, switch port, node NIC —
+  instead of the electrical-outlet PDU view.  Node cells deep-link into
+  the node drawer.  Unregistered-but-discovered switches clicked
+  anywhere `node_click` fires get the same drawer.
+- **Inventory cleanup**: the 59 hand-maintained `network`-profile rows
+  were decommissioned out of the registry (placements cleared);
+  switches re-enter inventory only through discovery-driven
+  commissioning.
+
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 
 - `_stage` compared staged vs vendored binaries by **size** — a rebuild

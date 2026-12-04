@@ -2211,20 +2211,37 @@ server <- function(input, output, session) {
     ))
   }
 
-  # Server-side search of canonical Not-placed rows — bounded results;
-  # selecting a row fills the hostname field (identity already canonical).
+  # Shared LLDP/IB fabric for the commission switch lane + switch drawer.
+  # Reuses the bindCached topology model when the Network tab already
+  # built it; otherwise builds from the last full collection snapshot.
+  # Rebuilt when a new collection lands (cache_mtime dependency).
+  session_fabric <- reactive({
+    cache_mtime()
+    m <- tryCatch(network_model(), error = function(e) NULL)
+    if (is.null(m))
+      m <- tryCatch(cops_network_build(
+        cops_cache_read_full() %||% view_data()), error = function(e) NULL)
+    if (is.null(m)) return(NULL)
+    assets <- tryCatch(cops_registry_list_assets(), error = function(e) NULL)
+    if (!is.null(assets) && nrow(assets) &&
+        "lifecycle_state" %in% names(assets))
+      assets <- assets[!(tolower(cops_or_dash(assets$lifecycle_state, "")) %in%
+                         COPS_ASSET_LIFECYCLE_PARKED), , drop = FALSE]
+    tryCatch(cops_switch_fabric(m, assets), error = function(e) NULL)
+  })
+
+  # Server-side search of canonical Not-placed rows plus LLDP/IB-discovered
+  # switches — bounded results; selecting a row fills the hostname field
+  # (identity already canonical).  Switch picks additionally pin the
+  # profile selector to "network" via commission_switch_pick.
   output$commission_row_pick <- renderUI({
     q <- tolower(trimws(cops_or_dash(input$commission_row_search, "")))
-    if (!nzchar(q)) return(NULL)
-    rows <- tryCatch(cops_inventory_unplaced_search(q, limit = 20L),
-                     error = function(e) NULL)
-    if (is.null(rows) || !nrow(rows)) {
-      return(div(class = "cops-commission-note", "No matching Not-placed rows."))
-    }
-    # Search results are clickable rows, not an identity dropdown — the
-    # operator picks a canonical inventory record and its hostname
-    # prefills the placement form.
-    tagList(
+    rows <- if (nzchar(q)) tryCatch(
+      cops_inventory_unplaced_search(q, limit = 20L),
+      error = function(e) NULL) else NULL
+    sw_rows <- cops_switch_commission_candidates(
+      session_fabric(), q, limit = 20L)
+    node_ui <- if (!is.null(rows) && nrow(rows)) tagList(
       lapply(seq_len(nrow(rows)), function(i) {
         hn <- rows$hostname[i]
         asg <- cops_or_dash(rows$bmc_ip_assigned[i], "")
@@ -2235,13 +2252,45 @@ server <- function(input, output, session) {
         tags$button(type = "button", class = "cops-commission-pick",
           `data-host` = hn,
           sprintf("%s — %s", hn, bmc_txt))
-      }),
+      })) else NULL
+    sw_ui <- if (!is.null(sw_rows) && nrow(sw_rows)) tagList(
+      div(class = "cops-commission-note",
+          "Discovered switches (LLDP/IB peer evidence)"),
+      lapply(seq_len(nrow(sw_rows)), function(i) {
+        nm <- sw_rows$name[i]
+        tags$button(type = "button", class = "cops-commission-pick",
+          `data-host` = nm, `data-switch` = "1",
+          sprintf("%s — switch · %d link%s · %s", nm, sw_rows$n_links[i],
+                  if (sw_rows$n_links[i] == 1L) "" else "s",
+                  toupper(sw_rows$kinds[i])))
+      })) else NULL
+    if (is.null(node_ui) && is.null(sw_ui)) {
+      if (!nzchar(q)) return(NULL)
+      return(div(class = "cops-commission-note",
+                 "No matching Not-placed rows or discovered switches."))
+    }
+    # Search results are clickable rows, not an identity dropdown — the
+    # operator picks a canonical inventory record and its hostname
+    # prefills the placement form.
+    tagList(
+      node_ui, sw_ui,
       tags$script(HTML(paste0(
         "$(document).off('click.copsRowPick').on('click.copsRowPick',",
         "'.cops-commission-pick',function(){",
         "$('#commission_base').val(this.dataset.host).trigger('change');",
+        "if(this.dataset.switch){Shiny.setInputValue(",
+        "'commission_switch_pick',this.dataset.host,{priority:'event'});}",
         "});"))))
   })
+
+  # A discovered-switch pick pins hostname + profile server-side — the
+  # selectize widget only follows updateSelectInput, not a raw .val().
+  observeEvent(input$commission_switch_pick, {
+    nm <- cops_or_dash(as.character(input$commission_switch_pick), "")
+    if (!nzchar(nm)) return()
+    updateTextInput(session, "commission_base", value = nm)
+    updateSelectInput(session, "commission_profile", selected = "network")
+  }, ignoreInit = TRUE)
 
   observeEvent(input$rack_commission, {
     payload <- input$rack_commission
@@ -3555,6 +3604,18 @@ server <- function(input, output, session) {
       tryCatch(cops_infra_resolve_asset(node_name), error = function(e) NULL)
       else NULL
     if (!is.null(infra_asset)) {
+      # A registered switch's drawer is its verified link table — which
+      # nodes land on it, on which port, via which NIC — not the
+      # electrical-outlet PDU view.
+      if (identical(tolower(cops_or_dash(infra_asset$device_class, "")),
+                    "switch")) {
+        pdu_drawer_asset(infra_asset)
+        showModal(modalDialog(
+          title = NULL, size = "xl", easyClose = TRUE,
+          footer = modalButton("Close"),
+          cops_switch_drawer(infra_asset, session_fabric())))
+        return()
+      }
       snap <- tryCatch(cops_snmp_read_snapshot(
         cops_or_dash(infra_asset$asset_id, "")), error = function(e) NULL)
       pdu_drawer_asset(infra_asset)
@@ -3613,6 +3674,19 @@ server <- function(input, output, session) {
             title = node_name, size = "l", easyClose = TRUE,
             footer = modalButton("Close"),
             cops_agent_detail_ui(agent_detail, show_actions = FALSE)))
+          return()
+        }
+        # Unregistered but discovered — LLDP/IB peers may name a switch
+        # that has no inventory row yet; its links still open a drawer.
+        sw_key <- cops_switch_normalize(node_name)
+        fab <- tryCatch(session_fabric(), error = function(e) NULL)
+        if (nzchar(sw_key) && !is.null(fab) &&
+            !is.null(fab$switches[[sw_key]])) {
+          showModal(modalDialog(
+            title = NULL, size = "xl", easyClose = TRUE,
+            footer = modalButton("Close"),
+            cops_switch_drawer(list(hostname = node_name,
+                                  device_class = "switch"), fab)))
           return()
         }
         current_node(node_name)

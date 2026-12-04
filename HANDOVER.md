@@ -3136,3 +3136,27 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Commits this session: 4c5082f8 (chroot rebuild + clean-gate),
   30604792 (sha256 staging, 1.3.11).  Wheels live in prod repo:
   cops_agent-1.3.11, cops_updater-1.3.10.
+
+## 2026-12-04 — Discovery-sourced switches: commission lane + switch drawer
+
+- **Inventory purge**: all 59 `network`-profile rows decommissioned via
+  `cops_inventory_mutate` on CT100 (placements cleared, racks.csv
+  regenerated — `csv_exported: TRUE`).  inventory_rows now 428 rows;
+  rack_placements 368; parked assets 145.
+- **Commission dropdown** (`app_server.R`): `session_fabric` reactive
+  (reuses bindCached `network_model()`, else builds from
+  `cops_cache_read_full()`; invalidated on `cache_mtime()`); the
+  "Place an existing row" picker lists
+  `cops_switch_commission_candidates()` — discovered switches only
+  (`!in_inventory`); pick sets hostname + pins profile=`network` via
+  `commission_switch_pick` → `updateSelectInput`.
+- **Switch drawer** (`cops_switch_drawer` in network_switch.R): Node |
+  Switch port | Node NIC table from fabric edges; node cells deep-link
+  `node_click`.  `input$node_click` routes `device_class=="switch"`
+  infra assets to it; unregistered discovered switches get the same
+  drawer via the not-found fallback.
+- Prod-verified: 43 candidates live, drawer renders 28-row table for
+  hpcc-leaf-kh05.  Tests: tests/test-network-switch.R extended
+  (candidates/links/drawer).  Deployed: backup
+  `/var/backups/cops-docpub/sw-drawer-20261204T043000Z`, sha256-verified
+  pushes, cops-app restarted active.

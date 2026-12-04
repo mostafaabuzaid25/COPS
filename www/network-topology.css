@@ -1908,3 +1908,16 @@
 .cops-sw-inv-state { font-size: 0.72rem; color: var(--cops-ds-text-dim); margin-top: 6px; letter-spacing: 0.04em; }
 .cops-sw-edge-fdb line { stroke-dasharray: 2 2; }
 .cops-sw-edge-arp line { stroke-dasharray: 1 4; opacity: .6; }
+
+/* Switch drawer — connected-node link cells */
+.cops-sw-node-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--cops-accent, var(--cops-ds-accent));
+  font-size: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.cops-sw-node-link:hover { text-decoration: underline; }
+.cops-sw-drawer-table td { vertical-align: middle; }

@@ -295,4 +295,69 @@ expect_equal(lp$ens1f1[[1]]$port_id, "swp9", "Ifname port id parsed")
 empty_lp <- cops_parse_net_lldpad("")
 expect_equal(length(empty_lp), 0L, "empty lldpad section -> no records")
 
+# --- commission candidates ---------------------------------------------------
+# Registered switches are NOT candidates (they're placed/placed-capable rows);
+# with no assets every discovered switch is a candidate.
+
+cand_none <- cops_switch_commission_candidates(f, "")
+expect_equal(nrow(cand_none), 0L, "all-registered fabric -> no candidates")
+
+cand_all <- cops_switch_commission_candidates(f2, "")
+expect_equal(nrow(cand_all), 3L, "unregistered fabric -> all 3 candidates")
+expect_equal(cand_all$name[1], "hpcc-leaf-22.case.edu",
+             "most-linked switch first (sysName kept verbatim)")
+expect(all(cand_all$n_links > 0L), "candidates carry link counts")
+
+cand_q <- cops_switch_commission_candidates(f2, "msn")
+expect_equal(nrow(cand_q), 1L, "query filters candidates")
+expect_equal(cand_q$name[1], "hpcc-msn2201-05", "msn candidate named")
+
+cand_lim <- cops_switch_commission_candidates(f2, "", limit = 2L)
+expect_equal(nrow(cand_lim), 2L, "candidate limit honored")
+expect_equal(nrow(cops_switch_commission_candidates(NULL, "")), 0L,
+             "NULL fabric -> no candidates")
+
+# --- per-switch links ---------------------------------------------------------
+
+lk22 <- cops_switch_links(f, "hpcc-leaf-22")
+expect_equal(length(lk22), 3L, "leaf22 yields its 3 edges")
+expect_equal(vapply(lk22, function(e) e$host, character(1)),
+             c("comp101", "comp102", "comp106"), "links ordered by host")
+expect_equal(lk22[[1]]$switch_port, "swp12", "first link carries its port")
+expect_equal(lk22[[1]]$interface, "ens1f0", "first link carries the NIC")
+expect_equal(length(cops_switch_links(f, "no-such-switch")), 0L,
+             "unknown switch -> no links")
+expect_equal(length(cops_switch_links(NULL, "hpcc-leaf-22")), 0L,
+             "NULL fabric -> no links")
+
+# --- switch drawer ------------------------------------------------------------
+
+d_sw <- cops_switch_drawer(assets[[1]], f)
+d_html <- paste(deparse(d_sw), collapse = " ")
+expect(grepl("hpcc-leaf-22|hpcc_leaf_22", d_html), "drawer shows switch name")
+expect(grepl("comp101", d_html, fixed = TRUE), "drawer lists connected node")
+expect(grepl("swp12", d_html, fixed = TRUE), "drawer lists switch port")
+expect(grepl("ens1f0", d_html, fixed = TRUE), "drawer lists node NIC")
+expect(grepl("node_click", d_html, fixed = TRUE),
+       "connected nodes are clickable into the node drawer")
+
+# A different-spelling registered asset still lands on the same fabric key —
+# inventory name hpcc_leaf_23 (underscore) matches LLDP hpcc-leaf-23.
+d23 <- cops_switch_drawer(assets[[2]], f)
+expect(grepl("swp7", paste(deparse(d23), collapse = " "), fixed = TRUE),
+       "alias-normalized asset finds its links")
+
+# Registered switch with no evidence renders the honest empty state.
+d4 <- cops_switch_drawer(assets[[4]], f)
+expect(grepl("No verified link evidence", paste(deparse(d4), collapse = " "),
+             fixed = TRUE), "unverified switch gets empty state")
+
+# Discovered-only switch (no inventory row) still draws its links.
+d_disc <- cops_switch_drawer(list(hostname = "hpcc-msn2201-05",
+                                  device_class = "switch"), f2)
+dd_html <- paste(deparse(d_disc), collapse = " ")
+expect(grepl("comp103", dd_html, fixed = TRUE), "discovered drawer lists node")
+expect(grepl("DISCOVERED", dd_html, fixed = TRUE),
+       "discovered switch is badge-honest")
+
 cat("network switch fabric tests: OK\n")
