@@ -254,6 +254,10 @@ Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
 Rscript --vanilla tests/test-service-rules.R # expected: service rule tests: OK
 Rscript --vanilla tests/test-network-tree.R  # expected: network tree tests: OK
 Rscript --vanilla tests/test-network-flow.R  # expected: network flow tests: OK
+Rscript --vanilla tests/test-network-topo-graph.R # expected: network topology graph tests: OK
+Rscript --vanilla tests/test-topo-explorer.R  # expected: topology explorer contract tests: OK
+Rscript --vanilla tests/bench-topo-scale.R    # 500/1k/5k/10k endpoint benchmark
+node --check www/topo-explorer.js
 Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/network_tree.R"); cat("network_tree.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses OK\n")'
@@ -808,7 +812,8 @@ journalctl -u cops-hpc-ops-websockify -f
 `R/services/bmc_service.R`, `R/services/console_service.R`,
 `R/api/api_server.R`, `R/api/routes_nodes.R`, `R/api/routes_metrics.R`,
 `R/api/routes_slurm.R`, `R/api/routes_bmc.R`, `R/api/routes_console.R`,
-`R/monitoring_integration.R`, `config/integrations.yml`.
+`R/monitoring_integration.R`, `R/network_topo_graph.R`,
+`config/integrations.yml`.
 
 ### Target Agent platform (evolved from cops-exporter)
 

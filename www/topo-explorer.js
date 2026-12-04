@@ -1,1184 +1,999 @@
-/* COPS topology explorer — hierarchical Cytoscape frontend over the
- * normalized graph layer (R/network_topo_graph.R).  Data arrives over two
- * Shiny custom-message channels:
- *
- *   cops:topo-model  {fingerprint, generated_at, overview, health}
- *   cops:topo-view   {fingerprint, nonce, view, key, payload}
- *
- * The model carries aggregates only (fabrics/racks/switches — no per-host
- * rows); host-level detail is lazy-loaded per switch on expansion.  View
- * payloads (switch/matrix/ports/path/health/host/search) are requested via
- * input$net_topo_view with a nonce so stale replies can be discarded.
- */
+/* =============================================================================
+ * topo-explorer.js — hierarchical switch-fabric topology explorer.
+ * Cytoscape canvas fed by the normalized graph over cops:topo-model /
+ * cops:topo-view.  Progressive disclosure: the default view renders
+ * fabrics/racks/switches only — host groups and hosts are lazy-expanded
+ * per switch on demand.  State encodings are redundant: line STYLE +
+ * badge glyphs carry verified/inferred/conflicting/stale, never color
+ * alone.
+ * ========================================================================== */
 (function () {
   "use strict";
 
-  // -- evidence / fabric metadata: redundant encodings (dash + glyph + text)
-  // so status never rides on color alone.
-  var EVIDENCE_KIND = {
-    lldp:        { fabric: "ethernet",    label: "LLDP" },
-    snmp_fdb:    { fabric: "ethernet",    label: "SNMP FDB" },
-    arp_gateway: { fabric: "ethernet",    label: "ARP" },
-    ib_sm:       { fabric: "infiniband",  label: "IB SM" }
-  };
-  var FABRIC_LABEL = {
-    ethernet: "Ethernet", infiniband: "InfiniBand", other: "Other fabric"
-  };
-  var MAX_EXPANDED_SWITCHES = 40;   // client-side progressive-disclosure cap
-  var MAX_GROUP_MEMBERS = 80;       // per-group visible host cap (+ overflow node)
-  var PREFS_KEY = "cops-topo-prefs-v1";
-
-  var S = {
-    cy: null,
-    fingerprint: null,          // fingerprint of the rendered model
-    model: null,                // last cops:topo-model payload
-    switches: {},               // key -> cops_topo_switch payload (expanded)
-    switchRequests: {},         // key -> nonce in flight
-    hostCache: {},              // host key -> host payload
-    expanded: {},               // switch key -> true
-    groupOpen: {},              // "sw|group" -> true (compound expanded)
-    mode: "overview",
-    layoutSeq: 0,
-    filters: { fabric: "", group: "", rack: "", switch: "" },
-    focus: null,                // cy element id under focus highlight
-    nonce: 0,
-    lastViewNonce: 0,
-    pathSel: { a: "", b: "" },
-    portsRows: null,            // cached port rows for virtualization
-    portsFilter: "",
-    matrix: null,               // cached matrix payload
-    positions: {},              // persisted node positions
-    pendingEls: null,           // elements awaiting layout result
-    worker: null,
-    minimapTimer: null,
-    bound: false
+  var HANDLERS_BOUND = false;
+  var state = {
+    model: null, fingerprint: "", mode: "overview",
+    fabric: "", group: "", rack: "",
+    cy: null, bound: false,
+    expanded: {},          // switch key -> switch payload
+    expandedGroups: {},    // "swkey|group" -> true
+    hostDetail: {},        // host key -> host payload
+    path: null,
+    nonce: 0, lastNonce: 0,
+    searchTimer: null
   };
 
-  // ---------------------------------------------------------------- utils
+  var VIEWS_WITH_CANVAS = { overview: 1, hierarchy: 1, rack: 1, switch: 1,
+                            path: 1, health: 1 };
+  var EXPAND_LIMIT = 40;
 
-  function el(id) { return document.getElementById(id); }
+  function $(id) { return document.getElementById(id); }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
+               "'": "&#39;" }[c];
     });
   }
-  function status(msg, cls) {
-    var m = el("cops-topo-status-msg");
-    if (m) { m.textContent = msg; m.className = "cops-topo-status-msg " + (cls || ""); }
+  function status(msg, kind) {
+    var el = $("cops-topo-status-msg");
+    if (!el) return;
+    el.textContent = msg;
+    el.parentNode.setAttribute("data-state", kind || "info");
   }
-  function savePrefs() {
+  function prefsLoad() {
+    try { return JSON.parse(localStorage.getItem("cops-topo.prefs") || "{}"); }
+    catch (e) { return {}; }
+  }
+  function prefsSave() {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({
-        mode: S.mode, filters: S.filters, expanded: Object.keys(S.expanded),
-        positions: S.positions
-      }));
-    } catch (e) { /* storage may be unavailable */ }
+      localStorage.setItem("cops-topo.prefs", JSON.stringify({
+        mode: state.mode, fabric: state.fabric, group: state.group }));
+    } catch (e) { /* private mode — preferences are a nicety */ }
   }
-  function loadPrefs() {
-    try {
-      var p = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
-      if (p.mode) S.mode = p.mode;
-      if (p.filters) S.filters = p.filters;
-      (p.expanded || []).forEach(function (k) { S.expanded[k] = true; });
-      S.positions = p.positions || {};
-    } catch (e) { /* ignore corrupt prefs */ }
-  }
-
-  // ------------------------------------------------------------- Shiny I/O
-
-  function requestModel() {
+  function send(name, val) {
     if (window.Shiny && Shiny.setInputValue)
-      Shiny.setInputValue("net_topo_request", { t: Date.now() }, { priority: "event" });
+      Shiny.setInputValue(name, val, { priority: "event" });
   }
-  function requestView(view, args) {
-    var nonce = ++S.nonce;
-    var req = { view: view, nonce: nonce };
-    if (args) for (var k in args) req[k] = args[k];
-    if (window.Shiny && Shiny.setInputValue)
-      Shiny.setInputValue("net_topo_view", req, { priority: "event" });
-    return nonce;
-  }
+  function nextNonce() { return String(++state.nonce) + ":" + Date.now(); }
 
-  if (window.Shiny && Shiny.addCustomMessageHandler) {
-    Shiny.addCustomMessageHandler("cops:topo-model", function (msg) {
-      if (msg === null) {            // not authorized for nodes:view
-        status("Topology requires view permission", "is-error");
-        return;
-      }
-      var fresh = !S.fingerprint || msg.fingerprint !== S.fingerprint;
-      S.model = msg;
-      S.fingerprint = msg.fingerprint;
-      if (fresh) {
-        // drop caches that may no longer match the new graph
-        S.switches = {}; S.hostCache = {}; S.matrix = null; S.portsRows = null;
-        for (var k in S.expanded) requestSwitch(k);
-        rebuild();
-      } else {
-        applyHealth();
-      }
-      var st = (msg.overview && msg.overview.stats) || {};
-      status(sprintfStats(st, msg.overview), (st.stale || 0) > 0 ? "is-warn" : "");
-    });
-    Shiny.addCustomMessageHandler("cops:topo-view", function (msg) {
-      if (!msg || msg.nonce === undefined) return;
-      if (msg.fingerprint && S.fingerprint && msg.fingerprint !== S.fingerprint)
-        return;                       // stale fingerprint — discard
-      var v = msg.view;
-      if (v === "switch") {
-        if (msg.key && msg.payload) {
-          S.switches[msg.key] = msg.payload;
-          delete S.switchRequests[msg.key];
-          addExpandedElements(msg.key);
-        }
-      } else if (v === "matrix") { S.matrix = msg.payload; renderMatrix(); }
-      else if (v === "ports") { S.portsRows = (msg.payload && msg.payload.rows) || []; renderPorts(); }
-      else if (v === "path") { renderPathResult(msg.payload); }
-      else if (v === "host") {
-        if (msg.payload && msg.payload.host) S.hostCache[msg.key] = msg.payload;
-        renderInspector(msg.payload, "host");
-      }
-      else if (v === "search") { renderSearchResults(msg.payload); }
-      else if (v === "health") {
-        if (S.model) S.model.health = msg.payload;
-        applyHealth();
-      }
-    });
-  }
+  /* ---------- model helpers ------------------------------------------------ */
 
-  function sprintfStats(st, ov) {
-    var bits = [];
-    bits.push((st.links || 0) + " links");
-    bits.push((st.verified || 0) + " verified");
-    bits.push((st.hosts || 0) + " hosts");
-    bits.push((st.switches || 0) + " switches");
-    if (ov && ov.inventory_only_count)
-      bits.push(ov.inventory_only_count + " inventory-only");
-    if (st.inferred) bits.push(st.inferred + " inferred");
-    if (st.stale) bits.push(st.stale + " stale");
-    if (st.down) bits.push(st.down + " down");
-    if (st.conflicting) bits.push(st.conflicting + " conflicting");
-    return bits.join(" · ");
-  }
-
-  // ------------------------------------------------------ switch expansion
-
-  function requestSwitch(key) {
-    if (S.switches[key] || S.switchRequests[key]) return;
-    S.switchRequests[key] = requestView("switch", { key: key });
-  }
-
-  function expandSwitch(key) {
-    if (S.expanded[key]) return;
-    if (Object.keys(S.expanded).length >= MAX_EXPANDED_SWITCHES) {
-      status("Expansion limit reached (" + MAX_EXPANDED_SWITCHES +
-             " switches) — filter or collapse to continue", "is-warn");
-      return;
-    }
-    S.expanded[key] = true;
-    if (S.switches[key]) addExpandedElements(key); else requestSwitch(key);
-    savePrefs();
-  }
-  function collapseSwitch(key) {
-    delete S.expanded[key];
-    if (S.cy) {
-      S.cy.elements("[id^='g:" + key + "|'], [id^='h:" + key + "|'], [id^='el:" + key + "|']").remove();
-    }
-    savePrefs();
-  }
-
-  // ------------------------------------------------------- element factory
-
-  function rackId(name) { return "r:" + name; }
-  function swId(key) { return "sw:" + key; }
-  function grpId(swkey, grp) { return "g:" + swkey + "|" + grp; }
-  function hostId(swkey, linkId) { return "h:" + swkey + "|" + linkId; }
-
-  function edgeEvidenceClasses(link) {
-    var cls = [];
-    if (link.conflicting) cls.push("ev-conflict");
-    else if (link.stale) cls.push("ev-stale");
-    else if (link.verified) cls.push("ev-verified");
-    else cls.push("ev-inferred");
-    if (link.state === "down") cls.push("ev-down");
-    var kinds = link.evidence || [];
-    var ib = kinds.indexOf("ib_sm") >= 0;
-    cls.push(ib ? "fab-infiniband" : "fab-ethernet");
-    return cls.join(" ");
-  }
-
-  function switchNode(sw, rackName) {
-    return {
-      group: "nodes",
-      data: {
-        id: swId(sw.key), parent: rackId(rackName || sw.rack || "Unplaced"),
-        label: sw.name, kind: "switch",
-        sublabel: (sw.n_links || 0) + " links · " +
-          (sw.in_inventory ? "managed" : "discovered") +
-          (sw.role ? " · " + sw.role : ""),
-        managed: !!sw.in_inventory,
-        role: sw.role || "", roleSource: sw.role_source || "",
-        state: sw.state || "", swkey: sw.key
-      },
-      classes: sw.in_inventory ? "managed" : "discovered"
-    };
-  }
-
-  function fabricKindsForSwitch(sw) {
-    var kinds = sw.evidence || [];
-    var ib = kinds.indexOf("ib_sm") >= 0;
-    var eth = kinds.some(function (k) { return (EVIDENCE_KIND[k] || {}).fabric === "ethernet"; });
+  function racks() { return (state.model && state.model.overview.racks) || []; }
+  function fabrics() { return (state.model && state.model.overview.fabrics) || []; }
+  function allSwitches() {
     var out = [];
-    if (eth || !ib) out.push("ethernet");
-    if (ib) out.push("infiniband");
-    return out;
-  }
-
-  // Build the aggregate (never-per-host) element set for graph modes.
-  function buildOverviewEls() {
-    var ov = S.model && S.model.overview;
-    var els = [];
-    if (!ov || !ov.racks) return els;
-    var fabKinds = {};
-    (ov.fabrics || []).forEach(function (f) { if (f.link_count > 0) fabKinds[f.kind] = f; });
-    var racks = ov.racks.filter(function (r) {
-      return !S.filters.rack || r.name === S.filters.rack;
-    });
-    var onlySwitch = S.mode === "switch" ? S.filters["switch"] : "";
-    racks.forEach(function (r) {
-      var shown = r.switches.filter(function (sw) {
-        if (onlySwitch && sw.key !== onlySwitch) return false;
-        var kinds = fabricKindsForSwitch(sw);
-        return !S.filters.fabric || kinds.indexOf(S.filters.fabric) >= 0;
-      });
-      if (!shown.length) return;
-      els.push({ group: "nodes",
-        data: { id: rackId(r.name), label: r.name,
-                sublabel: r.switch_count + " switches · " + r.host_count + " hosts" +
-                  (r.inferred ? " · rack inferred" : ""),
-                kind: "rack", rack: r.name },
-        classes: "compound-rack" + (r.inferred ? " inferred" : "") });
-      shown.forEach(function (sw) {
-        els.push(switchNode(sw, r.name));
-        if (onlySwitch) { S.expanded[sw.key] = true; requestSwitch(sw.key); return; }
-        fabricKindsForSwitch(sw).forEach(function (kind) {
-          fabKinds[kind] = true;
-          els.push({ group: "edges",
-            data: { id: "ef:" + kind + ":" + sw.key,
-                    source: "f:" + kind, target: swId(sw.key),
-                    kind: "fabric-edge", fabKind: kind },
-            classes: "fab-" + kind + " agg" });
-        });
-      });
-    });
-    Object.keys(fabKinds).forEach(function (kind) {
-      var f = fabKinds[kind];
-      els.push({ group: "nodes",
-        data: { id: "f:" + kind, kind: "fabric",
-                label: f.name || FABRIC_LABEL[kind] || kind,
-                sublabel: f.link_count + " links · " + f.switch_count + " switches" },
-        classes: "fabric-node fab-" + kind });
-    });
-    return els;
-  }
-
-  // Elements added when a switch expands: per-group compounds + host leaves.
-  function expandedEls(key) {
-    var sw = S.switches[key];
-    var els = [];
-    if (!sw || !sw.groups) return els;
-    var rack = (sw["switch"] && sw["switch"].rack) || "Unplaced";
-    sw.groups.forEach(function (grp) {
-      if (S.filters.group && grp.name !== S.filters.group) return;
-      var members = grp.members || [];
-      var shown = members.slice(0, MAX_GROUP_MEMBERS);
-      var gid = grpId(key, grp.name);
-      els.push({ group: "nodes",
-        data: { id: gid, parent: rackId(rack),
-                label: grp.name + " ×" + (grp.count || members.length),
-                kind: "group", swkey: key, grp: grp.name },
-        classes: "compound-group" });
-      shown.forEach(function (m) {
-        els.push({ group: "nodes",
-          data: { id: hostId(key, m.id), parent: gid,
-                  label: m.host + ":" + m.nic, kind: "host",
-                  host: m.host, hostKey: m.host, nic: m.nic,
-                  swkey: key },
-          classes: m.stale ? "host stale" : "host" });
-        els.push({ group: "edges",
-          data: { id: "el:" + key + "|" + m.id,
-                  source: hostId(key, m.id), target: swId(key),
-                  label: m.port || "", kind: "link", linkId: m.id,
-                  evidence: (m.evidence || []).map(function (k) {
-                    return (EVIDENCE_KIND[k] || {}).label || k; }).join(", ") ||
-                    "unverified",
-                  speed: m.speed, port: m.port, ports: m.ports },
-          classes: edgeEvidenceClasses(m) });
-      });
-      var remaining = (grp.count || members.length) - shown.length;
-      if (remaining > 0) {
-        els.push({ group: "nodes",
-          data: { id: gid + ":more", parent: gid,
-                  label: "+" + remaining + " more",
-                  kind: "overflow" },
-          classes: "overflow" });
-      }
-    });
-    return els;
-  }
-
-  function addExpandedElements(key) {
-    if (!S.cy) return;
-    var els = expandedEls(key);
-    if (!els.length) return;
-    // ensure the parent rack compound exists
-    var sw = S.switches[key];
-    var rack = (sw["switch"] && sw["switch"].rack) || "Unplaced";
-    if (!S.cy.getElementById(rackId(rack)).length)
-      S.cy.add({ group: "nodes", data: { id: rackId(rack), label: rack,
-                                         kind: "rack", rack: rack },
-                 classes: "compound-rack" });
-    S.cy.batch(function () { S.cy.add(els); });
-    relayout();
-    applyHealth();
-  }
-
-  // ------------------------------------------------------------- layout
-
-  /* Deterministic layered packer — runs in a Web Worker when available,
-   * otherwise synchronously.  Pure function over a tree spec so results are
-   * stable across rebuilds (same input → same coordinates). */
-  var LAYOUT_SRC = function layoutSpec(roots, opts) {
-    var NW = opts.nodeW || 180, NH = opts.nodeH || 64;
-    var PAD = opts.pad || 18, GAP = opts.gap || 22, TIER_GAP = opts.tierGap || 160;
-
-    function measure(n) {
-      if (!n.children || !n.children.length) { n.w = NW; n.h = NH; return n; }
-      var cw = 0, ch = 0;
-      var cols = Math.ceil(Math.sqrt(n.children.length));
-      var rows = Math.ceil(n.children.length / cols);
-      var colW = new Array(cols).fill(0), rowH = new Array(rows).fill(0);
-      n.children.forEach(function (c, i) {
-        measure(c);
-        var col = i % cols, row = Math.floor(i / cols);
-        colW[col] = Math.max(colW[col], c.w);
-        rowH[row] = Math.max(rowH[row], c.h);
-      });
-      cw = colW.reduce(function (a, b) { return a + b; }, 0) + GAP * (cols - 1);
-      ch = rowH.reduce(function (a, b) { return a + b; }, 0) + GAP * (rows - 1);
-      n.cols = cols; n.colW = colW; n.rowH = rowH;
-      n.w = cw + PAD * 2; n.h = ch + PAD * 2 + 22;   // +22 label strip
-      return n;
-    }
-    function place(n, x, y, out) {
-      n.x = x + n.w / 2; n.y = y + n.h / 2;
-      out[n.id] = { x: n.x, y: n.y, w: n.w, h: n.h };
-      if (!n.children || !n.children.length) return;
-      var cy = y + PAD + 22;
-      var row = 0, col = 0, cx = x + PAD;
-      n.children.forEach(function (c) {
-        var rowOff = 0;
-        for (var r = 0; r < row; r++) rowOff += n.rowH[r] + GAP;
-        place(c, cx, cy + rowOff, out);
-        col++;
-        cx += n.colW[col - 1] + GAP;
-        if (col >= n.cols) { col = 0; cx = x + PAD; row++; }
-      });
-    }
-    var out = {};
-    // roots: tier-0 nodes (fabrics) down the left column; everything else in
-    // a wrap row to the right — deterministic, stable, zero-force.
-    var tiered = roots.some(function (r) { return r.tier !== undefined; });
-    var lefts = roots.filter(function (r) { return r.tier === 0; });
-    var mains = roots.filter(function (r) { return r.tier !== 0; });
-    lefts.forEach(measure); mains.forEach(measure);
-    var lx = 0, ly = 0;
-    lefts.forEach(function (n) { place(n, 0, ly, out); ly += n.h + GAP; });
-    var maxW = lefts.reduce(function (a, n) { return Math.max(a, n.w); }, 0);
-    var x = lefts.length ? maxW + TIER_GAP : 0;
-    var wrap = opts.wrapWidth || 3200, rowY = 0, rowH = 0;
-    mains.forEach(function (n) {
-      if (x + n.w > wrap + (lefts.length ? maxW + TIER_GAP : 0) && rowH > 0) {
-        x = lefts.length ? maxW + TIER_GAP : 0;
-        rowY += rowH + GAP * 2; rowH = 0;
-      }
-      place(n, x, rowY, out);
-      x += n.w + GAP; rowH = Math.max(rowH, n.h);
+    racks().forEach(function (r) {
+      (r.switches || []).forEach(function (s) { out.push(s); });
     });
     return out;
-  };
-
-  function specFromEls(els) {
-    var byId = {}, roots = [];
-    els.forEach(function (e) {
-      if (e.group !== "nodes") return;
-      byId[e.data.id] = { id: e.data.id, children: [],
-        tier: e.data.kind === "fabric" ? 0 : (e.data.kind === "host" ? 3 : 1) };
-    });
-    els.forEach(function (e) {
-      if (e.group !== "nodes") return;
-      var n = byId[e.data.id], p = e.data.parent;
-      if (p && byId[p]) byId[p].children.push(n); else roots.push(n);
-    });
-    // deterministic child order: switches before groups before hosts, alpha
-    Object.keys(byId).forEach(function (id) {
-      byId[id].children.sort(function (a, b) {
-        return (a.tier - b.tier) || (a.id < b.id ? -1 : 1);
-      });
-    });
-    return roots;
+  }
+  function switchOf(key) {
+    var hit = null;
+    allSwitches().forEach(function (s) { if (s.key === key) hit = s; });
+    return hit;
+  }
+  function edgeFabrics(l) {
+    return (l.evidence || []).indexOf("ib_sm") >= 0 ? ["infiniband"]
+                                                    : ["ethernet"];
+  }
+  function linkStateClass(l) {
+    var c = [];
+    if (l.conflicting) c.push("conflict");
+    if (!l.verified) c.push("inferred");
+    if (l.stale) c.push("stale");
+    if (l.state === "down") c.push("down");
+    return c.join(" ");
   }
 
-  function ensureWorker() {
-    if (S.worker || S.worker === false) return S.worker || null;
-    try {
-      var src = "onmessage=function(e){var roots=e.data.roots,opts=e.data.opts;" +
-        "var f=" + LAYOUT_SRC.toString() + ";postMessage(f(roots,opts));};";
-      S.worker = new Worker(URL.createObjectURL(new Blob([src],
-        { type: "application/javascript" })));
-    } catch (e) { S.worker = false; return null; }
-    return S.worker;
-  }
-
-  function relayout() {
-    if (!S.cy) return;
-    var spec = specFromEls(S.cy.elements().jsons());
-    var w = ensureWorker();
-    var seq = ++S.layoutSeq;
-    if (w) {
-      w.onmessage = function (e) {
-        if (seq !== S.layoutSeq || !S.cy) return;
-        applyPositions(e.data);
-      };
-      w.postMessage({ roots: spec, opts: {} });
-    } else {
-      applyPositions(LAYOUT_SRC(spec, {}));
-    }
-  }
-  function applyPositions(pos) {
-    if (!S.cy) return;
-    var persisted = S.positions;
-    S.cy.batch(function () {
-      S.cy.nodes().forEach(function (n) {
-        var id = n.id();
-        var p = persisted[id] || pos[id];
-        if (p) n.position({ x: p.x, y: p.y });
-      });
-    });
-    fitSoon();
-  }
-  var fitT = null;
-  function fitSoon() {
-    clearTimeout(fitT);
-    fitT = setTimeout(function () { if (S.cy) S.cy.fit(undefined, 40); }, 60);
-  }
-
-  // ------------------------------------------------------------ cy setup
+  /* ---------- cytoscape ------------------------------------------------------ */
 
   function cyStyle() {
-    var dark = document.documentElement.getAttribute("data-theme") !== "light";
-    var fg = dark ? "#dfe7f1" : "#172638";
+    var fg = getComputedStyle(document.documentElement)
+      .getPropertyValue("--cops-fg") || "#d7dbe4";
     return [
       { selector: "node", style: {
-        "label": "data(label)", "color": fg,
-        "font-size": 11, "text-wrap": "wrap", "text-max-width": "160px",
+        "label": "data(label)", "font-size": 10, "color": fg,
         "text-valign": "bottom", "text-margin-y": 4,
-        "background-color": dark ? "#24344a" : "#ffffff",
-        "border-width": 2, "border-color": dark ? "#3f5b7d" : "#7c93ad",
-        "width": 36, "height": 36,
-        "overlay-opacity": 0 } },
-      { selector: "node[sublabel]", style: {
-        "label": "data(label)", "text-wrap": "wrap",
-        "text-max-width": "200px" } },
-      { selector: "node.fabric-node", style: {
-        "shape": "hexagon", "width": 56, "height": 56,
-        "font-weight": "bold" } },
-      { selector: "node.fab-ethernet", style: { "border-style": "solid" } },
-      { selector: "node.fab-infiniband", style: { "border-style": "double",
-        "border-width": 4 } },
-      { selector: "node.discovered", style: { "border-style": "dashed" } },
-      { selector: "node.managed", style: { "border-width": 3 } },
-      { selector: "node.kind-host", style: {
-        "width": 22, "height": 22, "font-size": 9,
-        "text-max-width": "110px" } },
-      { selector: "node.stale", style: { "opacity": 0.55,
-        "border-style": "dotted" } },
-      { selector: "node.overflow", style: { "width": 20, "height": 20,
-        "font-size": 9, "shape": "round-rectangle",
-        "background-color": "transparent" } },
-      { selector: ":parent", style: {
-        "label": "data(label)", "text-valign": "top", "text-margin-y": -6,
-        "font-size": 11, "font-weight": "bold",
-        "background-opacity": dark ? 0.10 : 0.06,
-        "background-color": dark ? "#7c93ad" : "#3f5b7d",
-        "border-width": 1, "border-style": "dashed",
-        "border-color": dark ? "#3f5b7d" : "#a9bccb",
-        "padding": 14, "shape": "round-rectangle" } },
-      { selector: ":parent.compound-group", style: {
-        "background-opacity": dark ? 0.16 : 0.10,
-        "border-style": "dotted" } },
+        "text-wrap": "wrap", "text-max-width": "110px",
+        "background-color": "#3a4254", "border-width": 1,
+        "border-color": "#5a6478", "min-zoomed-font-size": 7 } },
+      { selector: "node[kind='fabric']", style: {
+        "shape": "round-rectangle", "width": 130, "height": 44,
+        "font-size": 12, "font-weight": "bold",
+        "background-color": "#2c3550", "border-width": 2,
+        "border-color": "data(fabColor)" } },
+      { selector: "node[kind='rack']", style: {
+        "shape": "round-rectangle", "width": 110, "height": 36,
+        "background-color": "#26303f", "border-style": "dashed",
+        "border-color": "#6a7386" } },
+      { selector: "node[kind='switch']", style: {
+        "shape": "rectangle", "width": 96, "height": 30,
+        "background-color": "#1f2d3d", "border-width": 2,
+        "border-color": "#4e9fd8" } },
+      { selector: "node[kind='switch'][managed]", style: {
+        "border-color": "#4e9fd8" } },
+      { selector: "node[kind='switch'][!managed]", style: {
+        "border-color": "#9a6ee8", "border-style": "dashed" } },
+      { selector: "node[kind='group']", style: {
+        "shape": "round-rectangle", "width": "label", "height": 22,
+        "padding": "6px", "font-size": 10,
+        "background-color": "#243244", "border-width": 1,
+        "border-color": "#57708f" } },
+      { selector: "node[kind='host']", style: {
+        "shape": "ellipse", "width": 22, "height": 22,
+        "font-size": 8, "background-color": "#31424f",
+        "border-color": "#5e7d95" } },
+      { selector: "node[kind='host'].stale", style: {
+        "border-style": "dashed", "border-color": "#c9a227",
+        "border-width": 2 } },
+      { selector: "node[kind='host'].conflict", style: {
+        "border-color": "#d95f5f", "border-width": 2.5 } },
+      { selector: "node[kind='more']", style: {
+        "shape": "round-rectangle", "width": "label", "height": 18,
+        "font-size": 9, "background-color": "transparent",
+        "border-style": "dotted", "border-color": "#5a6478",
+        "color": "#9aa3b5" } },
       { selector: "edge", style: {
-        "width": 1.6,
-        "line-color": dark ? "#5f7ea3" : "#8aa2bd",
-        "target-arrow-shape": "none",
-        "curve-style": "bezier",
-        "label": "", "font-size": 9, "color": fg,
-        "text-rotation": "autorotate", "text-margin-y": -6 } },
-      { selector: "edge.ev-verified", style: { "line-style": "solid",
-        "width": 2.4 } },
-      { selector: "edge.ev-inferred", style: { "line-style": "dashed",
-        "line-dash-pattern": [8, 6], "width": 1.4, "opacity": 0.8 } },
-      { selector: "edge.ev-stale", style: { "line-style": "dotted",
-        "opacity": 0.45 } },
-      { selector: "edge.ev-conflict", style: {
-        "line-color": dark ? "#ff7a7a" : "#c0392b", "width": 3,
-        "line-style": "solid",
-        "label": "⚠", "font-size": 13,
-        "text-background-opacity": 0.9,
-        "text-background-color": dark ? "#3a1414" : "#fdecea",
-        "text-background-padding": "2px" } },
-      { selector: "edge.ev-down", style: { "width": 2.6,
-        "label": "✕", "font-size": 12, "line-style": "dashed" } },
-      { selector: "edge.fab-infiniband", style: {
-        "line-color": dark ? "#b48ce0" : "#7d3cc4" } },
-      { selector: "edge.agg", style: { "curve-style": "haystack",
-        "haystack-radius": 0.6, "opacity": 0.75 } },
-      { selector: "edge.hover", style: { "label": "data(label)",
-        "font-size": 10, "text-background-opacity": 0.85,
-        "text-background-color": dark ? "#0b1017" : "#ffffff",
-        "text-background-padding": "2px" } },
-      { selector: ".dim", style: { "opacity": 0.12, "events": "no" } },
-      { selector: ".focus-glow", style: { "overlay-color": dark ? "#8ab4f8" : "#1a56db",
-        "overlay-opacity": 0.18, "overlay-padding": 8 } },
-      { selector: ".search-hit", style: { "border-color": dark ? "#ffd479" : "#b7791f",
-        "border-width": 4, "overlay-color": dark ? "#ffd479" : "#b7791f",
-        "overlay-opacity": 0.12, "overlay-padding": 10 } },
-      { selector: ".path-hop", style: { "underlay-color": dark ? "#5fd0a5" : "#0e8a5f",
-        "underlay-opacity": 0.35, "underlay-padding": 10 } },
-      { selector: ".health-flag", style: { "border-color": dark ? "#ff7a7a" : "#c0392b",
-        "border-width": 4 } }
+        "width": "data(w)", "curve-style": "bezier",
+        "line-color": "#4a5670", "target-arrow-shape": "none",
+        "label": "data(elabel)", "font-size": 8, "color": fg,
+        "text-rotation": "autorotate", "min-zoomed-font-size": 6 } },
+      { selector: "edge.member", style: {
+        "curve-style": "bezier", "width": 1.2 } },
+      { selector: "edge.agg", style: {
+        "line-color": "#57708f", "width": "data(w)" } },
+      { selector: "edge.inferred", style: { "line-style": "dotted" } },
+      { selector: "edge.stale", style: { "line-style": "dashed",
+        "line-color": "#8a7a35" } },
+      { selector: "edge.conflict", style: { "line-color": "#d95f5f",
+        "line-style": "solid", "width": 2.5,
+        "source-arrow-shape": "triangle", "target-arrow-shape": "triangle",
+        "source-arrow-color": "#d95f5f", "target-arrow-color": "#d95f5f" } },
+      { selector: "edge.down", style: { "line-style": "dashed",
+        "line-color": "#d95f5f" } },
+      { selector: "edge.ib", style: { "line-color": "#9a6ee8" } },
+      { selector: ".dim", style: { "opacity": 0.14 } },
+      { selector: ".hilite", style: { "border-width": 3,
+        "border-color": "#ffd166", "line-color": "#ffd166",
+        "width": 3, "z-index": 20 } },
+      { selector: "node.path", style: { "border-width": 3,
+        "border-color": "#ffd166" } },
+      { selector: "edge.path", style: { "line-color": "#ffd166",
+        "width": 3 } }
     ];
   }
 
-  function initCy() {
-    var c = el("cops-topo-canvas");
-    if (!c || !window.cytoscape) return false;
-    if (S.cy) { S.cy.destroy(); S.cy = null; }
-    S.cy = cytoscape({
-      container: c,
-      elements: [],
+  function ensureCy() {
+    var el = $("cops-topo-canvas");
+    if (!el || !window.cytoscape) return null;
+    if (state.cy && state.cy.container() === el) return state.cy;
+    if (state.cy) { try { state.cy.destroy(); } catch (e) {} state.cy = null; }
+    state.cy = cytoscape({
+      container: el,
       style: cyStyle(),
       wheelSensitivity: 0.25,
-      minZoom: 0.05, maxZoom: 4,
-      hideEdgesOnViewport: true,
-      textureOnViewport: true,
-      motionBlur: false,
-      pixelRatio: "auto",
-      boxSelectionEnabled: false
+      minZoom: 0.15, maxZoom: 4,
+      layout: { name: "preset" }
     });
     bindCyEvents();
-    return true;
+    return state.cy;
   }
 
-  function bindCyEvents() {
-    var cy = S.cy;
-
-    cy.on("tap", "node", function (e) {
-      var n = e.target, d = n.data();
-      if (d.kind === "host") { requestView("host", { key: d.hostKey }); focusOn(n); return; }
-      if (d.kind === "switch") { focusOn(n); renderInspector(switchDetail(d.swkey), "switch"); return; }
-      focusOn(n);
-      renderInspector(d, d.kind || "node");
+  function layeredRun(cy, tiers) {
+    /* Deterministic tiered layout — fabrics/racks/switches/groups/hosts.
+     * Rows are centered per tier; positions are stable across re-renders
+     * so telemetry updates never reshuffle the canvas. */
+    var xs = {}, spacing = { x: 150, y: 92 };
+    tiers.forEach(function (t, i) { xs[t] = i; });
+    var counts = {};
+    cy.nodes().forEach(function (n) {
+      var tier = n.data("tier"); if (tier == null) tier = 0;
+      counts[tier] = (counts[tier] || 0) + 1;
+      var idx = counts[tier] - 1;
+      n.position({ x: 60 + xs[tier] * spacing.x + (idx % 1) * 0,
+                   y: 50 + idx * spacing.y });
     });
-    cy.on("tap", "edge", function (e) {
-      focusOn(e.target);
-      renderInspector(e.target.data(), "link");
+    /* center each tier vertically around the tallest */
+    var max = 1; Object.keys(counts).forEach(function (k) {
+      if (counts[k] > max) max = counts[k]; });
+    cy.nodes().forEach(function (n) {
+      var tier = n.data("tier");
+      var h = counts[tier] * spacing.y;
+      var off = (max * spacing.y - h) / 2;
+      n.position("y", n.position("y") + off);
     });
-    cy.on("tap", function (e) { if (e.target === cy) clearFocus(); });
-
-    cy.on("dbltap dblclick", "node[kind='switch']", function (e) {
-      var k = e.target.data("swkey");
-      if (S.expanded[k]) collapseSwitch(k); else expandSwitch(k);
-    });
-    cy.on("dbltap dblclick", ":parent.compound-rack", function (e) {
-      var rack = e.target.data("rack");
-      var ov = S.model && S.model.overview;
-      if (!ov) return;
-      var r = (ov.racks || []).filter(function (x) { return x.name === rack; })[0];
-      if (!r) return;
-      r.switches.forEach(function (sw) { expandSwitch(sw.key); });
-    });
-    cy.on("cxtdbltap", "node", function (e) { e.target.unselect(); });
-
-    // hover: reveal port/evidence labels + tooltip
-    cy.on("mouseover", "edge", function (e) {
-      e.target.addClass("hover");
-      showTip(e.renderedPosition, tipText(e.target.data()));
-    });
-    cy.on("mouseout", "edge", function (e) {
-      e.target.removeClass("hover"); hideTip();
-    });
-    cy.on("mouseover", "node", function (e) {
-      showTip(e.renderedPosition, tipText(e.target.data()));
-    });
-    cy.on("mouseout", "node", function () { hideTip(); });
-
-    // persist user-adjusted positions (bounded)
-    cy.on("dragfree", "node", function (e) {
-      var keys = Object.keys(S.positions);
-      if (keys.length > 300) S.positions = {};
-      S.positions[e.target.id()] = e.target.position();
-      savePrefs();
-    });
-
-    cy.on("render", throttleMinimap);
-    cy.on("resize", throttleMinimap);
   }
 
-  function tipText(d) {
-    var lines = [];
-    if (d.label) lines.push(d.label);
-    if (d.sublabel) lines.push(d.sublabel);
-    if (d.evidence) lines.push("evidence: " + d.evidence);
-    if (d.port) lines.push("port: " + d.port);
-    if (d.ports && d.ports.length > 1) lines.push("all ports: " + d.ports.join(", "));
-    if (d.speed) lines.push("speed: " + d.speed + " Mb/s");
-    return lines.join("\n");
-  }
-  function showTip(pos, text) {
-    var t = el("cops-topo-tip"); if (!t || !text) return;
-    t.textContent = text;
-    t.style.left = (pos.x + 14) + "px"; t.style.top = (pos.y + 10) + "px";
-    t.hidden = false;
-  }
-  function hideTip() { var t = el("cops-topo-tip"); if (t) t.hidden = true; }
+  /* ---------- element builders ---------------------------------------------- */
 
-  // ------------------------------------------------------------ focus
-
-  function focusOn(ele) {
-    clearFocus();
-    S.focus = ele.id();
-    var keep = ele.closedNeighborhood().union(ele);
-    if (ele.isNode() && ele.isParent())
-      keep = keep.union(ele.descendants().closedNeighborhood());
-    S.cy.elements().difference(keep).addClass("dim");
-    keep.addClass("focus-glow");
+  function fabColor(kind) {
+    return kind === "infiniband" ? "#9a6ee8" : "#4e9fd8";
   }
-  function clearFocus() {
-    S.focus = null;
-    if (S.cy) S.cy.elements().removeClass("dim focus-glow");
+  function fabricOfSwitch(sw) {
+    return (sw.fabrics && sw.fabrics[0]) || "ethernet";
   }
 
-  // ------------------------------------------------------------ rebuild
-
-  function rebuild() {
-    if (!initCy()) return;
-    var mode = S.mode;
-    var wrap = el("cops-topo-canvas-wrap");
-    var matrixEl = el("cops-topo-matrix"), portsEl = el("cops-topo-ports");
-    var canvasEl = el("cops-topo-canvas");
-    var isTable = mode === "matrix" || mode === "ports";
-    if (canvasEl) canvasEl.style.display = isTable ? "none" : "";
-    if (matrixEl) matrixEl.hidden = mode !== "matrix";
-    if (portsEl) portsEl.hidden = mode !== "ports";
-    var pathbar = el("cops-topo-pathbar");
-    if (pathbar) pathbar.hidden = mode !== "path";
-
-    if (mode === "matrix") { requestView("matrix", {}); return; }
-    if (mode === "ports") { requestView("ports", { key: "" }); return; }
-
-    var els = buildOverviewEls();
-    Object.keys(S.expanded).forEach(function (k) {
-      if (S.switches[k]) els = els.concat(expandedEls(k));
-      else requestSwitch(k);
+  function buildOverview(cy) {
+    var els = [];
+    fabrics().forEach(function (f) {
+      if (!f.link_count) return;
+      els.push({ data: { id: f.id, kind: "fabric", tier: 0,
+        label: f.name + "\n" + f.switch_count + " sw · " + f.host_count +
+               " hosts · " + f.link_count + " links",
+        fabColor: fabColor(f.kind), fab: f.kind } });
     });
-    if (!els.length) {
-      status("No topology data — run a collection or check discovery evidence",
-             "is-error");
-      return;
-    }
-    S.cy.batch(function () {
-      S.cy.elements().remove();
-      S.cy.add(els);
-    });
-    relayout();
-    applyHealth();
-    refreshFilterOptions();
-  }
-
-  function refreshFilterOptions() {
-    var ov = S.model && S.model.overview; if (!ov) return;
-    fillSelect(el("cops-topo-fabric-filter"), S.filters.fabric,
-      [{ v: "", t: "All fabrics" }].concat((ov.fabrics || []).map(function (f) {
-        return { v: f.id, t: (FABRIC_LABEL[f.id] || f.id) + " (" + f.count + ")" };
-      })));
-    var racks = [{ v: "", t: "All racks" }];
-    var swOpts = [{ v: "", t: "Pick a switch…" }];
-    var groupSet = {};
-    (ov.racks || []).forEach(function (r) {
-      racks.push({ v: r.name, t: r.name });
-      r.switches.forEach(function (s) {
-        swOpts.push({ v: s.key, t: s.name + " (" + r.name + ")" });
-      });
-    });
-    Object.keys(S.switches).forEach(function (k) {
-      ((S.switches[k] || {}).groups || []).forEach(function (g) {
-        groupSet[g.name] = true;
-      });
-    });
-    fillSelect(el("cops-topo-group-filter"), S.filters.group,
-      [{ v: "", t: "All groups" }].concat(Object.keys(groupSet).sort()
-        .map(function (n) { return { v: n, t: n }; })));
-    fillSelect(el("cops-topo-rack-filter"), S.filters.rack, racks);
-    fillSelect(el("cops-topo-switch-filter"), S.filters["switch"], swOpts);
-  }
-  function fillSelect(sel, cur, opts) {
-    if (!sel) return;
-    var keep = cur;
-    sel.innerHTML = "";
-    opts.forEach(function (o) {
-      var op = document.createElement("option");
-      op.value = o.v; op.textContent = o.t; sel.appendChild(op);
-    });
-    sel.value = keep;
-  }
-
-  // ------------------------------------------------------------- health
-
-  function applyHealth() {
-    if (!S.cy || !S.model || !S.model.health) return;
-    var h = S.model.health;
-    S.cy.elements().removeClass("health-flag");
-    ["conflicting", "down"].forEach(function (set) {
-      (h[set] || []).forEach(function (id) {
-        S.cy.$("edge[kind='link']").forEach(function (e) {
-          if (e.data("linkId") === id) e.addClass("health-flag");
+    racks().forEach(function (r) {
+      var rid = "rack:" + r.name;
+      els.push({ data: { id: rid, kind: "rack", tier: 1,
+        label: r.name + (r.inferred ? " (inferred)" : "") + "\n" +
+               r.switch_count + " sw · " + r.host_count + " hosts",
+        rack: r.name } });
+      (r.switches || []).forEach(function (sw) {
+        var sid = "sw:" + sw.key;
+        els.push({ data: { id: sid, kind: "switch", tier: 2, key: sw.key,
+          label: sw.name + "\n" + sw.n_links + " links" +
+                 (sw.in_inventory ? "" : "  ◦ discovered"),
+          managed: sw.in_inventory ? 1 : 0, rack: r.name,
+          fab: fabricOfSwitch(sw), name: sw.name, sw: sw } });
+        els.push({ data: { id: "e:" + rid + ":" + sid, source: rid,
+          target: sid, w: 2 } });
+        fabrics().forEach(function (f) {
+          if ((sw.fabrics || []).indexOf(f.kind) < 0 || !f.link_count) return;
+          els.push({ data: { id: "e:" + f.id + ":" + rid,
+            source: f.id, target: rid, w: 1.5 } });
         });
       });
     });
-    (h.unverified_hosts || []).forEach(function (hn) {
-      S.cy.$("node[kind='host']").forEach(function (n) {
-        if (n.data("host") === hn) n.addClass("health-flag");
+    cy.add(els);
+    layeredRun(cy, ["fabric", "rack", "switch", "group", "host"]);
+  }
+
+  function buildHierarchy(cy) {
+    /* compounds: fabric > rack > switches — same data, explicit nesting */
+    var els = [];
+    fabrics().forEach(function (f) {
+      if (!f.link_count) return;
+      els.push({ data: { id: f.id, kind: "fabric",
+        label: f.name, fabColor: fabColor(f.kind), fab: f.kind } });
+    });
+    racks().forEach(function (r) {
+      var parent = "";
+      fabrics().forEach(function (f) {
+        if (!f.link_count) return;
+        if ((r.switches || []).some(function (s) {
+          return (s.fabrics || []).indexOf(f.kind) >= 0; })) parent = f.id;
+      });
+      els.push({ data: { id: "rack:" + r.name, kind: "rack",
+        label: r.name, parent: parent || undefined, rack: r.name } });
+      (r.switches || []).forEach(function (sw) {
+        els.push({ data: { id: "sw:" + sw.key, kind: "switch", key: sw.key,
+          label: sw.name, parent: "rack:" + r.name,
+          managed: sw.in_inventory ? 1 : 0,
+          fab: fabricOfSwitch(sw), name: sw.name, sw: sw } });
       });
     });
-    if (S.mode === "health") renderHealthPanel(h);
+    cy.add(els);
+    cy.layout({ name: "cose", animate: false, nodeRepulsion: 4000,
+                idealEdgeLength: 90, padding: 30,
+                componentSpacing: 80 }).run();
   }
-  function renderHealthPanel(h) {
-    var p = el("cops-topo-inspector"); if (!p) return;
-    var rows = [];
-    function push(set, label) {
-      (h[set] || []).forEach(function (id) {
-        rows.push("<div class='cops-topo-health-row sev-" + set + "'>" +
-          "<span class='cops-topo-health-glyph'>" +
-          (set === "down" ? "✕" : set === "conflicting" ? "⚠" :
-           set === "stale" ? "◌" : "i") + "</span> " + label + " — <code>" +
-          esc(id) + "</code></div>");
+
+  function switchStarEls(key, payload, expandedGroups) {
+    var sw = payload.switch, els = [];
+    els.push({ data: { id: "sw:" + sw.key, kind: "switch", key: sw.key,
+      label: sw.name + "\n" + payload.stats.n_links + " links",
+      managed: sw.in_inventory ? 1 : 0, name: sw.name, sw: sw,
+      fab: fabricOfSwitch(sw) } });
+    (payload.groups || []).forEach(function (g) {
+      var gid = "grp:" + sw.key + "|" + g.name;
+      els.push({ data: { id: gid, kind: "group", swkey: sw.key,
+        label: g.name + " (" + g.count + ")",
+        group: g.name } });
+      els.push({ data: { id: "e:" + gid, source: "sw:" + sw.key,
+        target: gid, w: Math.min(6, 1 + g.count / 4),
+        elabel: String(g.count), classes: "agg" } });
+      if (!expandedGroups[sw.key + "|" + g.name]) return;
+      (g.members || []).forEach(function (l, i) {
+        if (i >= EXPAND_LIMIT) return;
+        var hid = "h:" + l.host_key + ":" + l.id;
+        els.push({ data: { id: hid, kind: "host", key: l.host_key,
+          label: l.host, name: l.host, group: g.name,
+          classes: (l.stale ? "stale " : "") + (l.conflicting ? "conflict" : ""),
+          link: l } });
+        els.push({ data: { id: "le:" + l.id, source: gid, target: hid,
+          w: 1.2, elabel: l.port || "",
+          classes: "member " + linkStateClass(l) +
+            (edgeFabrics(l)[0] === "infiniband" ? " ib" : ""),
+          link: l } });
       });
-    }
-    push("conflicting", "Conflicting evidence");
-    push("down", "Link down");
-    push("stale", "Stale (silent >24h)");
-    (h.unverified_hosts || []).forEach(function (hn) {
-      rows.push("<div class='cops-topo-health-row sev-inferred_only'>" +
-        "<span class='cops-topo-health-glyph'>i</span> Stale host — <code>" +
-        esc(hn) + "</code></div>");
+      if ((g.members || []).length > EXPAND_LIMIT)
+        els.push({ data: { id: gid + ":more", kind: "more", swkey: sw.key,
+          label: "+" + (g.members.length - EXPAND_LIMIT) + " more",
+          group: g.name } });
     });
-    p.innerHTML = "<div class='cops-topo-inspector-title'>Health overlay</div>" +
-      (rows.length ? rows.join("")
-        : "<div class='cops-topo-inspector-empty'>No flagged links</div>");
+    return els;
   }
 
-  // ------------------------------------------------------------ inspector
-
-  function switchDetail(key) {
-    var sw = S.switches[key];
-    if (sw && sw["switch"]) return sw["switch"];
-    var ov = S.model && S.model.overview;
-    if (!ov) return { key: key, name: key };
-    for (var i = 0; i < (ov.racks || []).length; i++) {
-      var hit = ov.racks[i].switches.filter(function (s) { return s.key === key; })[0];
-      if (hit) return hit;
-    }
-    return { key: key, name: key };
+  function buildSwitchView(cy, key) {
+    var payload = state.expanded[key];
+    if (!payload) { requestView("switch", { key: key }); return false; }
+    cy.add(switchStarEls(key, payload, state.expandedGroups));
+    cy.layout({ name: "concentric", animate: false, padding: 40,
+      concentric: function (n) {
+        var k = n.data("kind");
+        return k === "switch" ? 3 : k === "group" ? 2 : 1; },
+      levelWidth: function () { return 2; } }).run();
+    return true;
   }
 
-  function renderInspector(d, kind) {
-    var p = el("cops-topo-inspector"); if (!p) return;
-    var html = "";
-    if (kind === "switch") {
-      html = "<div class='cops-topo-inspector-title'>" + esc(d.name) +
-        " <span class='cops-topo-tag'>" +
-        (d.in_inventory ? "managed" : "discovered") + "</span></div>" +
-        kv("Rack", d.rack + (d.rack_source === "inferred" ? " (inferred)" : "")) +
-        kv("Role", d.role ? d.role +
-          " (" + (d.role_source || "auto") + ")" : "—") +
-        kv("Links", d.n_links) + kv("Hosts", d.n_hosts) +
-        kv("Evidence", (d.evidence || []).join(", ") || "none") +
-        "<div class='cops-topo-inspector-actions'>" +
-        "<button class='btn btn-default btn-sm' data-topo-expand='" + esc(d.key) +
-        "'>Toggle expand</button>" +
-        "<button class='btn btn-default btn-sm' data-topo-ports='" +
-        esc(d.key) + "'>Port inventory</button></div>";
-    } else if (kind === "link") {
-      html = "<div class='cops-topo-inspector-title'>Link " + esc(d.linkId || "") +
-        "</div>" + kv("Port", d.port) + kv("Evidence", d.evidence) +
-        kv("Speed", d.speed ? d.speed + " Mb/s" : "—");
-    } else if (kind === "host") {
-      if (!d) { p.innerHTML = "<div class='cops-topo-inspector-empty'>No detail</div>"; return; }
-      html = "<div class='cops-topo-inspector-title'>" + esc(d.host) +
-        (d.stale ? " <span class='cops-topo-tag stale'>stale</span>" : "") +
-        "</div>" + kv("Rack", d.rack) + kv("Group", d.group);
-      (d.interfaces || []).forEach(function (i) {
-        html += "<div class='cops-topo-iface'><b>" + esc(i.interface) + "</b>" +
-          kv("IP", (i.ips || []).join(", ")) + kv("MAC", i.mac) +
-          kv("State", i.state) + kv("Speed", i.speed ? i.speed + " Mb/s" : "—") +
-          kv("Class", i.classification) + "</div>";
-      });
-      (d.links || []).forEach(function (l) {
-        html += "<div class='cops-topo-iface'><b>→ " + esc(l.switch) + " " +
-          esc(l.port) + "</b>" + kv("Evidence", (l.evidence || []).join(", ")) +
-          kv("Flags", ["verified", "inferred", "corroborated", "conflicting",
-            "stale"].filter(function (f) { return l[f]; }).join(", ") || "—") +
-          "</div>";
-      });
-    } else {
-      html = "<div class='cops-topo-inspector-title'>" + esc(d.label || d.id || "Selection") +
-        "</div>" + kv("Type", kind) + kv("Detail", d.sublabel);
-    }
-    p.innerHTML = html;
-  }
-  function kv(k, v) {
-    return "<div class='cops-topo-kv'><span>" + esc(k) + "</span><b>" +
-      esc(v == null || v === "" ? "—" : v) + "</b></div>";
+  function buildRackView(cy) {
+    var r = null;
+    racks().forEach(function (rr) { if (rr.name === state.rack) r = rr; });
+    if (!r) r = racks()[0];
+    if (!r) return;
+    state.rack = r.name;
+    var els = [];
+    els.push({ data: { id: "rack:" + r.name, kind: "rack", tier: 0,
+      label: r.name + (r.inferred ? " (inferred)" : "") + "\n" +
+             r.switch_count + " sw · " + r.host_count + " hosts",
+      rack: r.name } });
+    (r.switches || []).forEach(function (sw, i) {
+      els.push({ data: { id: "sw:" + sw.key, kind: "switch", tier: 1,
+        key: sw.key, label: sw.name + "\n" + sw.n_links + " links",
+        managed: sw.in_inventory ? 1 : 0, name: sw.name, sw: sw,
+        fab: fabricOfSwitch(sw) } });
+      els.push({ data: { id: "e:r" + i, source: "rack:" + r.name,
+        target: "sw:" + sw.key, w: 2 } });
+      if (state.expanded[sw.key])
+        switchStarEls(sw.key, state.expanded[sw.key], state.expandedGroups)
+          .slice(1).forEach(function (e) { els.push(e); });
+    });
+    cy.add(els);
+    layeredRun(cy, ["rack", "switch", "group", "host"]);
   }
 
-  // ------------------------------------------------------------ matrix
-
-  function renderMatrix() {
-    var box = el("cops-topo-matrix"); if (!box) return;
-    var m = S.matrix;
-    if (!m || !m.switches || !m.switches.length) {
-      box.innerHTML = "<div class='cops-topo-empty'>No connectivity data</div>";
-      return;
-    }
-    var swRows = m.switches, groups = m.groups || [];
-    var cell = 26, lw = 130, th = 120;
-    var W = lw + swRows.length * cell + 8, H = th + groups.length * cell + 8;
-    box.innerHTML = "<canvas class='cops-topo-matrix-cv' width='" + W +
-      "' height='" + H + "'></canvas><div class='cops-topo-matrix-note'>" +
-      "Cell = link count between switch and host group (verified + inferred)" +
-      "</div>";
-    var cv = box.querySelector("canvas"), ctx = cv.getContext("2d");
-    var dark = document.documentElement.getAttribute("data-theme") !== "light";
-    ctx.font = "10px system-ui, sans-serif";
-    ctx.fillStyle = dark ? "#dfe7f1" : "#172638";
-    groups.forEach(function (gname, gi) {
-      ctx.textAlign = "right";
-      ctx.fillText(gname, lw - 6, th + gi * cell + cell * 0.7);
-    });
-    swRows.forEach(function (sw, si) {
-      ctx.save();
-      ctx.translate(lw + si * cell + cell * 0.7, th - 6);
-      ctx.rotate(-Math.PI / 3);
-      ctx.textAlign = "left";
-      ctx.fillText(sw.name || sw.key, 0, 0);
-      ctx.restore();
-    });
-    var max = 1;
-    swRows.forEach(function (sw) {
-      (sw.cells || []).forEach(function (c) { max = Math.max(max, c.count || 0); });
-    });
-    swRows.forEach(function (sw, si) {
-      (sw.cells || []).forEach(function (c, gi) {
-        var x = lw + si * cell, y = th + gi * cell;
-        if (c && c.count > 0) {
-          var t = Math.min(1, c.count / max);
-          ctx.fillStyle = dark
-            ? "rgba(96,165,250," + (0.25 + 0.75 * t) + ")"
-            : "rgba(26,86,219," + (0.15 + 0.8 * t) + ")";
-          ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
-          ctx.fillStyle = t > 0.35 ? (dark ? "#0b1017" : "#fff")
-                                 : (dark ? "#fff" : "#0b1017");
-          ctx.textAlign = "center";
-          ctx.fillText(String(c.count), x + cell / 2, y + cell * 0.7);
-        } else {
-          ctx.strokeStyle = dark ? "#24344a" : "#d6e0ea";
-          ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
-        }
-      });
-    });
-  }
-
-  // ------------------------------------------------------------ ports
-
-  function renderPorts() {
-    var box = el("cops-topo-ports"); if (!box) return;
-    var allRows = S.portsRows || [];
-    var q = S.portsFilter.toLowerCase();
-    var rows = q ? allRows.filter(function (r) {
-      return (r["switch"] + " " + r.port + " " + r.host + " " + r.nic)
-        .toLowerCase().indexOf(q) >= 0;
-    }) : allRows;
-    box.innerHTML =
-      "<div class='cops-topo-ports-bar'><input id='cops-topo-ports-q' " +
-      "type='search' placeholder='Filter ports…' value='" +
-      esc(S.portsFilter) + "' aria-label='Filter port inventory'>" +
-      "<span class='cops-topo-ports-count'>" + rows.length + " ports</span></div>" +
-      "<div class='cops-topo-ports-head'><span>Switch</span><span>Port</span>" +
-      "<span>Host</span><span>NIC</span><span>State</span><span>Speed</span>" +
-      "<span>Evidence</span><span>Flags</span></div>" +
-      "<div class='cops-topo-ports-scroll' id='cops-topo-ports-scroll'>" +
-      "<div class='cops-topo-ports-spacer' style='height:" + rows.length * 28 +
-      "px'></div><div class='cops-topo-ports-rows' " +
-      "id='cops-topo-ports-rows'></div></div>";
-    if (!allRows.length) {
-      box.innerHTML += "<div class='cops-topo-empty'>No ports recorded</div>";
-    }
-    var scroll = el("cops-topo-ports-scroll"), body = el("cops-topo-ports-rows");
-    var RH = 28, BUF = 12;
-    function paint() {
-      var top = scroll.scrollTop, h = scroll.clientHeight || 400;
-      var a = Math.max(0, Math.floor(top / RH) - BUF);
-      var b = Math.min(rows.length, Math.ceil((top + h) / RH) + BUF);
-      var html = "";
-      for (var i = a; i < b; i++) {
-        var r = rows[i];
-        var flags = ["conflicting", "stale"].filter(function (f) { return r[f]; });
-        html += "<div class='cops-topo-ports-row' style='top:" + (i * RH) +
-          "px'><span>" + esc(r["switch"]) + "</span><span>" + esc(r.port) +
-          "</span><span>" + esc(r.host) + "</span><span>" + esc(r.nic) +
-          "</span><span class='" + (r.state === "down" ? "is-down" : "") +
-          "'>" + esc(r.state || "—") + "</span><span>" +
-          (r.speed ? esc(r.speed) : "—") + "</span><span>" +
-          esc(r.evidence || "—") + "</span><span>" +
-          esc(flags.join(",") || "—") + "</span></div>";
-      }
-      body.innerHTML = html;
-    }
-    scroll.onscroll = paint; paint();
-    var qi = el("cops-topo-ports-q");
-    qi.oninput = function () {
-      S.portsFilter = qi.value; renderPorts();
+  function buildPathView(cy, p) {
+    var els = [], prev = null;
+    var mk = function (id, kind, label, extra) {
+      els.push({ data: Object.assign({ id: id, kind: kind, label: label,
+        classes: "path" }, extra || {}) });
     };
-  }
-
-  // ------------------------------------------------------------ path
-
-  function renderPathResult(res) {
-    var stEl = el("cops-topo-path-status"), p = el("cops-topo-inspector");
-    if (!res || !res.found) {
-      if (stEl) stEl.textContent = "No verified path between the endpoints";
-      return;
-    }
-    if (stEl) stEl.textContent = (res.hops || []).length + " hop(s) via verified links";
-    if (!S.cy) return;
-    S.cy.elements().removeClass("path-hop");
-    var html = "<div class='cops-topo-inspector-title'>Path " + esc(res.from) +
-      " → " + esc(res.to) + "</div>";
-    (res.hops || []).forEach(function (h, i) {
+    var startId = p.start;
+    var st = switchOf(startId.replace(/^sw:/, ""));
+    if (/^sw:/.test(startId))
+      mk(startId, "switch", st ? st.name : startId, { sw: st });
+    else mk(startId, "host", startId.replace(/^h:/, ""), {});
+    prev = startId;
+    (p.hops || []).forEach(function (h, i) {
+      var nid = h.node, sw = null;
+      if (/^sw:/.test(nid)) sw = switchOf(nid.replace(/^sw:/, ""));
+      mk(nid, /^sw:/.test(nid) ? "switch" : "host",
+         sw ? sw.name : (h.via.host || nid.replace(/^h:/, "")),
+         { sw: sw, key: nid.replace(/^h:/, "") });
       var via = h.via || {};
-      html += "<div class='cops-topo-path-hop'><b>" + (i + 1) + ".</b> " +
-        esc(via.host || "") + ":" + esc(via.nic || "") + " → " +
-        esc(via["switch"] || "") + " " + esc(via.port || "") +
-        " <span class='cops-topo-path-ev'>" +
-        esc((via.evidence || []).join(",")) + "</span></div>";
-      S.cy.$("edge[kind='link']").forEach(function (e) {
-        if (e.data("linkId") === via.id) e.addClass("path-hop");
-      });
-      var sw = S.cy.getElementById(swId(via.switch_key));
-      if (sw.length) sw.addClass("path-hop");
+      els.push({ data: { id: "pe:" + i, source: prev, target: nid,
+        w: 3, elabel: (via.port || "") + (via.nic ? " → " + via.nic : ""),
+        classes: "path " + linkStateClass(via) +
+          ((via.evidence || []).indexOf("ib_sm") >= 0 ? " ib" : ""),
+        link: via } });
+      prev = nid;
     });
-    if (p) p.innerHTML = html;
+    cy.add(els);
+    cy.layout({ name: "breadthfirst", animate: false, directed: true,
+                spacingFactor: 1.4, padding: 40 }).run();
   }
 
-  // ------------------------------------------------------------ search
+  /* ---------- matrix / ports tables ------------------------------------------ */
 
-  function renderSearchResults(res) {
-    var p = el("cops-topo-inspector"); if (!p) return;
-    if (!res || (!res.hosts.length && !res.switches.length &&
-                 !res.racks.length && !res.groups.length)) {
-      p.innerHTML = "<div class='cops-topo-inspector-empty'>No matches</div>";
+  function renderMatrix(payload) {
+    var box = $("cops-topo-matrix");
+    if (!box) return;
+    if (!payload || !payload.switches || !payload.switches.length) {
+      box.innerHTML = '<div class="cops-topo-empty">No connectivity data.</div>';
       return;
     }
-    // ensure host hits are revealable: expand their first switch
-    var need = {};
-    res.hosts.forEach(function (h) {
-      if (h.switches && h.switches[0]) {
-        need[h.switches[0]] = true; expandSwitch(h.switches[0]);
-      }
-    });
-    var html = "<div class='cops-topo-inspector-title'>Search results</div>";
-    res.switches.forEach(function (s) {
-      html += "<button class='cops-topo-result' data-focus='sw:" + esc(s.key) +
-        "'>▣ " + esc(s.name) + " <span class='cops-topo-tag'>" +
-        (s.in_inventory ? "managed" : "discovered") + "</span></button>";
-    });
-    res.racks.forEach(function (r) {
-      html += "<button class='cops-topo-result' data-focus='r:" + esc(r) +
-        "'>▤ rack " + esc(r) + "</button>";
-    });
-    res.hosts.forEach(function (h) {
-      var swk = (h.switches || [])[0];
-      html += "<button class='cops-topo-result' data-host='" + esc(h.key) +
-        "' data-sw='" + esc(swk || "") + "'>◦ " + esc(h.name) +
-        " <span class='cops-topo-tag'>" + esc(h.group || "") +
-        (h.rack ? " · " + esc(h.rack) : "") + "</span></button>";
-    });
-    p.innerHTML = html;
-    setTimeout(function () {
-      if (!S.cy) return;
-      S.cy.elements().removeClass("search-hit");
-      res.switches.forEach(function (s) {
-        var n = S.cy.getElementById(swId(s.key)); if (n.length) n.addClass("search-hit");
+    var html = '<table class="cops-topo-table"><thead><tr><th>Switch \\ Group</th>';
+    payload.groups.forEach(function (g) { html += "<th>" + esc(g) + "</th>"; });
+    html += "</tr></thead><tbody>";
+    payload.switches.forEach(function (sw) {
+      html += "<tr><td class='cops-topo-td-sw' data-sw='" + esc(sw.key) + "'>" +
+              esc(sw.name) + "</td>";
+      sw.cells.forEach(function (c) {
+        var cls = c.count ? "cops-topo-cell hit" : "cops-topo-cell";
+        html += "<td class='" + cls + "' data-sw='" + esc(sw.key) + "'>" +
+                (c.count || "") + "</td>";
       });
-      var hits = S.cy.$(".search-hit");
-      if (hits.length) S.cy.fit(hits, 80);
-    }, 350);
+      html += "</tr>";
+    });
+    box.innerHTML = html + "</tbody></table>";
+    box.querySelectorAll("td.cops-topo-cell.hit, td.cops-topo-td-sw")
+      .forEach(function (td) {
+        td.addEventListener("click", function () {
+          setMode("switch"); focusSwitch(td.getAttribute("data-sw"));
+        });
+      });
   }
 
-  // ------------------------------------------------------------ minimap
-
-  function throttleMinimap() {
-    if (S.minimapTimer) return;
-    S.minimapTimer = setTimeout(function () { S.minimapTimer = null; drawMinimap(); }, 250);
+  function renderPorts(payload) {
+    var box = $("cops-topo-ports");
+    if (!box) return;
+    if (!payload || !payload.length) {
+      box.innerHTML = '<div class="cops-topo-empty">No port rows.</div>';
+      return;
+    }
+    var html = '<table class="cops-topo-table"><thead><tr>' +
+      "<th>Switch</th><th>Port</th><th>Host</th><th>NIC</th>" +
+      "<th>Evidence</th><th>State</th><th>Flags</th></tr></thead><tbody>";
+    payload.forEach(function (r) {
+      var flags = [];
+      if (r.conflicting) flags.push("conflict");
+      if (r.stale) flags.push("stale");
+      html += "<tr class='" + flags.join(" ") + "'><td>" + esc(r.switch) +
+        "</td><td>" + esc(r.port) + "</td><td>" + esc(r.host) +
+        "</td><td>" + esc(r.nic) + "</td><td>" + esc(r.evidence) +
+        "</td><td>" + esc(r.state) + "</td><td>" + esc(flags.join(" ")) +
+        "</td></tr>";
+    });
+    box.innerHTML = html + "</tbody></table>";
   }
-  function drawMinimap() {
-    var mm = el("cops-topo-minimap"), cy = S.cy;
-    if (!mm || !cy || !cy.elements().length) return;
+
+  /* ---------- inspector -------------------------------------------------------- */
+
+  function inspect(html) {
+    var el = $("cops-topo-inspector");
+    if (el) el.innerHTML = html;
+  }
+  function flagPills(l) {
+    var p = [];
+    if (l.verified) p.push("verified");
+    if (l.inferred) p.push("inferred");
+    if (l.corroborated) p.push("corroborated");
+    if (l.conflicting) p.push("CONFLICT");
+    if (l.stale) p.push("stale");
+    if (l.state === "down") p.push("down");
+    return p.map(function (x) {
+      return '<span class="cops-topo-pill cops-topo-pill-' + esc(x) + '">' +
+             esc(x) + "</span>"; }).join(" ");
+  }
+  function inspectSwitch(sw) {
+    inspect('<div class="cops-topo-insp-title">' + esc(sw.name) + "</div>" +
+      '<div class="cops-topo-insp-sub">' +
+        (sw.in_inventory ? "INVENTORY" : "DISCOVERED") + " · role " +
+        esc(sw.role || "unknown") + " (" + esc(sw.role_source || "n/a") + ")" +
+      "</div>" +
+      '<div class="cops-topo-insp-kv"><span>Rack</span><b>' +
+        esc(sw.rack || "—") + (sw.rack_source === "inferred" ? " (inferred)" : "") +
+      "</b></div>" +
+      '<div class="cops-topo-insp-kv"><span>Links</span><b>' + sw.n_links +
+      "</b></div>" +
+      '<div class="cops-topo-insp-kv"><span>Hosts</span><b>' + (sw.n_hosts || "—") +
+      "</b></div>" +
+      '<div class="cops-topo-insp-kv"><span>Evidence</span><b>' +
+        esc((sw.evidence || []).join("+") || "—") + "</b></div>" +
+      '<div class="cops-topo-insp-actions">' +
+        '<button class="cops-btn cops-btn-sm" id="cops-topo-open-switch">' +
+        "Open switch explorer</button></div>");
+    var b = $("cops-topo-open-switch");
+    if (b) b.onclick = function () { setMode("switch"); focusSwitch(sw.key); };
+  }
+  function inspectLink(l) {
+    inspect('<div class="cops-topo-insp-title">' + esc(l.host) + " ⇄ " +
+      esc(l.switch) + "</div>" +
+      '<div class="cops-topo-insp-kv"><span>Switch port</span><b>' +
+        esc(l.port || "—") + "</b></div>" +
+      '<div class="cops-topo-insp-kv"><span>Node NIC</span><b>' +
+        esc(l.nic || "—") + "</b></div>" +
+      '<div class="cops-topo-insp-kv"><span>Speed</span><b>' +
+        esc(l.speed || "—") + "</b></div>" +
+      '<div class="cops-topo-insp-kv"><span>Evidence</span><b>' +
+        esc((l.evidence || []).join("+")) + "</b></div>" +
+      '<div class="cops-topo-insp-flags">' + flagPills(l) + "</div>");
+  }
+  function inspectHost(key, label) {
+    inspect('<div class="cops-topo-insp-title">' + esc(label) + "</div>" +
+      '<div class="cops-topo-insp-sub">host · loading detail…</div>');
+    requestView("host", { key: key });
+  }
+  function renderHostDetail(h) {
+    var rows = (h.links || []).map(function (l) {
+      return '<div class="cops-topo-insp-kv"><span>' + esc(l.nic) + "</span><b>" +
+             esc(l.switch) + " " + esc(l.port || "") + "</b></div>";
+    }).join("");
+    var ips = (h.interfaces || []).map(function (i) {
+      return '<div class="cops-topo-insp-kv"><span>' + esc(i.interface) +
+        "</span><b>" + esc((i.ips || []).join(", ") || i.mac || "—") +
+        "</b></div>";
+    }).join("");
+    inspect('<div class="cops-topo-insp-title">' + esc(h.host) + "</div>" +
+      '<div class="cops-topo-insp-sub">' + esc(h.group || "host") + " · " +
+      esc(h.rack || "") + (h.stale ? " · STALE" : "") + "</div>" +
+      '<div class="cops-topo-insp-sec">Links</div>' +
+      (rows || '<div class="cops-topo-insp-sub">none</div>') +
+      '<div class="cops-topo-insp-sec">Interfaces</div>' +
+      (ips || '<div class="cops-topo-insp-sub">no interface detail</div>'));
+  }
+
+  /* ---------- minimap ------------------------------------------------------------ */
+
+  function minimapDraw() {
+    var mm = $("cops-topo-minimap"), cy = state.cy;
+    if (!mm || !cy || !mm.offsetParent) return;
     var ctx = mm.getContext("2d");
-    var W = mm.width = mm.clientWidth || 180, H = mm.height = mm.clientHeight || 110;
+    var w = mm.width = mm.offsetWidth, h = mm.height = mm.offsetHeight;
+    ctx.clearRect(0, 0, w, h);
     var bb = cy.elements().boundingBox();
-    if (!isFinite(bb.x1)) return;
-    var sx = (W - 8) / Math.max(1, bb.w), sy = (H - 8) / Math.max(1, bb.h);
-    var s = Math.min(sx, sy);
-    ctx.clearRect(0, 0, W, H);
-    var dark = document.documentElement.getAttribute("data-theme") !== "light";
-    ctx.fillStyle = dark ? "#5f7ea3" : "#8aa2bd";
+    if (!isFinite(bb.w) || !bb.w) return;
+    var s = Math.min(w / (bb.w + 40), h / (bb.h + 40));
+    var ox = (w - bb.w * s) / 2 - bb.x1 * s, oy = (h - bb.h * s) / 2 - bb.y1 * s;
+    cy.edges().forEach(function (e) {
+      var p = e.source().position(), q = e.target().position();
+      ctx.strokeStyle = "rgba(120,140,170,.5)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(p.x * s + ox, p.y * s + oy);
+      ctx.lineTo(q.x * s + ox, q.y * s + oy); ctx.stroke();
+    });
     cy.nodes().forEach(function (n) {
       var p = n.position();
-      ctx.fillRect(4 + (p.x - bb.x1) * s - 1.5, 4 + (p.y - bb.y1) * s - 1.5, 3, 3);
+      ctx.fillStyle = n.data("kind") === "switch" ? "#4e9fd8"
+        : n.data("kind") === "rack" ? "#8a93a8"
+        : n.data("kind") === "fabric" ? "#9a6ee8" : "#5e7d95";
+      ctx.beginPath(); ctx.arc(p.x * s + ox, p.y * s + oy, 2.4, 0, 7);
+      ctx.fill();
     });
-    // viewport rect
     var ext = cy.extent();
-    ctx.strokeStyle = dark ? "#ffd479" : "#b7791f";
-    ctx.strokeRect(4 + (ext.x1 - bb.x1) * s, 4 + (ext.y1 - bb.y1) * s,
-                   ext.w * s, ext.h * s);
+    ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 1;
+    ctx.strokeRect(ext.x1 * s + ox, ext.y1 * s + oy,
+                   (ext.x2 - ext.x1) * s, (ext.y2 - ext.y1) * s);
+    mm._scale = s; mm._ox = ox; mm._oy = oy;
+  }
+  function minimapJump(ev) {
+    var mm = $("cops-topo-minimap"), cy = state.cy;
+    if (!mm || !cy || !mm._scale) return;
+    var r = mm.getBoundingClientRect();
+    var x = (ev.clientX - r.left - mm._ox) / mm._scale;
+    var y = (ev.clientY - r.top - mm._oy) / mm._scale;
+    cy.center({ x: x, y: y }); minimapDraw();
   }
 
-  // ------------------------------------------------------------ toolbar
+  /* ---------- focus / filters ---------------------------------------------------- */
 
-  function bindShell() {
-    if (S.bound) return;
-    var root = el("cops-topo"); if (!root) return;
-    S.bound = true;
+  function applyFocus(node) {
+    var cy = state.cy; if (!cy) return;
+    cy.elements().removeClass("dim hilite");
+    if (!node) return;
+    var nb = node.closedNeighborhood();
+    cy.elements().difference(nb).addClass("dim");
+    nb.addClass("hilite");
+  }
+  function applyFilters() {
+    var cy = state.cy; if (!cy) return;
+    cy.elements().removeClass("dim");
+    if (state.fabric)
+      cy.elements().forEach(function (el) {
+        var fab = el.data("fab");
+        if (fab && fab !== state.fabric && el.data("kind") !== "fabric")
+          el.addClass("dim");
+      });
+    if (state.group)
+      cy.nodes().forEach(function (n) {
+        var g = n.data("group");
+        if (g && g !== state.group) n.addClass("dim");
+      });
+  }
 
-    var modeSel = el("cops-topo-mode");
-    if (modeSel) {
-      modeSel.value = S.mode;
-      modeSel.onchange = function () { S.mode = modeSel.value; savePrefs(); rebuild(); };
-    }
-    [["cops-topo-fabric-filter", "fabric"],
-     ["cops-topo-group-filter", "group"],
-     ["cops-topo-rack-filter", "rack"],
-     ["cops-topo-switch-filter", "switch"]].forEach(function (pair) {
-      var s = el(pair[0]); if (!s) return;
-      s.value = S.filters[pair[1]] || "";
-      s.onchange = function () { S.filters[pair[1]] = s.value; savePrefs(); rebuild(); };
+  /* ---------- view plumbing -------------------------------------------------------- */
+
+  function requestView(view, extra) {
+    var req = Object.assign({ view: view, nonce: nextNonce() }, extra || {});
+    state.lastNonce = req.nonce;
+    send("net_topo_view", req);
+  }
+  function setMode(mode) {
+    state.mode = mode;
+    var sel = $("cops-topo-mode");
+    if (sel && sel.value !== mode) sel.value = mode;
+    prefsSave();
+    render();
+  }
+
+  function focusSwitch(key) {
+    if (!state.cy) return;
+    if (!buildSwitchView(state.cy, key)) return;
+    var n = state.cy.$id("sw:" + key);
+    if (n.length) { state.cy.center(n); applyFocus(n); }
+  }
+
+  function showPane(which) {
+    [["cops-topo-canvas", "canvas"], ["cops-topo-matrix", "matrix"],
+     ["cops-topo-ports", "ports"]].forEach(function (p) {
+      var el = $(p[0]); if (!el) return;
+      el.hidden = p[1] !== which;
     });
-    var go = el("cops-topo-search-go"), q = el("cops-topo-search");
-    function doSearch() {
-      var v = (q && q.value || "").trim();
-      if (!v) return;
-      requestView("search", { q: v });
+    var mm = $("cops-topo-minimap");
+    if (mm) mm.style.display = which === "canvas" ? "" : "none";
+    var pb = $("cops-topo-pathbar");
+    if (pb) pb.hidden = state.mode !== "path";
+  }
+
+  function render() {
+    var canvasModes = VIEWS_WITH_CANVAS;
+    if (!state.model) { status("Requesting topology…", "loading"); return; }
+    var ov = state.model.overview || {};
+    var stats = ov.stats || {};
+    if (state.mode === "matrix") {
+      showPane("matrix");
+      status(stats.links + " links · " + stats.switches +
+             " switches · " + stats.hosts + " hosts", "info");
+      if (!state._matrix) requestView("matrix", {});
+      else renderMatrix(state._matrix);
+      return;
     }
-    if (go) go.onclick = doSearch;
-    if (q) q.onkeydown = function (e) { if (e.key === "Enter") doSearch(); };
+    if (state.mode === "ports") {
+      showPane("ports");
+      status("Physical port inventory — " + stats.links + " link rows",
+             "info");
+      if (!state._ports) requestView("ports", {});
+      else renderPorts(state._ports);
+      return;
+    }
+    showPane("canvas");
+    var cy = ensureCy();
+    if (!cy) { status("Graph engine unavailable", "error"); return; }
+    cy.elements().remove();
+    if (!stats.links) {
+      status("No peer-verified links in the current snapshot.", "empty");
+      return;
+    }
+    if (state.mode === "path" && state.path && state.path.found) {
+      buildPathView(cy, state.path);
+    } else if (state.mode === "switch") {
+      var keys = Object.keys(state.expanded);
+      if (!keys.length) {
+        var first = allSwitches()[0];
+        if (first) keys = [first.key];
+      }
+      var built = false;
+      keys.forEach(function (k) { built = buildSwitchView(cy, k) || built; });
+      if (!built && !keys.length) status("No switches discovered.", "empty");
+    } else if (state.mode === "rack") {
+      buildRackView(cy);
+    } else if (state.mode === "hierarchy") {
+      buildHierarchy(cy);
+    } else {
+      buildOverview(cy);
+    }
+    applyFilters();
+    var extra = [];
+    if (stats.conflicting) extra.push(stats.conflicting + " conflicting");
+    if (stats.stale) extra.push(stats.stale + " stale");
+    if (stats.inferred) extra.push(stats.inferred + " inferred-only");
+    if (ov.inventory_only_count)
+      extra.push(ov.inventory_only_count + " inventory-only switches");
+    if (state.mode === "health") {
+      cy.elements().addClass("dim");
+      ["conflicting", "stale", "down"].forEach(function (k) {
+        (state.model.health[k] || []).forEach(function (id) {
+          var el = cy.$id("le:" + id);
+          if (el.length) el.removeClass("dim").addClass("hilite");
+        });
+      });
+      (state.model.health.unverified_hosts || []).forEach(function (n) {
+        cy.nodes("[name='" + n.replace(/'/g, "") + "']")
+          .removeClass("dim").addClass("hilite");
+      });
+      status("Health overlay — " + (extra.join(" · ") || "all clear"), "warn");
+    } else {
+      status(stats.links + " links · " + stats.switches + " switches · " +
+             stats.hosts + " hosts" +
+             (extra.length ? " — " + extra.join(" · ") : ""), "info");
+    }
+    setTimeout(minimapDraw, 30);
+  }
 
-    var fit = el("cops-topo-fit");
-    if (fit) fit.onclick = function () { if (S.cy) S.cy.fit(undefined, 40); };
-    var fc = el("cops-topo-focus-clear");
-    if (fc) fc.onclick = clearFocus;
-    var fs = el("cops-topo-fullscreen");
-    if (fs) fs.onclick = function () {
-      var wrap = el("cops-topo-canvas-wrap"); if (!wrap) return;
-      if (document.fullscreenElement) document.exitFullscreen();
-      else if (wrap.requestFullscreen) wrap.requestFullscreen();
-    };
-    var ex = el("cops-topo-export-view");
-    if (ex) ex.onclick = exportView;
+  /* ---------- interactions ------------------------------------------------------------ */
 
-    var pg = el("cops-topo-path-go");
-    if (pg) pg.onclick = function () {
-      var a = el("cops-topo-path-a"), b = el("cops-topo-path-b");
-      requestView("path", { a: a && a.value, b: b && b.value });
-    };
-
-    // delegated inspector actions
-    root.addEventListener("click", function (e) {
-      var t = e.target.closest("[data-topo-expand],[data-topo-ports],[data-focus],[data-host]");
-      if (!t || !S.cy) return;
-      if (t.dataset.topoExpand) {
-        var k = t.dataset.topoExpand;
-        if (S.expanded[k]) collapseSwitch(k); else expandSwitch(k);
-      } else if (t.dataset.topoPorts) {
-        S.mode = "ports"; var ms = el("cops-topo-mode"); if (ms) ms.value = "ports";
-        S.portsRows = null; requestView("ports", { key: t.dataset.topoPorts });
-        rebuild();
-      } else if (t.dataset.focus) {
-        var n = S.cy.getElementById(t.dataset.focus);
-        if (n.length) { S.cy.fit(n, 120); focusOn(n); }
-      } else if (t.dataset.host) {
-        requestView("host", { key: t.dataset.host });
+  function bindCyEvents() {
+    var cy = state.cy, tip = $("cops-topo-tip");
+    cy.on("tap", "node", function (ev) {
+      var n = ev.target, k = n.data("kind");
+      if (k === "switch") {
+        inspectSwitch(n.data("sw") || switchOf(n.data("key")) || n.data());
+        applyFocus(n);
+      } else if (k === "group") {
+        var gkey = n.data("swkey") + "|" + n.data("group");
+        state.expandedGroups[gkey] = !state.expandedGroups[gkey];
+        render();
+      } else if (k === "host") {
+        applyFocus(n);
+        inspectHost(n.data("key"), n.data("name"));
+      } else if (k === "rack") {
+        applyFocus(n);
+      } else {
+        applyFocus(null);
       }
     });
-
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") clearFocus();
+    cy.on("tap", "edge", function (ev) {
+      var l = ev.target.data("link");
+      if (l) { inspectLink(l); applyFocus(ev.target); }
     });
-    buildLegend();
+    cy.on("tap", function (ev) {
+      if (ev.target === cy) applyFocus(null);
+    });
+    cy.on("mouseover", "edge", function (ev) {
+      var l = ev.target.data("link"); if (!l || !tip) return;
+      tip.innerHTML = "<b>" + esc(l.host) + " " + esc(l.nic) + "</b> → " +
+        esc(l.switch) + " " + esc(l.port || "") +
+        '<br><span class="cops-topo-tip-ev">' +
+        esc((l.evidence || []).join("+")) +
+        (l.stale ? " · stale" : "") + (l.conflicting ? " · CONFLICT" : "") +
+        "</span>";
+      tip.hidden = false;
+    });
+    cy.on("mousemove", "edge", function (ev) {
+      if (!tip) return;
+      var r = $("cops-topo-canvas-wrap").getBoundingClientRect();
+      tip.style.left = (ev.renderedPosition.x + 12) + "px";
+      tip.style.top = (ev.renderedPosition.y + 12) + "px";
+    });
+    cy.on("mouseout", "edge", function () { if (tip) tip.hidden = true; });
+    cy.on("zoom pan resize", function () {
+      clearTimeout(state._mmt); state._mmt = setTimeout(minimapDraw, 120);
+    });
+    cy.on("add remove", function () {
+      clearTimeout(state._mmt); state._mmt = setTimeout(minimapDraw, 120);
+    });
   }
 
-  function exportView() {
-    if (!S.cy) return;
-    var vis = S.cy.elements().filter(function (e) { return e.visible(); });
-    var blob = new Blob([JSON.stringify(vis.jsons(), null, 2)],
-      { type: "application/json" });
-    dl(URL.createObjectURL(blob), "cops-topology-view.json");
-    try {
-      var png = S.cy.png({ full: true, scale: 2, bg:
-        document.documentElement.getAttribute("data-theme") !== "light"
-          ? "#0b1017" : "#ffffff" });
-      dl(png, "cops-topology-view.png");
-    } catch (e) { /* png export may fail on huge canvases */ }
-  }
-  function dl(href, name) {
-    var a = document.createElement("a");
-    a.href = href; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-  }
-
-  function buildLegend() {
-    var lg = el("cops-topo-legend"); if (!lg) return;
-    lg.innerHTML =
-      "<span class='lg'><i class='lg-line solid'></i>verified</span>" +
-      "<span class='lg'><i class='lg-line dashed'></i>inferred</span>" +
-      "<span class='lg'><i class='lg-line dotted'></i>stale</span>" +
-      "<span class='lg'><i class='lg-glyph'>✕</i>down</span>" +
-      "<span class='lg'><i class='lg-glyph'>⚠</i>conflicting</span>" +
-      "<span class='lg'><i class='lg-node managed'></i>managed</span>" +
-      "<span class='lg'><i class='lg-node discovered'></i>discovered</span>" +
-      "<span class='lg'><i class='lg-line ib'></i>InfiniBand</span>" +
-      "<span class='lg'><i class='lg-line eth'></i>Ethernet</span>";
-  }
-
-  // ------------------------------------------------------------ bootstrap
-
-  var poll = setInterval(function () {
-    if (document.getElementById("cops-topo")) {
-      clearInterval(poll);
-      loadPrefs();
-      bindShell();
-      initCy();
-      requestModel();
+  function bindToolbar() {
+    var on = function (id, fn) {
+      var el = $(id); if (el) el.addEventListener("click", fn);
+    };
+    var modeSel = $("cops-topo-mode");
+    if (modeSel) modeSel.addEventListener("change", function () {
+      setMode(modeSel.value);
+    });
+    var fabSel = $("cops-topo-fabric-filter");
+    if (fabSel) fabSel.addEventListener("change", function () {
+      state.fabric = fabSel.value; prefsSave(); applyFilters();
+    });
+    var grpSel = $("cops-topo-group-filter");
+    if (grpSel) grpSel.addEventListener("change", function () {
+      state.group = grpSel.value; prefsSave(); applyFilters();
+    });
+    on("cops-topo-fit", function () { if (state.cy) state.cy.fit(30); });
+    on("cops-topo-focus-clear", function () { applyFocus(null); applyFilters(); });
+    on("cops-topo-fullscreen", function () {
+      var w = $("cops-topo-canvas-wrap");
+      if (!w) return;
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (w.requestFullscreen) w.requestFullscreen();
+    });
+    on("cops-topo-export-view", function () {
+      var cy = state.cy;
+      if (cy && !$("cops-topo-canvas").hidden) {
+        var a = document.createElement("a");
+        a.href = cy.png({ full: true, scale: 2, bg: "#14181f" });
+        a.download = "cops-topology-view.png"; a.click();
+      }
+      var blob = new Blob([JSON.stringify({
+        mode: state.mode, fingerprint: state.fingerprint,
+        filters: { fabric: state.fabric, group: state.group },
+        overview: state.model && state.model.overview }, null, 2)],
+        { type: "application/json" });
+      var j = document.createElement("a");
+      j.href = URL.createObjectURL(blob);
+      j.download = "cops-topology-view.json"; j.click();
+      setTimeout(function () { URL.revokeObjectURL(j.href); }, 2000);
+    });
+    var go = $("cops-topo-search-go"), inp = $("cops-topo-search");
+    var doSearch = function () {
+      var q = inp ? inp.value.trim() : "";
+      if (!q) return;
+      requestView("search", { q: q });
+      status("Searching “" + q + "”…", "info");
+    };
+    if (go) go.addEventListener("click", doSearch);
+    if (inp) inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") doSearch();
+    });
+    var pgo = $("cops-topo-path-go");
+    if (pgo) pgo.addEventListener("click", function () {
+      var a = $("cops-topo-path-a"), b = $("cops-topo-path-b");
+      if (!a || !b || !a.value.trim() || !b.value.trim()) return;
+      requestView("path", { a: a.value.trim(), b: b.value.trim() });
+      var st = $("cops-topo-path-status");
+      if (st) st.textContent = "Tracing…";
+    });
+    var mm = $("cops-topo-minimap");
+    if (mm) mm.addEventListener("click", minimapJump);
+    /* rack selector for the rack view */
+    var bar = document.querySelector(".cops-topo-toolbar-actions");
+    if (bar && !$("cops-topo-rack-select")) {
+      var lab = document.createElement("label");
+      lab.className = "cops-topo-field cops-topo-rack-field";
+      lab.innerHTML = '<span class="cops-topo-field-label">Rack</span>';
+      var sel = document.createElement("select");
+      sel.id = "cops-topo-rack-select"; sel.className = "cops-topo-select";
+      lab.appendChild(sel); bar.parentNode.insertBefore(lab, bar);
+      sel.addEventListener("change", function () {
+        state.rack = sel.value; render();
+      });
     }
-  }, 400);
+    populateFilters();
+  }
+
+  function populateFilters() {
+    var fabSel = $("cops-topo-fabric-filter"), grpSel = $("cops-topo-group-filter"),
+        rackSel = $("cops-topo-rack-select");
+    if (fabSel && fabSel.options.length <= 1)
+      fabrics().forEach(function (f) {
+        if (!f.link_count) return;
+        var o = document.createElement("option");
+        o.value = f.kind; o.textContent = f.name; fabSel.appendChild(o);
+      });
+    if (grpSel) {
+      var seen = {}, groups = [];
+      allSwitches().forEach(function (s) {
+        var p = state.expanded[s.key];
+        (p && p.groups || []).forEach(function (g) {
+          if (!seen[g.name]) { seen[g.name] = 1; groups.push(g.name); }
+        });
+      });
+      /* groups also derivable from health/model — keep what we know */
+      groups.forEach(function (g) {
+        var o = document.createElement("option");
+        o.value = g; o.textContent = g; grpSel.appendChild(o);
+      });
+    }
+    if (rackSel && rackSel.options.length !== racks().length + 1) {
+      rackSel.innerHTML = "";
+      racks().forEach(function (r) {
+        var o = document.createElement("option");
+        o.value = r.name; o.textContent = r.name; rackSel.appendChild(o);
+      });
+      if (state.rack) rackSel.value = state.rack;
+    }
+    var leg = $("cops-topo-legend");
+    if (leg && !leg._built) {
+      leg._built = true;
+      leg.innerHTML =
+        '<span class="cops-topo-leg"><i class="sw verified"></i>verified</span>' +
+        '<span class="cops-topo-leg"><i class="sw inferred"></i>inferred</span>' +
+        '<span class="cops-topo-leg"><i class="sw stale"></i>stale</span>' +
+        '<span class="cops-topo-leg"><i class="sw conflict"></i>conflicting</span>' +
+        '<span class="cops-topo-leg"><i class="sw ib"></i>infiniband</span>' +
+        '<span class="cops-topo-leg"><i class="nd disc"></i>discovered</span>' +
+        '<span class="cops-topo-leg"><i class="nd inv"></i>in inventory</span>';
+    }
+  }
+
+  /* ---------- message plumbing -------------------------------------------------------- */
+
+  function onModel(m) {
+    if (!m) { status("Topology unavailable — permission or no model.", "error"); return; }
+    state.model = m;
+    state.fingerprint = m.fingerprint || "";
+    populateFilters();
+    if (!state._booted) {
+      state._booted = true;
+      var p = prefsLoad();
+      if (p.mode && COPS_TOPO_MODES[p.mode]) setModeQuiet(p.mode);
+      if (p.fabric) state.fabric = p.fabric;
+      if (p.group) state.group = p.group;
+    }
+    render();
+  }
+  var COPS_TOPO_MODES = { overview: 1, hierarchy: 1, rack: 1, switch: 1,
+                         matrix: 1, ports: 1, path: 1, health: 1 };
+  function setModeQuiet(m) { state.mode = m; var s = $("cops-topo-mode");
+    if (s) s.value = m; }
+
+  function onView(msg) {
+    if (!msg || (msg.nonce && msg.nonce !== state.lastNonce &&
+                 msg.view !== "host" && msg.view !== "search")) return;
+    if (msg.fingerprint && state.fingerprint &&
+        msg.fingerprint !== state.fingerprint) return;   // stale reply
+    var v = msg.view, p = msg.payload;
+    if (v === "switch" && p) {
+      state.expanded[p.switch.key] = p;
+      state.expandedGroups[p.switch.key + "|" +
+        ((p.groups || [])[0] || {}).name] = true;
+      render();
+    } else if (v === "matrix") { state._matrix = p; if (state.mode === "matrix") render(); }
+    else if (v === "ports") { state._ports = p; if (state.mode === "ports") render(); }
+    else if (v === "health") { /* model.health already refreshed */ }
+    else if (v === "path") {
+      state.path = p;
+      var st = $("cops-topo-path-status");
+      if (st) st.textContent = p && p.found
+        ? "Found — " + (p.hops || []).length + " hop(s)"
+        : "No verified path between those endpoints.";
+      if (state.mode === "path") render();
+    } else if (v === "host" && p) {
+      state.hostDetail[p.host] = p;
+      renderHostDetail(p);
+    } else if (v === "search" && p) {
+      showSearchResults(p);
+    }
+  }
+
+  function showSearchResults(p) {
+    var hits = [];
+    (p.switches || []).forEach(function (s) {
+      hits.push({ t: "sw", label: s.name + " — switch" +
+        (s.in_inventory ? "" : " · discovered"), key: s.key });
+    });
+    (p.hosts || []).forEach(function (h) {
+      hits.push({ t: "h", label: h.name + " — host · " +
+        (h.group || "") + " · " + (h.rack || ""), key: h.key,
+        switches: h.switches });
+    });
+    (p.racks || []).forEach(function (r) {
+      hits.push({ t: "r", label: r + " — rack", key: r });
+    });
+    if (!hits.length) { status("No topology match.", "empty"); return; }
+    var first = hits[0];
+    if (first.t === "sw") { setMode("switch"); focusSwitch(first.key); }
+    else if (first.t === "h") {
+      var swk = (first.switches || [])[0];
+      if (swk) {
+        state.expandedGroups = {};
+        setMode("switch");
+        if (!state.expanded[swk]) requestView("switch", { key: swk });
+        else { render(); }
+        state._wantHost = first.key;
+      }
+    } else if (first.t === "r") {
+      state.rack = first.key; setMode("rack");
+    }
+    status(hits.length + " match(es) — opened " + first.label, "info");
+  }
+
+  function bindMessages() {
+    if (HANDLERS_BOUND || !window.Shiny || !Shiny.addCustomMessageHandler)
+      return;
+    HANDLERS_BOUND = true;
+    Shiny.addCustomMessageHandler("cops:topo-model", onModel);
+    Shiny.addCustomMessageHandler("cops:topo-view", onView);
+    document.addEventListener("fullscreenchange", function () {
+      setTimeout(function () { if (state.cy) { state.cy.resize();
+        state.cy.fit(30); } }, 120);
+    });
+  }
+
+  /* ---------- boot ------------------------------------------------------------------------ */
+
+  var tries = 0;
+  function boot() {
+    var root = $("cops-topo");
+    if (!root || !window.cytoscape || !window.Shiny ||
+        !Shiny.addCustomMessageHandler) {
+      if (tries++ < 80) setTimeout(boot, 250);
+      return;
+    }
+    bindMessages();
+    if (!root._topoBound) {
+      root._topoBound = true;
+      bindToolbar();
+      var p = prefsLoad();
+      if (p.mode) { var s = $("cops-topo-mode"); if (s) s.value = p.mode;
+        state.mode = p.mode; }
+      if (p.fabric) state.fabric = p.fabric;
+      if (p.group) state.group = p.group;
+    }
+    ensureCy();
+    send("net_topo_request", { nonce: nextNonce(), t: Date.now() });
+  }
+
+  /* Re-request when the tab re-renders the shell (Shiny replaces DOM). */
+  var mo = new MutationObserver(function () {
+    var root = $("cops-topo");
+    if (root && !root._topoBound) setTimeout(boot, 60);
+    else if (root && state.cy && state.cy.container() !==
+             $("cops-topo-canvas")) setTimeout(boot, 60);
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", boot);
+  else boot();
 })();

@@ -2250,9 +2250,17 @@ server <- function(input, output, session) {
       assets <- assets[!(tolower(cops_or_dash(assets$lifecycle_state, "")) %in%
                          COPS_ASSET_LIFECYCLE_PARKED), , drop = FALSE]
     placements <- tryCatch(cops_topo_placements(), error = function(e) NULL)
-    tryCatch(cops_topology_graph(m, assets, placements = placements,
-                                 fabric = fabric), error = function(e) NULL)
+    g <- tryCatch(cops_topology_graph(m, assets, placements = placements,
+                                      fabric = fabric), error = function(e) NULL)
+    if (!is.null(g))
+      attr(g, "topo_fingerprint") <- tryCatch(cops_topo_fingerprint(g),
+                                              error = function(e) "")
+    g
   })
+
+  # Per-fingerprint view-payload cache — matrix/ports payloads cost seconds at
+  # fleet scale and repeat identically until the next snapshot lands.
+  session_topo_view_cache <- new.env(parent = emptyenv())
 
   # Server-side search of canonical Not-placed rows plus LLDP/IB-discovered
   # switches — bounded results; selecting a row fills the hostname field
@@ -11709,10 +11717,26 @@ server <- function(input, output, session) {
   observeEvent(input$net_topo_view, {
     if (!session_data_allowed("nodes:view")) return()
     req <- input$net_topo_view
-    session$sendCustomMessage("cops:topo-view",
-      cops_topo_view_payload(session_topo_graph(),
-                             tryCatch(network_model(), error = function(e) NULL),
-                             req))
+    g <- session_topo_graph()
+    fp <- cops_topo_fingerprint(g)
+    ck <- paste(fp, req$view %||% "", req$key %||% "",
+                req$a %||% "", req$b %||% "", req$q %||% "", sep = "|")
+    reply <- if (exists(ck, envir = session_topo_view_cache, inherits = FALSE))
+      get(ck, envir = session_topo_view_cache) else {
+      p <- cops_topo_view_payload(g, tryCatch(network_model(),
+                                              error = function(e) NULL), req)
+      # cache fingerprint-stable views; host/search stay live (they read model
+      # interface detail that can shift within a snapshot)
+      if (req$view %in% c("switch", "matrix", "ports", "path", "health")) {
+        if (length(ls(session_topo_view_cache)) > 64L)
+          rm(list = ls(session_topo_view_cache),
+             envir = session_topo_view_cache)
+        assign(ck, p, envir = session_topo_view_cache)
+      }
+      p
+    }
+    reply$nonce <- req$nonce %||% ""
+    session$sendCustomMessage("cops:topo-view", reply)
   }, ignoreNULL = TRUE)
 
   output$network_topo_download <- downloadHandler(

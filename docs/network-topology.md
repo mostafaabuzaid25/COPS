@@ -110,6 +110,16 @@ Therefore:
 
 ![Provider layer incl. SnmpProvider](infographics/network-topology-nodeprovider-node-exporter-htt-2.svg)
 
+## Fabric explorer
+
+The **Fabric** tab renders the normalized topology graph
+(`R/network_topo_graph.R`) through a hierarchical Cytoscape explorer
+(`www/topo-explorer.js`): aggregated fabrics → racks → switches by
+default, per-switch host groups on lazy expansion, plus connectivity
+matrix, port inventory, path and health-overlay modes.  See
+[Fabric Explorer](network-topology-explorer.md) for the architecture,
+view-mode and scale details.
+
 ## Read-only boundary
 
 Network Topology is an observation/modeling feature. Rendering or expanding the tree must not run arbitrary network-device configuration commands.
@@ -124,6 +134,7 @@ Client expansion should request stable-ID children and preserve zoom/pan/selecti
 
 ## Related documentation
 
+- [Fabric Explorer](network-topology-explorer.md)
 - [Data Acquisition and Command Execution](data-acquisition.md)
 - [Architecture](architecture.md)
 - [Data Flow](data-flow.md)

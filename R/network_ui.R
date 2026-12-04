@@ -640,14 +640,23 @@ cops_topo_search <- function(g, q, limit = 25L) {
   out
 }
 
+#' Content fingerprint for a built graph — memoized on the object because
+#' digesting every edge id is linear work that recurs per message.
+cops_topo_fingerprint <- function(g) {
+  if (is.null(g)) return("")
+  fp <- attr(g, "topo_fingerprint", exact = TRUE)
+  if (!is.null(fp)) return(fp)
+  digest::digest(list(g$stats, vapply(g$edges, `[[`, character(1), "id")),
+                 algo = "xxhash64")
+}
+
 #' Shape the full explorer model message pushed/requested over cops:topo-model.
 #' Carries the aggregated overview (fabrics/racks/switches, no per-host rows —
 #' hosts arrive via lazy switch expansion) plus the health id sets and a
 #' content fingerprint the client uses for caching + stale-reply rejection.
 cops_topo_model_payload <- function(g) {
   if (is.null(g)) return(NULL)
-  fp <- digest::digest(list(g$stats, vapply(g$edges, `[[`, character(1), "id")),
-                       algo = "xxhash64")
+  fp <- cops_topo_fingerprint(g)
   list(
     fingerprint = fp,
     generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
@@ -660,9 +669,7 @@ cops_topo_model_payload <- function(g) {
 #' cops:topo-view reply envelope; unknown views return a NULL payload so the
 #' client can show an honest error rather than stale data.
 cops_topo_view_payload <- function(g, model, req) {
-  fp <- if (!is.null(g))
-    digest::digest(list(g$stats, vapply(g$edges, `[[`, character(1), "id")),
-                   algo = "xxhash64") else ""
+  fp <- cops_topo_fingerprint(g)
   view <- cops_or_dash(req$view, "")
   key <- cops_or_dash(req$key, "")
   payload <- if (is.null(g)) NULL else switch(view,
