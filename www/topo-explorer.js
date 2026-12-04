@@ -58,6 +58,34 @@
   }
   function nextNonce() { return String(++state.nonce) + ":" + Date.now(); }
 
+  /* Shiny serializes custom messages with jsonlite auto_unbox — any
+   * length-1 vector arrives as a bare scalar, not an array.  Every
+   * array-typed payload field is normalized to an array at ingest so
+   * consumers can forEach/indexOf/join unconditionally. */
+  function arr(x) {
+    if (Array.isArray(x)) return x;
+    if (x == null) return [];
+    /* a named R list arrives as a JSON object, not an array */
+    if (typeof x === "object")
+      return Object.keys(x).map(function (k) { return x[k]; });
+    return [x];
+  }
+  var ARR_FIELDS = { fabrics: 1, evidence: 1, ports: 1, members: 1,
+                     groups: 1, switches: 1, hosts: 1, racks: 1, links: 1,
+                     hops: 1, interfaces: 1, ips: 1, cells: 1 };
+  function deepArr(x) {
+    if (Array.isArray(x)) {
+      for (var i = 0; i < x.length; i++) deepArr(x[i]);
+      return x;
+    }
+    if (!x || typeof x !== "object") return x;
+    Object.keys(x).forEach(function (k) {
+      if (ARR_FIELDS[k]) x[k] = arr(x[k]);
+      deepArr(x[k]);
+    });
+    return x;
+  }
+
   /* ---------- model helpers ------------------------------------------------ */
 
   function racks() { return (state.model && state.model.overview.racks) || []; }
@@ -220,22 +248,33 @@
   function layeredRun(cy) {
     /* Deterministic tiered layout — nodes carry a numeric `tier` field
      * (fabric 0, rack 1, switch 2, group 3, host 4); tiers are drawn as
-     * columns left→right and each column is vertically centered around
-     * the tallest, so positions stay stable across re-renders. */
-    var spacing = { x: 170, y: 92 };
-    var counts = {};
+     * columns left→right.  A tall tier wraps into sub-columns so a
+     * 40-switch column becomes a readable grid block instead of a
+     * kilometre-tall strip; each tier's rows center on the tallest. */
+    var ROW_H = 92, COL_GAP = 80, WRAP = 12;
+    var COL_W = { 0: 150, 1: 130, 2: 120, 3: 170, 4: 110 };
+    var perTier = {};
     cy.nodes().forEach(function (n) {
       var tier = n.data("tier"); if (tier == null || !isFinite(tier)) tier = 0;
-      counts[tier] = (counts[tier] || 0) + 1;
-      n.position({ x: 60 + tier * spacing.x,
-                   y: 50 + (counts[tier] - 1) * spacing.y });
+      (perTier[tier] = perTier[tier] || []).push(n);
     });
-    var max = 1; Object.keys(counts).forEach(function (k) {
-      if (counts[k] > max) max = counts[k]; });
-    cy.nodes().forEach(function (n) {
-      var tier = n.data("tier"); if (tier == null || !isFinite(tier)) tier = 0;
-      var off = (max * spacing.y - counts[tier] * spacing.y) / 2;
-      n.position({ x: n.position("x"), y: n.position("y") + off });
+    var tiers = Object.keys(perTier).sort(function (a, b) { return a - b; });
+    var maxRows = 1;
+    tiers.forEach(function (t) {
+      var rows = Math.min(perTier[t].length, WRAP);
+      if (rows > maxRows) maxRows = rows;
+    });
+    var x0 = 60;
+    tiers.forEach(function (t) {
+      var nodes = perTier[t], w = COL_W[t] || 130;
+      var nCols = Math.ceil(nodes.length / WRAP);
+      var rows = Math.min(nodes.length, WRAP);
+      var off = (maxRows * ROW_H - rows * ROW_H) / 2;
+      nodes.forEach(function (n, i) {
+        n.position({ x: x0 + Math.floor(i / WRAP) * w,
+                     y: 50 + off + (i % WRAP) * ROW_H });
+      });
+      x0 += nCols * w + COL_GAP;
     });
   }
 
@@ -272,6 +311,7 @@
         label: r.name + (r.inferred ? " (inferred)" : "") + "\n" +
                r.switch_count + " sw · " + r.host_count + " hosts",
         rack: r.name, fabs: rackFabrics(r) } });
+      var rackEdgeDone = {};
       (r.switches || []).forEach(function (sw) {
         var sid = "sw:" + sw.key;
         els.push({ data: { id: sid, kind: "switch", tier: 2, key: sw.key,
@@ -284,8 +324,12 @@
           target: sid, w: 2 } });
         fabrics().forEach(function (f) {
           if ((sw.fabrics || []).indexOf(f.kind) < 0 || !f.link_count) return;
-          els.push({ data: { id: "e:" + f.id + ":" + rid,
-            source: f.id, target: rid, w: 1.5 } });
+          /* one aggregate fabric→rack edge per rack, not per member
+           * switch — duplicate ids abort the whole cy.add batch */
+          var eid = "e:" + f.id + ":" + rid;
+          if (rackEdgeDone[eid]) return;
+          rackEdgeDone[eid] = 1;
+          els.push({ data: { id: eid, source: f.id, target: rid, w: 1.5 } });
         });
       });
     });
@@ -683,6 +727,16 @@
   }
 
   function render() {
+    /* render runs inside Shiny message dispatch and boot timeouts — an
+     * exception there never reaches window.onerror visibly, so surface it
+     * in the status bar instead of dying with a blank canvas */
+    try { renderInner(); }
+    catch (e) {
+      status("Topology render failed — " + (e && e.message || e), "error");
+    }
+  }
+
+  function renderInner() {
     var canvasModes = VIEWS_WITH_CANVAS;
     if (!state.model) { status("Requesting topology…", "loading"); return; }
     var ov = state.model.overview || {};
@@ -905,17 +959,31 @@
   function populateFilters() {
     var fabSel = $("cops-topo-fabric-filter"), grpSel = $("cops-topo-group-filter"),
         rackSel = $("cops-topo-rack-select");
-    if (fabSel && fabSel.options.length <= 1)
-      fabrics().forEach(function (f) {
-        if (!f.link_count) return;
-        var o = document.createElement("option");
-        o.value = f.kind; o.textContent = f.name; fabSel.appendChild(o);
-      });
+    if (fabSel) {
+      if (fabSel.options.length <= 1)
+        fabrics().forEach(function (f) {
+          if (!f.link_count) return;
+          var o = document.createElement("option");
+          o.value = f.kind; o.textContent = f.name; fabSel.appendChild(o);
+        });
+      /* after a shell re-render the fresh select resets visually while
+       * state.fabric still applies — keep the control in sync; a persisted
+       * fabric absent from this model must be dropped, else dimming it
+       * would blank every element */
+      if (state.fabric &&
+          ![].some.call(fabSel.options, function (o) {
+            return o.value === state.fabric; }))
+        state.fabric = "";
+      else if (state.fabric && fabSel.value !== state.fabric)
+        fabSel.value = state.fabric;
+    }
     if (grpSel) {
       /* the overview payload carries every group label — rebuilt whenever
        * the option set changes, preserving the active selection */
       var groups = (state.model && state.model.overview.groups) || [];
-      var cur = grpSel.value;
+      var cur = grpSel.value || state.group || "";
+      if (state.group && groups.indexOf(state.group) < 0)
+        state.group = "";
       var same = grpSel.options.length === groups.length + 1 &&
         groups.every(function (g, i) {
           return grpSel.options[i + 1].value === g; });
@@ -964,7 +1032,12 @@
       state.groupExpandAll = {};
       state._matrix = null; state._ports = null; state.path = null;
     }
-    state.model = m;
+    state.model = deepArr(m);
+    if (state.model.health)
+      /* health lists share names with per-link booleans — handled
+       * explicitly outside the ARR_FIELDS whitelist */
+      ["conflicting", "stale", "down", "unverified_hosts"].forEach(
+        function (k) { state.model.health[k] = arr(state.model.health[k]); });
     state.fingerprint = m.fingerprint || "";
     populateFilters();
     if (!state._booted) {
@@ -986,7 +1059,7 @@
                  msg.view !== "host" && msg.view !== "search")) return;
     if (msg.fingerprint && state.fingerprint &&
         msg.fingerprint !== state.fingerprint) return;   // stale reply
-    var v = msg.view, p = msg.payload;
+    var v = msg.view, p = deepArr(msg.payload);
     if ((v === "switch" || v === "path") && !p)
       status(v === "switch" ? "Switch data unavailable."
                             : "No path data for those endpoints.", "warn");
@@ -1092,12 +1165,19 @@
       root._topoBound = true;
       bindToolbar();
       var p = prefsLoad();
-      if (p.mode) { var s = $("cops-topo-mode"); if (s) s.value = p.mode;
-        state.mode = p.mode; }
+      var wantMode = state.mode || p.mode;
+      if (wantMode) { var s = $("cops-topo-mode"); if (s) s.value = wantMode;
+        state.mode = wantMode; }
       if (p.fabric) state.fabric = p.fabric;
       if (p.group) state.group = p.group;
     }
     ensureCy();
+    /* output$network_fabric is a renderUI bound to network_model(): every
+     * collection cycle replaces this whole DOM subtree.  state.model
+     * survives in the closure — re-render it onto the fresh canvas
+     * immediately so a wipe is a flicker instead of a blank
+     * "Requesting topology…" window while the push round-trips. */
+    if (state.model) render();
     send("net_topo_request", { nonce: nextNonce(), t: Date.now() });
   }
 

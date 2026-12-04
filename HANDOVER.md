@@ -3213,5 +3213,29 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Redeployed after fixes: backup `topo-fix2-20261204T053746Z`; 4 files sha256-verified;
   re-verified on prod: 534 links / 43 sw / 260 hosts, eth 534 / ib 0,
   conflicting 0, groups populate, search hits switch racks.
-- Still open: no authenticated browser pass yet (needs operator session) —
-  layout/colors verified by user screenshot on dark theme only.
+- Authenticated browser deep-review (CAS session) found + fixed the
+  blank-canvas chain: (k) `buildOverview` pushed the fabric→rack edge
+  inside the per-switch loop → duplicate edge ids → `cy.add` threw inside
+  Shiny's swallowed `render()` → empty canvas; edges now emitted once per
+  (fabric,rack) pair and `render()` is try/catch-wrapped so failures
+  surface in the status bar. (l) `output$network_fabric` is a renderUI —
+  every `network_model()` invalidation wipes the shell; `boot()` now
+  re-renders from cached `state.model` and `populateFilters`/`boot()`
+  sync `<select>` values back to persisted `state.*`. (m) model pushes
+  fired on every `cache_mtime()` tick → ~25 s `session_topo_graph`
+  rebuilds starved `net_topo_view` replies; the mtime trigger is now
+  debounced (nav stays immediate). (n) `cops_topo_matrix` returned a
+  named list → `switches` serialized as a JSON object → `unname(rows)`;
+  JS `arr()` now also unpacks object-shaped arrays and unboxed scalars
+  (auto_unbox) across all payload fields.
+- Deployed hashes (CT100, sha256): `R/app_server.R` `44d6eb35`,
+  `R/network_topo_graph.R` `b82a19fb`, `www/topo-explorer.js` `4b2be0ee`
+  — all match working tree; `cops-app` active.
+- Live-verified authenticated, light + dark themes — all 8 views:
+  overview 131 els (wrapped tier layout), hierarchy 66, rack KH00 5,
+  switch star + lazy groups, matrix table (43 sw × 3 groups, cell
+  counts), ports 534-row table, path "Found — 2 hop(s)"
+  (hpc-ww1→hpcc-kh10-m1-e1→hpc11), health "all clear"; focus/inspector/
+  minimap/filters all working; view replies arrive promptly.
+- Suites: `test-network-topo-graph.R`, `test-network-switch.R`,
+  `test-topo-explorer.R` OK; `node --check` + R `parse()` clean.

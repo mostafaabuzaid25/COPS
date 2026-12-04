@@ -11709,7 +11709,13 @@ server <- function(input, output, session) {
     .topo_model_push()
   }, ignoreNULL = TRUE)
 
-  observeEvent(list(cache_mtime(), input$main_nav), {
+  # A collector republish storms cache_mtime(); every push rebuilds the
+  # full topology graph on the session event loop (~seconds at fleet
+  # scale), starving interactive view requests behind back-to-back
+  # rebuilds.  Debounce snapshot ticks so bursts coalesce — navigation
+  # and explicit client requests still run immediately.
+  topo_mtime_debounced <- debounce(reactive(cache_mtime()), 12000)
+  observeEvent(list(topo_mtime_debounced(), input$main_nav), {
     req(isTRUE(authenticated()), identical(input$main_nav, "Network Topology"))
     .topo_model_push()
   }, ignoreInit = TRUE)

@@ -351,7 +351,9 @@ cops_topo_matrix <- function(g) {
     })
     list(key = sw$key, name = sw$name, cells = cells)
   })
-  list(groups = groups, switches = rows)
+  # sws keeps g$switches' names — a named list serializes as a JSON object,
+  # not the array the client iterates
+  list(groups = groups, switches = unname(rows))
 }
 
 #' Physical port inventory for one switch (or all when key is NULL) —
