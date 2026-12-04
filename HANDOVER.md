@@ -2968,3 +2968,45 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   resolves it.
 - Pre-existing (unrelated): `cops-hpc-ops-backup.service` last run
   `Result=exit-code` while ExecMainStatus=0 — investigate separately.
+
+### Mr. Kelvin unusable_response refusals — FIXED + DEPLOYED (77dfd5b7)
+
+- Operator report: "Check cluster health" refused with
+  `unusable_response — Model returned narration-only output`.
+- Root cause: **every** ai.chat.request since 2026-11-26 logged
+  lat_ms ≈ 60.2–60.5s — the `ai.timeout_s: 60` wall.  curl -m killed
+  each SSE stream while qwen3:4b was still in its reasoning channel;
+  acc stayed empty, the poll fell back to acc_reasoning, the CoT
+  sanitizer stripped all of it, and the refusal surfaced as
+  "narration-only" (misdiagnosed — the model was mid-thought, not
+  done).  Inference on the CT100 CPU-side ollama (~4-5 tok/s) cannot
+  finish a completion inside 60s; earlier successes (Nov 6–21, 28-50s)
+  predate the slowdown.
+- Verified on prod endpoint: `/v1/chat/completions` cannot disable
+  thinking on ollama 0.40.14 (`think:false`,
+  `chat_template_kwargs.enable_thinking:false`, `/no_think` all leave
+  the reasoning channel populated; native /api/chat honors `think` but
+  the model then leaks `<think>` narration into content instead).
+- Fix: `cops_ai_chat_poll` now distinguishes a stream cut with no
+  finish frame -> `model_timeout` refusal naming the clock + the
+  ai.timeout_s knob, from a genuine narration-only completion ->
+  `unusable_response`.  Prod `site.yml`: timeout_s 60 -> 420,
+  max_tokens 1536, request_overrides.options.num_ctx 16384
+  (documented roster window; previously absent -> roster silently
+  truncated at the ollama default).  site.template.yml documents the
+  ai: block — timeout_s must cover the whole transfer, reasoning
+  tokens are invisible before the answer.
+- Tests: timeout-cut -> model_timeout, finish-framed reasoning-only
+  -> unusable_response.  test-ai-provider 48/48, test-ai-kelvin 21/21.
+- Deploy: backup `/var/backups/cops-docpub/ai-timeout-refusal-20261204T000405Z`;
+  ai_provider.R + site.template.yml sha256 match; site.yml edited in
+  place; cops-app active.
+- **Live-verified in CT100 R env**: `cops_ai_chat` -> ok=TRUE,
+  "Cluster health: Healthy" in 133s (impossible under the 60s wall).
+- Caution found during verification: prod site.yml contains UTF-8
+  em-dashes in comments — `yaml::read_yaml` under a C/POSIX locale
+  silently truncates at the first such byte (lib_dir, ~line 36, is the
+  last parsed key; state_offload/directory/reputation/ai all drop).
+  The app is safe — cops-app.service sets LANG=C.UTF-8 — but any
+  Rscript/cron path that loads site.yml MUST run with a UTF-8 locale
+  or it reads a truncated config.
