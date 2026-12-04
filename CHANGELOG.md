@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent 1.3.9 — PATH primed before lldpd early-returns
+
+- `lldpd_ensure` now prepends the staged bin dir to PATH *before* the
+  daemon-alive early returns.  The vendored daemon is detached and
+  outlives agent restarts (including the restart that installed it):
+  post-update, `ensure()` saw it alive, returned "running", and never
+  ran `_path_prepend` — the probe's `command -v lldpcli` then resolved
+  nothing and `___NET_LLDP___` emitted empty on every 1.3.8 node.
+  Observed live on dgxt001: daemon answering, snapshot `network$lldp`
+  empty.
+
 ### Agent 1.3.8 — lldpd spawn race fix; R-side lldpcli JSON shape fix
 
 - `lldpd_ensure.ensure()` is now serialized by a module lock: the

@@ -94,6 +94,23 @@ class EnsureTests(unittest.TestCase):
             self.assertEqual(le.ensure(self.state), "unavailable")
             sp.assert_not_called()
 
+    def test_surviving_daemon_still_primes_path(self):
+        """Daemon outlives the agent process (detached): the alive
+        early-return must still leave the staged dir on PATH or the
+        probe's `command -v lldpcli` resolves nothing — the exact
+        blind-probe state observed on 1.3.8 nodes post-restart."""
+        self.assertNotIn(self.stage, os.environ["PATH"].split(":"))
+        with mock.patch.object(le, "_client", return_value=""), \
+             mock.patch.object(le, "_query_ok", return_value=False), \
+             mock.patch.object(le, "_lldpd_alive", return_value=True), \
+             mock.patch.object(le, "_spawn") as sp:
+            # staged lldpd file present -> lane 'running'
+            os.makedirs(self.stage, exist_ok=True)
+            open(os.path.join(self.stage, "lldpd"), "w").close()
+            self.assertEqual(le.ensure(self.state), "running")
+            sp.assert_not_called()
+        self.assertEqual(os.environ["PATH"].split(":")[0], self.stage)
+
     def test_never_raises(self):
         """ensure() degrades to 'unavailable' on any internal failure."""
         with mock.patch.object(le, "_client",

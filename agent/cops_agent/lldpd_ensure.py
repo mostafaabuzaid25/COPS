@@ -143,6 +143,10 @@ def ensure(state_dir=None):
 def _ensure_impl(state_dir=None):
     try:
         stage = _stage_dir(state_dir)
+        # Prime PATH before any early return: a daemon spawned by a
+        # previous agent process outlives us, so "already running" must
+        # still leave the probe able to resolve the staged client.
+        _path_prepend(stage)
         client = _client()
         if _query_ok(client):
             # A daemon answers already — ours or the operator's.
@@ -155,7 +159,6 @@ def _ensure_impl(state_dir=None):
             return "running" if os.path.isfile(
                 os.path.join(stage, "lldpd")) else "system"
         if _stage(stage):
-            _path_prepend(stage)
             # Verify the spawn, retry once — a silent loss here is the
             # staged-but-dead state the F4 gate then reports as missing.
             for _attempt in (1, 2):
