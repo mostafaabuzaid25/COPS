@@ -112,6 +112,29 @@ node_hosts_file: "/opt/COPS/config/node_hosts.json"
 #     options:
 #       num_ctx: 16384
 
+# --- Read-only people directory (LDAP) ------------------------------------
+# Unix identity (uid/gid/groups) always comes from the protected node's
+# agent NSS lookup.  The directory adapter supplies what NSS lacks — mail,
+# display name, title, department — and a directory-provided mail counts
+# as institutionally verified for warning-email sends.  Anonymous bind is
+# used unless COPS_LDAP_BIND_DN + COPS_LDAP_BIND_PASSWORD are set; the
+# password never lands on argv (-y /dev/stdin).  Leaving it disabled keeps
+# every profile at NSS-only fields: missing emails block warning mail and
+# placeholder GECOS ("<uid> LDAP User") becomes the display name.
+# directory:
+#   enabled: true
+#   provider: "cwru_ldap"
+#   host: "ldap.case.edu"
+#   port: 636
+#   tls: "ldaps"            # ldaps only — never plain ldap on 636
+#   base_dn: "ou=People,o=cwru.edu,o=isp"
+#   bind_dn_env: COPS_LDAP_BIND_DN
+#   bind_password_env: COPS_LDAP_BIND_PASSWORD
+#   cache_ttl_seconds: 3600
+#   timeout_seconds: 5
+#   allowed_attributes: [uid, cn, displayName, givenName, sn, mail, title, department, ou]
+#   web_enabled: true       # public people-directory fills LDAP gaps
+
 # cluster_prefix_map: intentionally absent - site-specific hostname-prefix
 # hints belong in the generated site.yml, not the distributed template.
 
