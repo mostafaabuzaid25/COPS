@@ -3494,7 +3494,7 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 ### Production deployment — 2026-12-05, installer PIP_CERT + pip-wheel staging (compt360)
 
 - User-authorized deploy into CT 100 (`cops-core` on cops-mgm1) of:
-  `packaging/agent-repo/install.sh` (stamp `ebba9d4b…`),
+  `packaging/agent-repo/install.sh` (final stamp `a2b15acb…`),
   `bin/cops-repo-publish`, and a local wheel cache
   `packaging/agent-repo/wheels/pip-{21.3.1,25.1.1}-py3-none-any.whl`
   (binaries gitignored/fetched, never committed — manifest pins in
@@ -3507,6 +3507,13 @@ silent fallback. If the path is blocked, the agent fails honestly.**
      installer exported `REQUESTS_CA_BUNDLE` which pip does NOT honor;
      correct env is `PIP_CERT` (pip `--cert` = alternate CA bundle).
      Both export sites now carry `PIP_CERT` + `REQUESTS_CA_BUNDLE`.
+  3. `No matching distribution found for cops-updater==1.3.15` —
+     installer pinned `UPDATER_SPEC="cops-updater==$PIN_VER"` but the
+     dists version INDEPENDENTLY (agent 1.3.15 vs updater 1.3.10 —
+     agent-only releases never bump the updater pyproject).  Updater
+     now resolves the index's newest (`cops-updater` unpinned), same
+     contract as the staged updater's own `pip install --upgrade`;
+     post-install assert requires agent==pin + updater present.
 - **Venv-pip provisioning gap closed:** install.sh expects
   `pypi/packages/pip-{21.3.1,25.1.1}-*.whl` by direct URL to provision
   old/missing venv pip — they were never published (404 seen live).
@@ -3526,7 +3533,7 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   auto-cover advertised IPs (verified: `212.100`, `212.43`, `216.44`,
   `196.100`, …).  UI install line now falls back to
   `http://192.168.212.100:3836/cops-agent.sh`.
-- Verified: served artifact stamped `ebba9d4b…`, `bash -n` clean,
+- Verified: served artifact stamped `a2b15acb…`, `bash -n` clean,
   `pip` project indexed, wheels 200-reachable in packages/; heartbeat
   edge advertisement leads `192.168.212.100`; site-config 38/38-mode +
   freeipmi 17 + publish 7 tests green.

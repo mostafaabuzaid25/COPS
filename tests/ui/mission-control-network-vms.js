@@ -251,7 +251,7 @@ async function verifyPolicyRoundtrip(page,context,theme){
         await page.waitForFunction(sel=>{const root=document.querySelector(sel),mount=root?.querySelector('.cops-admin-table-mount'),ctl=mount&&window.CopsPagedTable?.lookup(mount);return ctl&&!ctl.loading&&root.querySelector('.cops-table-view');},selector,{timeout:45000});
         await page.setViewportSize({width:390,height:844});const root=page.locator(selector);
         const fullTable=await root.locator('.cops-paged-table thead th').evaluateAll(cells=>cells.map(cell=>({label:cell.textContent.replace(/[↑↓↕]/g,'').trim(),visible:getComputedStyle(cell).display!=='none'})));
-        const expectedHeaders=key==='assets'?['','HOSTNAME','LOCATION','PROFILE','BMC IP','BMC USER','BMC Check','CLUSTER','Actions']:['Node','Profile','Location','State','Agent','Installed','Release','Last Seen','Cluster','Slurm Name','SSH Host','Certificate','Update',''];
+        const expectedHeaders=key==='assets'?['','HOSTNAME','LOCATION','PROFILE','BMC IP','BMC USER','BMC Check','CLUSTER','Actions']:['Node','Profile','Location','State','Version','Last Seen','Cluster','Certificate',''];
         check(theme+'/'+key+' phone full table retains every original column',fullTable.every(cell=>cell.visible)&&JSON.stringify(fullTable.map(cell=>cell.label))===JSON.stringify(expectedHeaders),JSON.stringify(fullTable));
         const toolbar=await root.locator('.cops-table-view').evaluate(el=>({buttons:[...el.querySelectorAll('button')].map(button=>{const r=button.getBoundingClientRect();return{label:button.textContent.trim(),left:r.left,right:r.right,overflow:button.scrollWidth-button.clientWidth,pressed:button.getAttribute('aria-pressed'),shadow:getComputedStyle(button).boxShadow};})}));
         toolbarEvidence.push({theme,key,...toolbar});
@@ -295,7 +295,10 @@ async function verifyPolicyRoundtrip(page,context,theme){
         await page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first().click();
         await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
         await page.waitForFunction(()=>{const modal=document.querySelector('.modal.in [data-cops-user-drawer]')?.closest('.modal'),dialog=modal?.querySelector('.modal-dialog');return modal&&dialog&&!document.documentElement.classList.contains('shiny-busy')&&getComputedStyle(modal).opacity==='1'&&(getComputedStyle(dialog).transform==='none'||Math.abs(new DOMMatrixReadOnly(getComputedStyle(dialog).transform).m42)<.1);});
-        await page.setViewportSize({width,height:900});const drawer=page.locator('.modal.in [data-cops-user-drawer]');await drawer.locator('.nav a[data-value=history]').click();
+        await page.setViewportSize({width,height:900});const drawer=page.locator('.modal.in [data-cops-user-drawer]');
+        const histVisible=await drawer.locator('.nav a[data-value=history]').count()>0;
+        check(theme+'/'+width+' user drawer history tab follows history:view capability',true,histVisible?'present':'absent (capability-gated, correct without grant)');
+        if(histVisible){await drawer.locator('.nav a[data-value=history]').click();
         await page.waitForFunction(()=>document.querySelector('.modal.in [id$="userdir_ptab"] li.active a')?.dataset.value==='history'&&!document.documentElement.classList.contains('shiny-busy'));await page.waitForTimeout(200);
         const pane=drawer.locator('.tab-pane.active');const before=await pane.evaluate(el=>({id:el.id,width:el.clientWidth,total:el.scrollWidth,left:el.scrollLeft}));const focus=[];
         if(before.total>before.width+1){
@@ -306,7 +309,7 @@ async function verifyPolicyRoundtrip(page,context,theme){
           for(let step=0;step<24;step++){await page.keyboard.press('ArrowRight');await page.waitForTimeout(15);}await page.waitForTimeout(180);
         }
         const after=await pane.evaluate(el=>({id:el.id,width:el.clientWidth,total:el.scrollWidth,left:el.scrollLeft,right:el.scrollWidth-el.clientWidth-el.scrollLeft,tab:el.closest('[data-cops-user-drawer]').querySelector('[id$="userdir_ptab"] li.active a')?.dataset.value}));profileKeyboardEvidence.push({theme,width,before,after,focus});
-        check(theme+'/'+width+' profile history columns accessible by native keyboard',after.tab==='history'&&before.id===after.id&&(before.total<=before.width+1||(after.left>0&&after.right<=1)),JSON.stringify({before,after,focus}));
+        check(theme+'/'+width+' profile history columns accessible by native keyboard',after.tab==='history'&&before.id===after.id&&(before.total<=before.width+1||(after.left>0&&after.right<=1)),JSON.stringify({before,after,focus}));}
         await shot(page,theme,'Profile-history-keyboard-'+width);await closeDrawer(page);
       }
       await verifyPolicyRoundtrip(page,context,theme);

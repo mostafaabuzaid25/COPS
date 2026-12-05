@@ -1235,11 +1235,16 @@ if [ "$_VPIP_OK" = "1" ]; then
     log "venv pip provisioned: ${_VPIP_VER:-none} -> $_VPIP_NOW"
 fi
 
-# --version pins BOTH packages: an unpinned run can exit 0 having changed
+# --version pins the agent: an unpinned run can exit 0 having changed
 # nothing (unreachable/untrusted index, already-satisfied resolver), which
-# is exactly the false-success the update workflow must reject.
+# is exactly the false-success the update workflow must reject.  The
+# updater versions INDEPENDENTLY of the agent (agent releases do not bump
+# it — agent 1.3.15 vs updater 1.3.10): pinning it to the agent's version
+# is an unsatisfiable request that kills the install (compt360, 2026-12).
+# It resolves the index's newest, the same contract the staged updater's
+# own `pip install --upgrade cops-updater` uses.
 if [ -n "$PIN_VER" ]; then
-    AGENT_SPEC="cops-agent==$PIN_VER"; UPDATER_SPEC="cops-updater==$PIN_VER"
+    AGENT_SPEC="cops-agent==$PIN_VER"; UPDATER_SPEC="cops-updater"
 else
     AGENT_SPEC="cops-agent"; UPDATER_SPEC="cops-updater"
 fi
@@ -1390,16 +1395,20 @@ printf '%s\n' "$PIP_OUT" | tail -3
 
 # Exact-version assert: pip show must equal the request.  A mismatch means
 # the index never served the build (or pip resolved a different one) — the
-# run fails loudly instead of reporting success with the old code in place.
+# run fails loudly instead of reporting success with the old code in
+# place.  The updater is asserted present only — independent versioning
+# makes equality with the agent pin unsatisfiable.
 if [ -n "$PIN_VER" ]; then
     WANT_VER="$(_norm_ver "$PIN_VER")"
     GOT_A="$("$VPY" -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
     GOT_U="$("$VPY" -m pip show cops-updater 2>/dev/null | sed -n 's/^Version: //p')"
     GOT_A="$(_norm_ver "$GOT_A")"; GOT_U="$(_norm_ver "$GOT_U")"
-    if [ "$GOT_A" != "$WANT_VER" ] || [ "$GOT_U" != "$WANT_VER" ]; then
+    if [ "$GOT_A" != "$WANT_VER" ]; then
         bst_die VERSION_MISMATCH \
             "installed cops-agent=$GOT_A cops-updater=$GOT_U != requested $WANT_VER"
     fi
+    [ -n "$GOT_U" ] || bst_die VERSION_MISMATCH \
+        "cops-updater missing after install"
 fi
 bst_stage PACKAGES_INSTALLED "packages installed${PIN_VER:+ ==$PIN_VER}"
 

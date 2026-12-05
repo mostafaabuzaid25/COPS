@@ -578,9 +578,12 @@ expect(grepl("/usr/local/bin", install_sh, fixed = TRUE),
        "install.sh must put /usr/local/bin on PATH for console scripts")
 expect(grepl('AGENT_SPEC="cops-agent==$PIN_VER"', install_sh,
              fixed = TRUE) &&
-       grepl('UPDATER_SPEC="cops-updater==$PIN_VER"', install_sh,
-             fixed = TRUE),
-       "install.sh must pin BOTH packages to the requested version")
+       grepl('UPDATER_SPEC="cops-updater"', install_sh, fixed = TRUE) &&
+       !grepl('UPDATER_SPEC="cops-updater==', install_sh, fixed = TRUE),
+       paste("install.sh must pin the agent to the requested version;",
+             "the updater resolves the index's newest (independent",
+             "versioning — pinning it to the agent's version is",
+             "unsatisfiable, compt360 2026-12)"))
 expect(grepl("pip install $_PIP_MODE", install_sh, fixed = TRUE) &&
        grepl('"$AGENT_SPEC" "$UPDATER_SPEC"', install_sh, fixed = TRUE),
        "install.sh must install both packages from the pip index")
