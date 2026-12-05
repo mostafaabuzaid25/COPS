@@ -62,6 +62,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switches re-enter inventory only through discovery-driven
   commissioning.
 
+### User-warning mail: real Cc recipients + immediate drain
+
+- **Cc support** (`cc_recipients` under `user_warning_email` in
+  notifications.yml): every queued user warning carries configured
+  oversight addresses as a real `Cc:` header — outbox `cc` column,
+  validated per-address (bad config fails closed), recipient
+  self-de-duplication, comma-joined multi-address support.
+- **Immediate drain**: `cops_user_warning_queue` now processes its own
+  message right after queueing — previously a warning sat PENDING until
+  an unrelated notification flushed the outbox (no periodic drain
+  exists).
+- **Migration sentinel fixed**: `cops_notify_init_db`'s fast path now
+  checks the newest column (`outbox.cc`) — the old `window_started`
+  sentinel silently skipped all later migrations on existing stores.
+- `cops_uwarn_cfg` refreshes routing config on mtime like other readers,
+  so yml changes apply without restart.
+
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 
 - `_stage` compared staged vs vendored binaries by **size** — a rebuild

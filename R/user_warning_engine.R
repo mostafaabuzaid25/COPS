@@ -20,6 +20,10 @@ cops_uwarn_defaults <- list(
   base_url_path = "#workloads")
 
 cops_uwarn_cfg <- function() {
+  # Refresh on mtime so yml saves (and sibling-process writes) apply without
+  # a restart — same cheap stat() pattern other config readers use.
+  if (exists("cops_notify_config_refresh", mode = "function"))
+    tryCatch(cops_notify_config_refresh(), error = function(e) NULL)
   cfg <- cops_uwarn_defaults
   live <- tryCatch(COPS_NOTIFICATION_CFG$user_warning_email,
                    error = function(e) NULL)

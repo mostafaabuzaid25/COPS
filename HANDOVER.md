@@ -3296,3 +3296,36 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   matches working tree across the entire deployable set; `cops-app`
   active. Backups: `drift-sync-20261204T152744Z`,
   `drift-sync2-20261204T154500Z` under CT100 `/opt/COPS/backups/`.
+
+## 2026-12-04 — Violation-mail Cc (hpc-admin) + immediate outbox drain
+
+- Request: violation mail set to automatic; ensure sends happen and
+  Cc hpc-admin@case.edu.
+- **Cc path added:** `cops_notify_queue(cc=)` → outbox `cc` column
+  (migration) → delivery → `Cc:` header via `sendmail -t`.  Validation
+  is per-address with self-de-dupe; comma-joined strings supported.
+  `cops_uwarn_cfg` gains `cc_recipients` (list) merged from
+  notifications.yml `user_warning_email.cc_recipients`.
+- **Drain fix:** queued warnings now self-drain via
+  `cops_notify_process_outbox(message_ids=)` — there is NO periodic
+  outbox timer; previously mail sat PENDING until another notification
+  flushed it.
+- **Migration sentinel fix:** `cops_notify_init_db` fast-path sentinel
+  moved `window_started`(suppression) → `cc`(outbox); old sentinel had
+  silently skipped all migrations added after it.  Keep the sentinel at
+  the NEWEST migrated column.
+- **Config refresh:** `cops_uwarn_cfg` now calls
+  `cops_notify_config_refresh()` (mtime stat) — yml edits apply without
+  restart.
+- **Prod config:** `/etc/cops-hpc-ops/notifications.yml`
+  `user_warning_email.cc_recipients: [hpc-admin@case.edu]`
+  (backup `.bak-cc-20261204`).  Activated template: `user_ai_policy_violation`
+  auto_mode=automatic (Warning Center catalog).
+- **Live-verified:** real queue+drain inside CT100 —
+  `status=SENT, recipient=mxa1026@case.edu, cc=hpc-admin@case.edu,
+  transport=local_sendmail`; migration applied at app boot; 574 SENT /
+  0 pending in outbox.
+- Deployed hashes verified == working tree (notification_store
+  `48fece27`, user_warning_engine `96bbac94`, auth_email `bf178406`,
+  notification_delivery, notification_config).  `bin/cops-deploy-audit`
+  → IN SYNC.

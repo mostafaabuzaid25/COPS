@@ -50,10 +50,12 @@ cops_notify_init_db <- function(con = NULL) {
   # Fast path: the newest migrated column marks a fully-initialized store.
   # Without it, every request re-ran ~80 CREATE/ALTER write attempts and
   # produced "database is locked" warnings under concurrent sessions.
-  supp_cols <- tryCatch(DBI::dbGetQuery(
-    con, "PRAGMA table_info(suppression)")$name,
+  # Keep this sentinel pointing at the NEWEST migration column — a stale
+  # sentinel silently skips all later migrations on existing databases.
+  outbox_cols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(outbox)")$name,
     error = function(e) character(0))
-  if ("window_started" %in% supp_cols) return(invisible(con))
+  if ("cc" %in% outbox_cols) return(invisible(con))
 
   schema <- c(
     "CREATE TABLE IF NOT EXISTS events (
