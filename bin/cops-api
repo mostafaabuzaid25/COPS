@@ -1664,7 +1664,12 @@ def _ssh_access_reply(ssh_req, hostname):
     reported = sorted(
         str(k.get("key") or "") for k in ssh_req["host_keys"]
         if isinstance(k, dict))
-    stored = sorted(str(k) for k in (rec.get("host_key_lines") or []))
+    hk = rec.get("host_key_lines") or []
+    # The R merge stores the reported lines as a filename -> line object;
+    # compare on the line values, not the keys.
+    if isinstance(hk, dict):
+        hk = list(hk.values())
+    stored = sorted(str(k) for k in hk)
     if reported != stored:
         return None, True
     serial = str(rec.get("serial") or "")
@@ -1675,6 +1680,14 @@ def _ssh_access_reply(ssh_req, hostname):
     reply = {k: rec[k] for k in
              ("serial", "user_ca", "principals", "host_certificates")
              if rec.get(k) is not None}
+    # The agent's certificate validator accepts exactly "<type> <base64>"
+    # — ssh-keygen may leave the source path as a trailing comment on
+    # -cert.pub output, so normalize to two fields when serving records
+    # signed before write-time normalization existed.
+    certs = reply.get("host_certificates")
+    if isinstance(certs, dict):
+        reply["host_certificates"] = {
+            str(k): " ".join(str(v).split()[:2]) for k, v in certs.items()}
     return reply, False
 
 
@@ -1715,6 +1728,8 @@ def _edge_heartbeat(payload, peer_fp=""):
         hostname = str(payload.get("hostname") or "").strip() or None
         fqdn = str(payload.get("fqdn") or "").strip() or None
         bmc_in = str(payload.get("bmc_ip") or "").strip() or None
+        det = payload.get("detected_profile")
+        pmode = str(payload.get("profile_mode") or "").lower()
 
         # The reported certificate_fingerprint must equal the TLS peer's —
         # an agent may not claim a different identity's certificate.
@@ -1738,23 +1753,48 @@ def _edge_heartbeat(payload, peer_fp=""):
             # Compare only columns that exist — a pre-migration registry
             # lacks the newer identity columns.
             row_keys = set(row.keys())
+            # Presence-gated write columns (see the fields build below):
+            # a beat that omits the key — or whose value the gate
+            # rejects — never touches the column, so comparing the raw
+            # payload against it queues a drain that can never converge.
+            # The effective reported value is the stored one whenever
+            # the beat carries no writeable value.
+            def _rw(k):
+                return row[k] if k in row_keys else None
+            gated = {
+                "detected_profile": det if det else _rw("detected_profile"),
+                "profile_mode": (pmode if pmode in ("auto", "locked")
+                                 else _rw("profile_mode")),
+                "detector_schema": (
+                    str(payload["detector_schema"])
+                    if payload.get("detector_schema") is not None
+                    else _rw("detector_schema")),
+                "profile_source": (
+                    payload.get("profile_source")
+                    if payload.get("profile_source") is not None
+                    else _rw("profile_source")),
+                "agent_bmc_ip": bmc_in if bmc_in else _rw("agent_bmc_ip"),
+                # The write stores peer_fp-or-payload; compare that
+                # same effective value or an omitted field re-dirties
+                # an enrolled row on every beat.
+                "certificate_fingerprint": (
+                    peer_fp or payload.get("certificate_fingerprint")),
+            }
             dirty = row["status"] == "enrollment_pending" or any(
                 (row[k] or None) != v for k, v in (
                     ("os_hostname", hostname),
                     ("fqdn", fqdn),
                     ("profile", payload.get("profile")),
-                    ("detected_profile", payload.get("detected_profile")),
-                    ("profile_mode", payload.get("profile_mode")),
-                    ("detector_schema",
-                     None if payload.get("detector_schema") is None
-                     else str(payload.get("detector_schema"))),
-                    ("profile_source", payload.get("profile_source")),
+                    ("detected_profile", gated["detected_profile"]),
+                    ("profile_mode", gated["profile_mode"]),
+                    ("detector_schema", gated["detector_schema"]),
+                    ("profile_source", gated["profile_source"]),
                     ("machine_id_hash", payload.get("machine_id_hash")),
                     ("product_uuid", payload.get("product_uuid")),
                     ("serial", payload.get("serial")),
-                    ("agent_bmc_ip", bmc_in),
+                    ("agent_bmc_ip", gated["agent_bmc_ip"]),
                     ("certificate_fingerprint",
-                     payload.get("certificate_fingerprint")))
+                     gated["certificate_fingerprint"]))
                 if k in row_keys)
 
         # A reported BMC account record always drains through R — the
@@ -1828,11 +1868,9 @@ def _edge_heartbeat(payload, peer_fp=""):
         # so a pre-telemetry agent never NULLs columns enrollment set.
         # physical_profile mirrors detected_profile (same contract as the
         # R intake); profile_mode is allowlisted to auto/locked.
-        det = payload.get("detected_profile")
         if det:
             fields["detected_profile"] = det
             fields["physical_profile"] = det
-        pmode = str(payload.get("profile_mode") or "").lower()
         if pmode in ("auto", "locked"):
             fields["profile_mode"] = pmode
         for k in ("detector_schema", "profile_source", "profile_previous"):

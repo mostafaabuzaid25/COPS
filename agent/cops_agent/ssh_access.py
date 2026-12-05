@@ -30,6 +30,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 
 from .util import have, now_iso, read_text, run
@@ -58,7 +59,8 @@ _PUBKEY_TYPES = (
 _PUBKEY_RE = re.compile(r"^(%s)\s+(AAAA[0-9A-Za-z+/=_-]+)\s*(\S.*)?$"
                         % "|".join(re.escape(t) for t in _PUBKEY_TYPES))
 _CERT_RE = re.compile(
-    r"^([a-z0-9-]+-cert-v01@openssh\.com)\s+(AAAA[0-9A-Za-z+/=_-]+)\s*$")
+    r"^([a-z0-9-]+-cert-v01@openssh\.com)\s+(AAAA[0-9A-Za-z+/=_-]+)"
+    r"\s*(\S.*)?$")
 _HOSTKEY_FILE_RE = re.compile(r"^ssh_host_[A-Za-z0-9_]+_key\.pub$")
 _SERIAL_RE = re.compile(r"^[0-9a-f]{16,64}$")
 
@@ -136,8 +138,16 @@ def request(cfg):
     keys = host_public_keys(SSH_DIR)
     if not keys:
         return None
-    return {"applied_serial": applied_serial(cfg),
-            "host_keys": keys}
+    # The apply outcome rides the request so management can see failures
+    # it otherwise could not (silent-by-design apply — a bad sshd config
+    # is rolled back, not reported by crashing the beat).
+    st = _read_state(cfg)
+    out = {"applied_serial": applied_serial(cfg),
+           "host_keys": keys}
+    if st.get("result") or st.get("error"):
+        out["apply_result"] = str(st.get("result") or "")[:64]
+        out["apply_error"] = str(st.get("error") or "")[:200]
+    return out
 
 
 def _validate_material(ssh):
@@ -192,11 +202,16 @@ def _config_block(user_ca_path, cert_paths):
 
 
 def _include_covers_dropin(cfg_text):
-    """True when sshd_config already Includes the drop-in directory."""
+    """True when sshd_config already Includes the drop-in directory
+    from the GLOBAL section.  Include is legal inside a Match block,
+    and a file read there is match-scoped — HostCertificate would be
+    rejected — so an Include seen after a Match does not count."""
     for line in cfg_text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
+        if re.match(r"(?i)^match\b", line):
+            return False
         m = re.match(r"(?i)^include\s+(.+)$", line)
         if not m:
             continue
@@ -235,8 +250,19 @@ def _install_sshd_config(block):
         return dropin
     # No Include covers the drop-in directory — the block lives inside
     # sshd_config itself between the markers, and any stale drop-in is
-    # removed so it can never shadow the managed block.
-    _write_file(SSHD_CONFIG, stripped + block, 0o600)
+    # removed so it can never shadow the managed block.  Insert at the
+    # END OF THE GLOBAL SECTION (before the first Match line): every
+    # directive below a Match is match-scoped and global-only directives
+    # like HostCertificate/TrustedUserCAKeys are rejected there.
+    out, inserted = [], False
+    for line in stripped.splitlines():
+        if not inserted and re.match(r"(?i)^\s*match\b", line):
+            out.append(block.rstrip("\n"))
+            inserted = True
+        out.append(line)
+    if not inserted:
+        out.append(block.rstrip("\n"))
+    _write_file(SSHD_CONFIG, "\n".join(out) + "\n", 0o600)
     if os.path.isfile(dropin):
         try:
             os.unlink(dropin)
@@ -308,6 +334,8 @@ def apply_reply(cfg, ssh):
             return False
         parsed = _validate_material(ssh)
         if not parsed:
+            sys.stderr.write(
+                "ssh_access: reply material failed validation\n")
             return False
         user_ca, certs, serial = parsed
         if applied_serial(cfg) == serial:
@@ -321,7 +349,8 @@ def apply_reply(cfg, ssh):
                 return _apply_locked(cfg, user_ca, certs, serial)
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
-    except Exception:
+    except Exception as e:
+        sys.stderr.write("ssh_access: apply failed: %s\n" % e)
         return False
 
 

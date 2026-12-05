@@ -51,7 +51,7 @@ def _registry(path):
                 " detected_profile TEXT, physical_profile TEXT,"
                 " profile_mode TEXT, profile_source TEXT,"
                 " profile_previous TEXT, detector_schema TEXT,"
-                " detection_json TEXT,"
+                " detection_json TEXT, agent_bmc_ip TEXT,"
                 " update_channel TEXT, update_policy TEXT)")
     # The real schema: integer PK plus a PARTIAL unique index on active
     # rows only — an upsert keyed on plain ON CONFLICT(alias) does not
@@ -426,6 +426,55 @@ class HeartbeatBindingTests(unittest.TestCase):
         self.assertEqual(row, ("1.2.3", "n-q", "sha256:qcert"))
         self.assertEqual(queued, 1)
 
+    def test_edge_heartbeat_omitted_gated_fields_stay_clean(self):
+        # Regression: agent_bmc_ip / detected_profile / profile_mode /
+        # detector_schema / profile_source / certificate_fingerprint
+        # writes are presence-gated — a beat that omits (or sends '')
+        # never touches the column, so flagging the raw mismatch queued
+        # a drain that could never converge (production: three agents
+        # re-queued every beat on a stored agent_bmc_ip).
+        self._seed_asset("agent-g", fp="sha256:gcert")
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE assets SET agent_bmc_ip='192.0.2.9',"
+                    " os_hostname='n-g', detected_profile='gpu',"
+                    " profile_mode='auto',"
+                    " detector_schema='4', profile_source='agent'"
+                    " WHERE agent_id='agent-g'")
+        con.commit()
+        con.close()
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-g", "hostname": "n-g",
+             "version": "1.3.14", "bmc_ip": "",
+             "detected_profile": "", "profile_mode": "",
+             "detector_schema": None, "profile_source": None},
+            peer_fp="sha256:gcert")
+        self.assertEqual(code, 200)
+        self.assertTrue(env["ok"], env)
+        con = sqlite3.connect(self.db)
+        queued = con.execute(
+            "SELECT COUNT(*) FROM heartbeat_queue").fetchone()[0]
+        row = con.execute(
+            "SELECT agent_bmc_ip, detected_profile FROM assets"
+            " WHERE agent_id='agent-g'").fetchone()
+        con.close()
+        self.assertEqual(queued, 0)
+        self.assertEqual(row, ("192.0.2.9", "gpu"))
+        # A REAL change still flags dirty for the R reconcile.
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-g", "hostname": "n-g",
+             "version": "1.3.14", "bmc_ip": "192.0.2.10"},
+            peer_fp="sha256:gcert")
+        self.assertTrue(env["ok"], env)
+        con = sqlite3.connect(self.db)
+        queued = con.execute(
+            "SELECT COUNT(*) FROM heartbeat_queue").fetchone()[0]
+        stored = con.execute(
+            "SELECT agent_bmc_ip FROM assets"
+            " WHERE agent_id='agent-g'").fetchone()
+        con.close()
+        self.assertEqual(queued, 1)
+        self.assertEqual(stored, ("192.0.2.10",))
+
     def test_edge_heartbeat_advertises_canonical_failover_edge(self):
         self._seed_asset("agent-edgeadv", fp="sha256:edgecert")
         site = os.path.join(self.tmp, "site.yml")
@@ -522,7 +571,8 @@ class HeartbeatBindingTests(unittest.TestCase):
                "user_principals": ["root"],
                "host_principals": [host],
                "host_key_lines": keys if keys is not None
-               else [self._SSH_REQ_KEYS[0]["key"]],
+               else {self._SSH_REQ_KEYS[0]["file"]:
+                     self._SSH_REQ_KEYS[0]["key"]},
                "host_certificates": certs if certs is not None
                else {"ssh_host_ed25519_key.pub":
                      "ssh-ed25519-cert-v01@openssh.com AAAAcert"}}

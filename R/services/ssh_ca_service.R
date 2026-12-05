@@ -135,6 +135,17 @@ cops_ssh_ca_ensure <- function(dir = cops_ssh_ca_dir()) {
   file.rename(tmp, path)
 }
 
+#' Normalize a pubkey/cert line to "<type> <base64>" — ssh-keygen can
+#' leave the source file path as a trailing comment on -cert.pub output
+#' and the agent's certificate validator accepts exactly two fields.
+#' Applied at sign time AND at serve time so records signed before this
+#' normalization still serve clean material under their stored serial.
+.cops_ssh_line_norm <- function(line) {
+  parts <- strsplit(trimws(cops_or_dash(line, "")), "\\s+")[[1L]]
+  if (length(parts) < 2L) return("")
+  paste(parts[1L:2L], collapse = " ")
+}
+
 #' Content-addressed serial over the material the agent applies —
 #' changes exactly when the material does (re-signed cert, rotated CA,
 #' new principal set).
@@ -155,6 +166,25 @@ cops_ssh_ca_ensure <- function(dir = cops_ssh_ca_dir()) {
     nzchar(key) && grepl(
       "^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+|sk-[a-z0-9@.-]+)\\s+AAAA[0-9A-Za-z+/=_-]+(\\s+\\S*)?$",
       key)
+}
+
+#' Record the agent-reported apply outcome onto the stored record —
+#' the apply is silent-by-design on the node, so the beat's
+#' apply_result/apply_error fields are management's only view of a
+#' failure (e.g. sshd -t rollback).  No-op when the beat reports
+#' nothing new.
+.cops_ssh_apply_note <- function(host, ssh_access, dir) {
+  res <- cops_or_dash(ssh_access$apply_result, "")
+  err <- cops_or_dash(ssh_access$apply_error, "")
+  if (!nzchar(res) && !nzchar(err)) return(invisible(FALSE))
+  cur <- .cops_ssh_access_read(host, dir)
+  if (is.null(cur)) return(invisible(FALSE))
+  cur$apply_result <- substr(res, 1L, 64L)
+  cur$apply_error <- substr(err, 1L, 200L)
+  cur$apply_reported_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
+                                  tz = "UTC")
+  .cops_ssh_access_write(host, cur, dir)
+  invisible(TRUE)
 }
 
 #' Host-certificate principals, derived from management-side identity —
@@ -223,6 +253,7 @@ cops_ssh_access_merge <- function(host, ssh_access, asset = NULL,
                 sort(principals)) &&
       identical(sort(unlist(cur$user_principals %||% character(0))),
                 sort(user_principals))) {
+    .cops_ssh_apply_note(host, ssh_access, dir)
     return(list(ok = TRUE, serial = cops_or_dash(cur$serial, ""),
                 material = list(
                   serial = cur$serial,
@@ -250,8 +281,9 @@ cops_ssh_access_merge <- function(host, ssh_access, asset = NULL,
         "-V", "-5m:+52w", kpath))
     cert_path <- sub("\\.pub$", "-cert.pub", kpath)
     if (!identical(res$status, 0L) || !file.exists(cert_path)) next
-    certs[[keyfile]] <- tryCatch(readLines(cert_path, warn = FALSE)[1L],
-                                 error = function(e) NULL)
+    certs[[keyfile]] <- tryCatch(
+      .cops_ssh_line_norm(readLines(cert_path, warn = FALSE)[1L]),
+      error = function(e) NULL)
   }
   certs <- Filter(Negate(is.null), certs)
   if (!length(certs)) {
@@ -272,6 +304,7 @@ cops_ssh_access_merge <- function(host, ssh_access, asset = NULL,
     return(list(ok = FALSE, error_code = "store_failed",
                 message = "could not persist the SSH access record"))
   }
+  .cops_ssh_apply_note(host, ssh_access, dir)
   tryCatch(cops_audit_log("ssh_access_sign", actor = actor, target = host,
                           result = sprintf("%d host cert(s)", length(certs)),
                           email = FALSE), error = function(e) NULL)
@@ -297,7 +330,8 @@ cops_ssh_access_reply <- function(host, applied_serial = "",
   list(serial = serial,
        user_ca = cops_or_dash(rec$user_ca, ""),
        principals = rec$user_principals %||% list("root"),
-       host_certificates = rec$host_certificates %||% list())
+       host_certificates = lapply(rec$host_certificates %||% list(),
+                                  .cops_ssh_line_norm))
 }
 
 #' Managed known_hosts line for the host CA — one @cert-authority entry

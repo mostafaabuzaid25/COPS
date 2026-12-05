@@ -180,6 +180,39 @@ class SshAccessTest(unittest.TestCase):
         self.assertIn("TrustedUserCAKeys", body)
         self.assertFalse(os.path.exists(self._dropin()))
 
+    def test_apply_inserts_block_before_match(self):
+        # A trailing Match section scopes everything below it — global
+        # directives appended at EOF land inside the block and sshd -t
+        # rejects them.  The managed block must end the global section.
+        with open(self.sshd_config, "w") as fh:
+            fh.write("PasswordAuthentication no\n"
+                     "\nMatch Group ops\n"
+                     "    PasswordAuthentication yes\n")
+        self.assertTrue(ssh_access.apply_reply(self.cfg, _material()))
+        with open(self.sshd_config) as fh:
+            body = fh.read()
+        self.assertLess(body.index(ssh_access.MARK_BEGIN),
+                        body.index("Match Group ops"))
+        self.assertIn("TrustedUserCAKeys", body)
+
+    def test_apply_match_scoped_include_uses_marked_block(self):
+        # Include is legal inside a Match block, and a drop-in read
+        # there is match-scoped — HostCertificate is rejected.  An
+        # Include seen only after a Match must NOT count as covering
+        # the drop-in dir; the managed block goes before the Match.
+        with open(self.sshd_config, "w") as fh:
+            fh.write("PasswordAuthentication no\n"
+                     "\nMatch Group ops\n"
+                     "    Include /etc/ssh/sshd_config.d/*.conf\n"
+                     "    PasswordAuthentication yes\n")
+        self.assertTrue(ssh_access.apply_reply(self.cfg, _material()))
+        with open(self.sshd_config) as fh:
+            body = fh.read()
+        self.assertLess(body.index(ssh_access.MARK_BEGIN),
+                        body.index("Match Group ops"))
+        self.assertIn("TrustedUserCAKeys", body)
+        self.assertFalse(os.path.exists(self._dropin()))
+
     def test_apply_same_serial_is_noop(self):
         self.assertTrue(ssh_access.apply_reply(self.cfg, _material()))
         calls = len(self.calls)

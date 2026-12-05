@@ -102,6 +102,11 @@ source(file.path(base, "R", "services", "oob_service.R"))
 # subcommands route through it: the FreeIPMI OOB provider is the only
 # transport — in-band IPMI is purged, there is no agent lane.
 source(file.path(base, "R", "services", "sel_service.R"))
+# Agent-provisioned lanes consumed by cops_agent_heartbeat(): BMC
+# credential store + SSH CA (cert exchange).  Same order as
+# app_sources.R — ssh_ca after bmc_creds.
+source(file.path(base, "R", "services", "bmc_creds_service.R"))
+source(file.path(base, "R", "services", "ssh_ca_service.R"))
 
 # Jobs engine — `agent-update-all` submits the standardized
 # `agent.update_all` parent job here (cops_job_submit); the worker

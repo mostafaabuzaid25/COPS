@@ -160,6 +160,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `required_modules.py` declares `ssh_access.py` startup-required
   (heartbeat imports it at module level).
 
+### Agent 1.3.15 — drop-in Include inside a Match block is not coverage
+
+- **Match-scoped Include fix** (production-verified): `Include` is legal
+  inside a `Match` block, and a drop-in read there is match-scoped —
+  `HostCertificate` rejected by `sshd -t`.  `_include_covers_dropin`
+  counted any `Include` line; now an `Include` seen only after a
+  `Match` does not cover the drop-in dir and the managed block is
+  inserted before the first `Match` instead.
+
+### Agent 1.3.14 — SSH-cert managed block lands inside the global section
+
+- **Match-scoped directive fix** (fleet-verified via 1.3.13
+  `apply_result` reporting): nodes whose `sshd_config` has no drop-in
+  `Include` and ends inside a `Match` block got the managed block
+  appended at EOF — inside the match scope, where `HostCertificate` /
+  `TrustedUserCAKeys` are forbidden.  `sshd -t` rejected the config and
+  the apply rolled back every beat.  `_install_sshd_config` now inserts
+  the marked block immediately before the first `Match` line — the end
+  of the global section — falling back to EOF only when no `Match`
+  exists.
+
+### Agent 1.3.13 — SSH-cert apply observability + cert-line tolerance
+
+- **Apply outcome reporting**: the `ssh_access` heartbeat block now
+  carries `apply_result`/`apply_error` from the node-side state file —
+  the silent-by-design apply (bad config is rolled back, never crashes
+  the beat) had no management-side failure view.  The merge persists the
+  reported outcome onto the node's ssh-ca record
+  (`apply_result`/`apply_error`/`apply_reported_at`), and apply
+  validation/failure also writes to the agent's stderr (service
+  journal).
+- **Cert-line tolerance**: `_CERT_RE` accepts an optional trailing
+  comment — ssh-keygen on some builds leaves the source path as the
+  `-cert.pub` comment field.  Management side now normalizes served and
+  stored cert lines to `<type> <base64>` (`cops_ssh_line_norm` at sign
+  and serve time; cops-api fast path strips on serve) so 1.3.12 agents
+  validate without a required update.
+- **Fast-path record compare fix**: `host_key_lines` is stored as a
+  filename→line object; the edge's reported-vs-stored comparison now
+  reads the values — a key iteration mismatch had queued every beat and
+  withheld signed material.
+- **Missing service sources**: `bin/cops-collect` now sources
+  `bmc_creds_service.R` + `ssh_ca_service.R` — the heartbeat drain's
+  `exists()` guards silently skipped both merges before (BMC account /
+  SSH cert records never landed through the drain path).
+
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 
 - `_stage` compared staged vs vendored binaries by **size** — a rebuild
