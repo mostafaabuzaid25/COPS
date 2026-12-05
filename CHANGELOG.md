@@ -94,6 +94,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Manual/observe templates still park at `pending` for review; the
   dedupe path means re-promoting an existing pending incident
   auto-confirms it once its template flips to automatic.
+- **Zero-human-intervention pipeline**: `cops_uwarn_auto_promote` runs
+  in the workload sweep (`cops_workload_sweep` → cops-refresh →
+  `bin/cops-workload-poll`) on every `→firing` transition — a finding
+  whose mapped template is fully automatic becomes an incident,
+  self-confirms, and mails the user without a single admin click.
+  Bounded by `notifications.max_events_per_cycle`; repeat offenders
+  re-map to the manual repeat-violation template and park `pending`
+  for review — the escalation gate stays intact.  The poll daemon now
+  sources the user-warning stack (`user_store`, `reputation`,
+  `user_identity`, `directory_ldap`, `user_warning_*`,
+  `mail_discovery`, `auth`, `auth_email`) so promotion and the
+  sendmail drain run in the sweep process itself.
 
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 

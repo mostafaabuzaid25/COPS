@@ -3391,3 +3391,25 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   applied, automatic notice logged; manual template still parks pending.
 - Deployed `user_warning_engine.R` + `user_service.R` via tar stream;
   `cops-app` active; `bin/cops-deploy-audit` → IN SYNC.
+
+- Follow-up (same session): zero-touch pipeline — `cops_uwarn_auto_promote`
+  (user_warning_engine.R) runs inside `cops_workload_sweep` on every
+  `→firing` transition: finding whose mapped template is automatic +
+  !require_admin_confirm → incident created → self-confirmed → notice
+  dispatched, no promote click.  Capped by
+  `notifications.max_events_per_cycle` (20 default); repeat offenders
+  re-map to `user_repeat_violation` (manual) and park pending — the
+  escalation gate survives.
+- `bin/cops-workload-poll` now sources the warning stack (user_store,
+  reputation, user_identity, directory_ldap, user_warning_templates,
+  user_warning_engine, mail_discovery, auth, auth_email) so promotion +
+  sendmail drain happen in the sweep process — cops-refresh invokes the
+  poll per tick so no daemon restart is needed; it inherits
+  `COPS_NOTIFICATIONS_CONFIG=/etc/cops-hpc-ops/notifications.yml`.
+- NOTE: `cops-hpc-ops-notify-worker.timer` DOES drain the outbox
+  periodically (`bin/cops-notify process`) — the queue's self-drain is a
+  latency optimization, not the only sender.
+- Tests (test-user-warnings.R): synthetic transitions → firing finding
+  auto-promotes (confirmed/system/deducted/noticed); manual-mapped
+  finding creates no incident row.  test-workload-policy.R unaffected
+  (exists-guarded call).

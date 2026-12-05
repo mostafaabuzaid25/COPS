@@ -43,6 +43,19 @@ source(file.path(base, "R", "notification_email.R"))
 source(file.path(base, "R", "notification_templates.R"))
 source(file.path(base, "R", "notification_delivery.R"))
 source(file.path(base, "R", "notification_engine.R"))
+# User-warning stack: fully-automatic notice templates auto-promote
+# firing findings into self-confirmed incidents and dispatch the mail
+# in the same sweep — no admin clicks.  auth_email/mail_discovery let
+# the queued warning drain through sendmail right here.
+source(file.path(base, "R", "mail_discovery.R"))
+source(file.path(base, "R", "auth.R"))
+source(file.path(base, "R", "auth_email.R"))
+source(file.path(base, "R", "user_store.R"))
+source(file.path(base, "R", "reputation.R"))
+source(file.path(base, "R", "user_identity.R"))
+source(file.path(base, "R", "directory_ldap.R"))
+source(file.path(base, "R", "user_warning_templates.R"))
+source(file.path(base, "R", "user_warning_engine.R"))
 source(file.path(base, "R", "workload_policy.R"))
 source(file.path(base, "R", "services", "workload_service.R"))
 

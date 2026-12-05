@@ -305,6 +305,50 @@ expect_equal(prom_m$data$incident$status, "pending",
              "manual template still parks the incident for review")
 cops_user_warning_template_save("user_cpu_violation",
                                 list(auto_mode = "automatic"), "tester")
+
+# --- zero-touch: firing transition auto-promotes + confirms + sends -----------
+u_g <- mkuser("sweepbot")
+DBI::dbExecute(wcon, paste0(
+  "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
+  "node, user, uid, pid, comm, state, severity, first_seen, last_seen, ",
+  "occurrences, evidence_json, fingerprint, dry_run) ",
+  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,0)"),
+  list("WF-SWEEP", "login_cpu", "cpu", "login1", "sweepbot", 1011, 778,
+       "hpcapp", "firing", "HIGH", "2026-01-01T00:00:00Z",
+       "2026-01-01T01:00:00Z", "{}", "fp-WF-SWEEP"))
+n <- cops_uwarn_auto_promote(list(
+  list(to = "firing", finding_id = "WF-SWEEP"),
+  list(to = "resolved", finding_id = "WF-IGNORED")))
+expect_equal(n, 1L, "auto-promote confirms exactly the firing finding")
+inc_sw <- DBI::dbGetQuery(con2, paste0(
+  "SELECT status, confirmed_by FROM incidents WHERE finding_id = 'WF-SWEEP'"))
+expect_equal(inc_sw$status[1], "confirmed",
+             "sweep-created incident lands confirmed")
+expect_equal(inc_sw$confirmed_by[1], "system",
+             "sweep auto-confirm records system actor")
+expect_equal(cops_credit_balance(u_g$canonical_user_id), 94L,
+             "sweep path still applies the deduction")
+sw_notice <- DBI::dbGetQuery(con2, paste0(
+  "SELECT origin FROM user_notice_log WHERE canonical_user_id = ?"),
+  list(u_g$canonical_user_id))
+expect_equal(sw_notice$origin[1], "automatic",
+             "sweep notice logged as automatic")
+
+# A firing finding whose template is manual creates NO incident at all.
+DBI::dbExecute(wcon, paste0(
+  "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
+  "node, user, uid, pid, comm, state, severity, first_seen, last_seen, ",
+  "occurrences, evidence_json, fingerprint, dry_run) ",
+  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,0)"),
+  list("WF-SWEEP-MAN", "login_cpu", "cpu", "login1", "sweepbot", 1011, 779,
+       "hpcapp", "firing", "WARNING", "2026-01-01T00:00:00Z",
+       "2026-01-01T01:00:00Z", "{}", "fp-WF-SWEEP-MAN"))
+n_man <- cops_uwarn_auto_promote(list(
+  list(to = "firing", finding_id = "WF-SWEEP-MAN")))
+expect_equal(n_man, 0L, "manual-mapped finding never auto-promotes")
+expect_equal(nrow(DBI::dbGetQuery(con2, paste0(
+  "SELECT 1 FROM incidents WHERE finding_id = 'WF-SWEEP-MAN'"))), 0L,
+  "manual-mapped finding leaves no incident row")
 DBI::dbDisconnect(wcon)
 
 # --- overturn restores credit + lifecycle notice ------------------------------

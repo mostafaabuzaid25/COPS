@@ -175,6 +175,17 @@ cops_workload_sweep <- function(cfg = NULL, now = NULL, fetch_fn = NULL,
   }
   ev <- cops_workload_evaluate(cfg, now = now, con_w = con_w,
                                fleet = fleet)
+  # Fully-automatic notice templates promote+confirm+dispatch with zero
+  # human clicks; everything else keeps the manual review path.  The
+  # warning stack is optional at this boundary (the sweep also runs in
+  # slim contexts that never source it).
+  if (exists("cops_uwarn_auto_promote", mode = "function"))
+    tryCatch(cops_uwarn_auto_promote(
+               ev$transitions,
+               max = cfg$notifications$max_events_per_cycle %||% 20L),
+             error = function(e) {
+               message("[COPS][workload] auto-promote failed: ",
+                       conditionMessage(e)); NULL })
   notify <- tryCatch(cops_workload_notify(ev$transitions, cfg),
                      error = function(e) {
                        message("[COPS][workload] notify failed: ",

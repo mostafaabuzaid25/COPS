@@ -616,6 +616,68 @@ cops_uwarn_auto_confirm <- function(incident) {
   updated
 }
 
+#' Zero-human-intervention pipeline: promote freshly-firing findings
+#' into incidents when the mapped notice template is fully automatic —
+#' the incident self-confirms as "system" and the notice dispatches in
+#' the same sweep.  Templates that still want a human (manual/observe
+#' mode, or require_admin_confirm) keep the manual promote+confirm
+#' path.  `max` bounds per-sweep work like the notify cap; overflow
+#' findings simply stay unpromoted.  Per-finding failures are swallowed
+#' — a bad row must never stall the evaluator cycle.
+cops_uwarn_auto_promote <- function(transitions, max = 20L) {
+  if (!exists("cops_uwarn_cfg", mode = "function") ||
+      !isTRUE(cops_uwarn_cfg()$enabled)) return(invisible(0L))
+  fids <- vapply(transitions %||% list(), function(tr)
+    if (identical(tr$to, "firing")) cops_or_dash(tr$finding_id, "") else "",
+    character(1))
+  fids <- fids[nzchar(fids)]
+  if (!length(fids)) return(invisible(0L))
+  con <- tryCatch(cops_workload_db(), error = function(e) NULL)
+  if (is.null(con)) return(invisible(0L))
+  on.exit(try(DBI::dbDisconnect(con), silent = TRUE), add = TRUE)
+  max <- suppressWarnings(as.integer(max))
+  if (!is.finite(max) || max < 1L) max <- 20L
+  n <- 0L
+  for (fid in fids) {
+    if (n >= max) break
+    tryCatch({
+      row <- DBI::dbGetQuery(con,
+        "SELECT * FROM workload_findings WHERE finding_id = ?", list(fid))
+      if (!nrow(row)) next
+      finding <- as.list(row[1, , drop = FALSE])
+      if (isTRUE(as.integer(finding$dry_run) == 1L) ||
+          identical(cops_or_dash(finding$state, ""), "suppressed")) next
+      uname <- cops_or_dash(finding$user, "")
+      if (!nzchar(uname)) next
+      # Pre-check the base (repeat_count=1) mapping — only fully
+      # automatic templates auto-promote.  Repeat offenders re-map to
+      # the manual repeat template inside cops_uwarn_auto_confirm and
+      # the incident parks pending for human review — the escalation
+      # gate stays intact.
+      tpl <- cops_user_warning_template_get(
+        cops_uwarn_template_for_incident(
+          list(severity = finding$severity,
+               policy_type = finding$policy_type, repeat_count = 1L)))
+      if (is.null(tpl) ||
+          !identical(cops_or_dash(tpl$auto_mode, ""), "automatic") ||
+          isTRUE(as.integer(tpl$require_admin_confirm) == 1L)) next
+      user <- cops_user_get(network_id = uname)
+      if (is.null(user) && exists("cops_user_sync", mode = "function")) {
+        sync <- cops_user_sync(uname,
+          asset = list(hostname = cops_or_dash(finding$node, ""),
+                       cluster = ""), actor = "system")
+        if (isTRUE(sync$ok)) user <- cops_user_get(network_id = uname)
+      }
+      if (is.null(user)) next
+      inc <- cops_incident_from_finding(finding, user$canonical_user_id)
+      inc <- cops_uwarn_auto_confirm(inc)
+      if (identical(cops_or_dash(inc$status, ""), "confirmed"))
+        n <- n + 1L
+    }, error = function(e) NULL)
+  }
+  invisible(n)
+}
+
 #' Automatic dispatch after a credit transaction commits (or for
 #' zero-deduction confirmed incidents).  Respects the template's
 #' auto_mode and critical-review requirement.
