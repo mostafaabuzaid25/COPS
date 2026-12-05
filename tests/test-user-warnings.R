@@ -259,6 +259,54 @@ conf_d <- cops_svc_incident_confirm(actor, inc_d$incident_id)
 expect(identical(conf_d$data$dispatch$reason, "requires_admin_review"),
        "critical auto-send held for admin review")
 
+# --- promote bypasses manual confirm when the template is automatic -----------
+# user_cpu_violation is still automatic from the block above: promoting a
+# HIGH/cpu finding must land the incident already confirmed by "system",
+# with the deduction applied and the notice queued — no confirm click.
+wcon <- cops_workload_db(); cops_workload_init_db(wcon)
+u_e <- mkuser("autoprom")
+DBI::dbExecute(wcon, paste0(
+  "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
+  "node, user, uid, pid, comm, state, severity, first_seen, last_seen, ",
+  "occurrences, evidence_json, fingerprint, dry_run) ",
+  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,0)"),
+  list("WF-AUTOPROM", "login_cpu", "cpu", "login1", "autoprom", 1009, 777,
+       "hpcapp", "firing", "HIGH", "2026-01-01T00:00:00Z",
+       "2026-01-01T01:00:00Z", "{}", "fp-WF-AUTOPROM"))
+prom <- cops_svc_incidents_from_finding(actor, "WF-AUTOPROM")
+expect(isTRUE(prom$ok), "promote succeeds")
+expect_equal(prom$data$incident$status, "confirmed",
+             "automatic template self-confirms on promote")
+expect_equal(prom$data$incident$confirmed_by, "system",
+             "auto-confirm records the system actor")
+expect_equal(cops_credit_balance(u_e$canonical_user_id), 94L,
+             "auto-confirm still applies the HIGH deduction")
+ap_notice <- DBI::dbGetQuery(con2, paste0(
+  "SELECT * FROM user_notice_log WHERE canonical_user_id = ? ",
+  "AND incident_id = ?"),
+  list(u_e$canonical_user_id, prom$data$incident$incident_id))
+expect_equal(ap_notice$origin[1], "automatic",
+             "bypassed confirm still queues the automatic notice")
+
+# Manual-mode template keeps the pending gate on the same path.
+cops_user_warning_template_save("user_cpu_violation",
+                                list(auto_mode = "manual"), "tester")
+u_f <- mkuser("manprom")
+DBI::dbExecute(wcon, paste0(
+  "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
+  "node, user, uid, pid, comm, state, severity, first_seen, last_seen, ",
+  "occurrences, evidence_json, fingerprint, dry_run) ",
+  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,0)"),
+  list("WF-MANPROM", "login_cpu", "cpu", "login1", "manprom", 1010, 777,
+       "hpcapp", "firing", "HIGH", "2026-01-01T00:00:00Z",
+       "2026-01-01T01:00:00Z", "{}", "fp-WF-MANPROM"))
+prom_m <- cops_svc_incidents_from_finding(actor, "WF-MANPROM")
+expect_equal(prom_m$data$incident$status, "pending",
+             "manual template still parks the incident for review")
+cops_user_warning_template_save("user_cpu_violation",
+                                list(auto_mode = "automatic"), "tester")
+DBI::dbDisconnect(wcon)
+
 # --- overturn restores credit + lifecycle notice ------------------------------
 ovt <- cops_svc_incident_overturn(actor, inc_a$incident_id,
                                   "evidence was stale")

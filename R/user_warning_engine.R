@@ -570,6 +570,52 @@ cops_uwarn_template_for_incident <- function(incident) {
   cops_or_dash(unname(map[ptype]), "user_first_warning")
 }
 
+#' Bypass the manual review gate when the incident's mapped notice
+#' template is opted into automatic delivery: the incident confirms
+#' itself as "system" (same deduction + atomic transition as a human
+#' confirm) and the notice dispatches in the same action.  Templates
+#' still demanding human eyes — auto_mode manual/observe or
+#' require_admin_confirm — keep the pending gate.  Returns the incident
+#' row (confirmed or unchanged pending).
+cops_uwarn_auto_confirm <- function(incident) {
+  if (is.null(incident) ||
+      !cops_or_dash(incident$status, "") %in% c("pending", "under_review"))
+    return(incident)
+  tpl <- cops_user_warning_template_get(
+    cops_uwarn_template_for_incident(incident))
+  if (is.null(tpl) ||
+      !identical(cops_or_dash(tpl$auto_mode, ""), "automatic") ||
+      isTRUE(as.integer(tpl$require_admin_confirm) == 1L))
+    return(incident)
+  txn <- cops_credit_deduct_incident(incident, actor = "system")
+  if (cops_txn_failed(txn) && !identical(cops_txn_reason(txn), "duplicate"))
+    return(incident)
+  claimed <- cops_user_incident_transition(
+    incident$incident_id, c("pending", "under_review"), "confirmed",
+    list(confirmed_by = "system",
+         confirmed_at = cops_users_now(),
+         impact_class = cops_or_dash(incident$impact_class,
+                                   "policy_breach_only"),
+         credit_txn_id = if (!is.null(txn)) txn$txn_id
+                         else incident$credit_txn_id))
+  if (!isTRUE(claimed)) return(incident)
+  cops_users_init()
+  con <- cops_users_db(); on.exit(DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbExecute(con, paste0(
+    "UPDATE users SET confirmed_violations = confirmed_violations + 1, ",
+    "updated_at = ? WHERE canonical_user_id = ?"),
+    list(cops_users_now(), incident$canonical_user_id))
+  tryCatch(cops_audit_log("reputation.incident.confirm", actor = "system",
+                          target = incident$incident_id,
+                          result = paste0("auto;deduct:",
+                                          if (!is.null(txn)) -txn$points
+                                          else 0)),
+           error = function(e) NULL)
+  updated <- cops_incident_get(incident$incident_id)
+  cops_uwarn_dispatch_incident(updated, txn = txn, actor = "system")
+  updated
+}
+
 #' Automatic dispatch after a credit transaction commits (or for
 #' zero-deduction confirmed incidents).  Respects the template's
 #' auto_mode and critical-review requirement.

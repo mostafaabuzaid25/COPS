@@ -3365,3 +3365,29 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   (backup `backups/users-preldapstrip-20261204.sqlite`); 0 remaining.
 - Deployed `5ba25ef1`/`13bfb5a7`/`59bdbce3` == working tree; tests
   `test-user-registry.R`, `test-user-warnings.R` OK; `cops-app` active.
+
+## 2026-12-05 — Automatic templates bypass incident confirm
+
+- Request: skip the manual incident-confirm step when the mapped
+  violation-mail template is `auto_mode=automatic` — otherwise mail
+  never sends without a second admin click.
+- `cops_uwarn_auto_confirm()` (user_warning_engine.R): pending/under_review
+  incident + mapped template `automatic` + `require_admin_confirm=0` →
+  self-confirm as `system` — same `cops_credit_deduct_incident` +
+  atomic `cops_user_incident_transition` + `confirmed_violations` bump
+  + audit row as a human confirm, then `cops_uwarn_dispatch_incident`.
+  Manual/observe templates still park at `pending`; critical keeps its
+  double gate (manual + require_admin_confirm).
+- Wired at the single creation funnel `cops_svc_incidents_from_finding`
+  (user_service.R) — covers workload-UI promote, `/api/v1` and the
+  internal dispatch.  The dedupe path (`cops_incident_from_finding`
+  returns the existing row) means re-promoting a pending incident
+  auto-confirms it once its template flips to automatic — natural
+  backfill for incidents parked while the template was manual.
+- Prod state: only `user_ai_policy_violation` is automatic; all
+  deduction-bearing violation templates stay manual.
+- Test added (test-user-warnings.R): seeded workload finding → promote
+  → incident already `confirmed`/`confirmed_by=system`, HIGH deduction
+  applied, automatic notice logged; manual template still parks pending.
+- Deployed `user_warning_engine.R` + `user_service.R` via tar stream;
+  `cops-app` active; `bin/cops-deploy-audit` → IN SYNC.

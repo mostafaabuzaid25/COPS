@@ -243,6 +243,11 @@ cops_svc_incidents_from_finding <- function(actor, finding_id) {
     return(cops_error("not_found",
                       "user not in registry; node agent lookup failed"))
   inc <- cops_incident_from_finding(finding, user$canonical_user_id)
+  # Notice templates in automatic mode skip the manual confirm step —
+  # the incident confirms as "system" and dispatches immediately.
+  if (!is.null(inc) && identical(cops_or_dash(inc$status, ""), "pending")) {
+    inc <- tryCatch(cops_uwarn_auto_confirm(inc), error = function(e) inc)
+  }
   cops_ok(incident = inc)
 }
 

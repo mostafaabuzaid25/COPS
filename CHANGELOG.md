@@ -84,6 +84,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   synthesized addresses satisfy `require_verified_recipient` by
   construction without marking the record verified; unsafe localparts
   still fail closed.
+- **Automatic templates bypass incident confirmation**:
+  `cops_svc_incidents_from_finding` now calls
+  `cops_uwarn_auto_confirm` after creating the incident — when the
+  mapped notice template is `automatic` (and not
+  `require_admin_confirm`), the incident self-confirms as `system`
+  (same deduction + atomic transition + `confirmed_violations` bump as
+  a human confirm) and the notice dispatches in the same action.
+  Manual/observe templates still park at `pending` for review; the
+  dedupe path means re-promoting an existing pending incident
+  auto-confirms it once its template flips to automatic.
 
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 
