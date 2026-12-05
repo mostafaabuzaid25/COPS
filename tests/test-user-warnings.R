@@ -306,7 +306,7 @@ expect_equal(prom_m$data$incident$status, "pending",
 cops_user_warning_template_save("user_cpu_violation",
                                 list(auto_mode = "automatic"), "tester")
 
-# --- zero-touch: firing transition auto-promotes + confirms + sends -----------
+# --- zero-touch: firing findings auto-promote + confirm + send ----------------
 u_g <- mkuser("sweepbot")
 DBI::dbExecute(wcon, paste0(
   "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
@@ -316,10 +316,11 @@ DBI::dbExecute(wcon, paste0(
   list("WF-SWEEP", "login_cpu", "cpu", "login1", "sweepbot", 1011, 778,
        "hpcapp", "firing", "HIGH", "2026-01-01T00:00:00Z",
        "2026-01-01T01:00:00Z", "{}", "fp-WF-SWEEP"))
-n <- cops_uwarn_auto_promote(list(
-  list(to = "firing", finding_id = "WF-SWEEP"),
-  list(to = "resolved", finding_id = "WF-IGNORED")))
-expect_equal(n, 1L, "auto-promote confirms exactly the firing finding")
+# The scan covers every live firing finding: WF-SWEEP promotes+confirms,
+# and WF-MANPROM's pending incident (parked above while the template was
+# manual) self-heals — that's the backfill semantic.
+n <- cops_uwarn_auto_promote()
+expect_equal(n, 2L, "auto-promote confirms new + parked firing findings")
 inc_sw <- DBI::dbGetQuery(con2, paste0(
   "SELECT status, confirmed_by FROM incidents WHERE finding_id = 'WF-SWEEP'"))
 expect_equal(inc_sw$status[1], "confirmed",
@@ -343,8 +344,7 @@ DBI::dbExecute(wcon, paste0(
   list("WF-SWEEP-MAN", "login_cpu", "cpu", "login1", "sweepbot", 1011, 779,
        "hpcapp", "firing", "WARNING", "2026-01-01T00:00:00Z",
        "2026-01-01T01:00:00Z", "{}", "fp-WF-SWEEP-MAN"))
-n_man <- cops_uwarn_auto_promote(list(
-  list(to = "firing", finding_id = "WF-SWEEP-MAN")))
+n_man <- cops_uwarn_auto_promote()
 expect_equal(n_man, 0L, "manual-mapped finding never auto-promotes")
 expect_equal(nrow(DBI::dbGetQuery(con2, paste0(
   "SELECT 1 FROM incidents WHERE finding_id = 'WF-SWEEP-MAN'"))), 0L,

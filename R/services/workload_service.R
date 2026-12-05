@@ -181,7 +181,6 @@ cops_workload_sweep <- function(cfg = NULL, now = NULL, fetch_fn = NULL,
   # slim contexts that never source it).
   if (exists("cops_uwarn_auto_promote", mode = "function"))
     tryCatch(cops_uwarn_auto_promote(
-               ev$transitions,
                max = cfg$notifications$max_events_per_cycle %||% 20L),
              error = function(e) {
                message("[COPS][workload] auto-promote failed: ",

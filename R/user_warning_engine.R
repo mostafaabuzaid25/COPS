@@ -612,29 +612,34 @@ cops_uwarn_auto_confirm <- function(incident) {
                                           else 0)),
            error = function(e) NULL)
   updated <- cops_incident_get(incident$incident_id)
-  cops_uwarn_dispatch_incident(updated, txn = txn, actor = "system")
+  updated$uwarn_dispatch <- tryCatch(
+    cops_uwarn_dispatch_incident(updated, txn = txn, actor = "system"),
+    error = function(e) list(ok = FALSE, reason = conditionMessage(e)))
   updated
 }
 
-#' Zero-human-intervention pipeline: promote freshly-firing findings
-#' into incidents when the mapped notice template is fully automatic —
-#' the incident self-confirms as "system" and the notice dispatches in
-#' the same sweep.  Templates that still want a human (manual/observe
-#' mode, or require_admin_confirm) keep the manual promote+confirm
-#' path.  `max` bounds per-sweep work like the notify cap; overflow
-#' findings simply stay unpromoted.  Per-finding failures are swallowed
-#' — a bad row must never stall the evaluator cycle.
-cops_uwarn_auto_promote <- function(transitions, max = 20L) {
+#' Zero-human-intervention pipeline: every sweep scans live `firing`
+#' findings — one whose mapped notice template is fully automatic gets
+#' promoted into an incident, self-confirmed as "system", and the notice
+#' dispatches in the same sweep.  Scanning steady state (not just the
+#' cycle's transitions) keeps the pipeline self-healing: findings that
+#' fired before a template flipped to automatic, or whose earlier
+#' attempt hit a transient lock, are picked up on the next pass.
+#' Templates that still want a human (manual/observe mode, or
+#' require_admin_confirm) keep the manual promote+confirm path.
+#' `max` bounds per-sweep work like the notify cap; a backlog drains
+#' oldest-first across cycles.  Per-finding failures are swallowed —
+#' a bad row must never stall the evaluator cycle.
+cops_uwarn_auto_promote <- function(max = 20L) {
   if (!exists("cops_uwarn_cfg", mode = "function") ||
       !isTRUE(cops_uwarn_cfg()$enabled)) return(invisible(0L))
-  fids <- vapply(transitions %||% list(), function(tr)
-    if (identical(tr$to, "firing")) cops_or_dash(tr$finding_id, "") else "",
-    character(1))
-  fids <- fids[nzchar(fids)]
-  if (!length(fids)) return(invisible(0L))
   con <- tryCatch(cops_workload_db(), error = function(e) NULL)
   if (is.null(con)) return(invisible(0L))
   on.exit(try(DBI::dbDisconnect(con), silent = TRUE), add = TRUE)
+  fids <- tryCatch(DBI::dbGetQuery(con, paste0(
+    "SELECT finding_id FROM workload_findings WHERE state = 'firing' ",
+    "ORDER BY last_seen"))$finding_id, error = function(e) character(0))
+  if (!length(fids)) return(invisible(0L))
   max <- suppressWarnings(as.integer(max))
   if (!is.finite(max) || max < 1L) max <- 20L
   n <- 0L
@@ -670,9 +675,23 @@ cops_uwarn_auto_promote <- function(transitions, max = 20L) {
       }
       if (is.null(user)) next
       inc <- cops_incident_from_finding(finding, user$canonical_user_id)
+      was_open <- cops_or_dash(inc$status, "") %in%
+        c("pending", "under_review")
       inc <- cops_uwarn_auto_confirm(inc)
-      if (identical(cops_or_dash(inc$status, ""), "confirmed"))
+      if (was_open &&
+          identical(cops_or_dash(inc$status, ""), "confirmed")) {
         n <- n + 1L
+        # One retry absorbs transient DB-lock contention (the notify
+        # worker's long write windows) — a swallowed queue failure must
+        # not silently lose the violation mail.
+        if (!isTRUE(inc$uwarn_dispatch$dispatched)) {
+          Sys.sleep(3)
+          inc$uwarn_dispatch <- tryCatch(
+            cops_uwarn_dispatch_incident(inc, actor = "system"),
+            error = function(e) list(ok = FALSE,
+                                     reason = conditionMessage(e)))
+        }
+      }
     }, error = function(e) NULL)
   }
   invisible(n)
