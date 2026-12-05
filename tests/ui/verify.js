@@ -2398,6 +2398,7 @@ async function waitBadge(page, re, timeout) {
     if (await page.locator('#rack_search').count()) {
       await page.fill('#rack_search', host).catch(() => null);
       await page.waitForSelector(`.cops-slot[data-cops-value="${host}"]`, { timeout: 30000 }).catch(() => null);
+      await page.waitForTimeout(1500);  // slot grid re-renders once more post-search
     }
     await page.click(`.cops-slot[data-cops-value="${host}"]`).catch(() => null);
     await page.waitForSelector(
@@ -2614,8 +2615,12 @@ async function waitBadge(page, re, timeout) {
   // ---------- Retire asset confirmation (same drawer, cancel only) ------
   step('RETIRE ASSET uses the shared overlay modal');
   // Retire lives in the header's Manage disclosure menu — open it first.
+  // The drawer re-renders on cache-poll invalidation; wait for the trigger
+  // instead of clicking blind.
+  await page.waitForSelector('.modal details.cops-menu > summary.cops-menu-trigger', { timeout: 15000 }).catch(() => null);
   await page.click('.modal details.cops-menu > summary.cops-menu-trigger')
     .catch(() => null);
+  await page.waitForSelector('#retire_node', { timeout: 8000 }).catch(() => null);
   await page.click('#retire_node').catch(() => null);
   const retModal = await page.waitForSelector('.cops-confirm-modal',
     { timeout: 8000 }).then(() => true).catch(() => false);
