@@ -77,6 +77,13 @@
   authenticates per node.  Legacy `profiles`/`node_credentials`
   profile-id bindings keep resolving until a node reports its
   provisioned account.
+- The only OTHER in-band BMC exception is `vnc_provision` — LOCAL
+  `racadm` (`iDRAC.VNCServer.*`/`cfgVncServer*`, a vendor OS tool, still
+  never network IPMI) enables the BMC's own VNC server with a random
+  per-node password committed via a 0600 `racadm -f` file.  Nodes
+  without a racadm-capable BMC record an honest disabled reason — never
+  fabricated success.  The outcome rides the same `bmc_account` record's
+  `vnc` block into the credential store.
 - OPEN BMC is vendor-neutral browser navigation to a verified BMC
   endpoint; it requires no LANplus credential.  VNC CONSOLE runs a native
   VNC client on the management host against the BMC's real VNC service;
@@ -86,6 +93,13 @@
   fallback.
   The VNC password stays server-side in a per-session 0600 file — it
   never reaches the browser/noVNC.
+- SSH access to enrolled nodes is certificate-based: the COPS SSH CA
+  pair under `site$ssh_ca_dir` signs node host keys (host CA) and
+  management console identities (user CA); the agent applies material
+  only over mTLS-verified replies, validates `sshd -t` before
+  activating, and never restarts sshd.  Without a provisioned CA the
+  interactive console keeps legacy key/known_hosts behavior — an honest
+  degrade, not a new requirement.
 - An offline host with no OOB provider is honestly UNAVAILABLE.
 
 ## Inventory

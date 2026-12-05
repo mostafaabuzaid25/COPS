@@ -129,6 +129,15 @@ no data-view grant receive an empty operational snapshot.
 
 - Use dedicated keys, noninteractive BatchMode, bounded timeouts, validated
   targets, and reviewed host keys.
+- Enrolled nodes prefer **OpenSSH certificates**: the COPS SSH host CA
+  (`site$ssh_ca_dir`, 0600 private keys) signs each node's reported host
+  public keys, and the interactive console verifies them through a managed
+  `@cert-authority` known_hosts entry instead of per-host TOFU.  Management
+  logins authenticate with short-lived user certs the agent trusts via its
+  installed `TrustedUserCAKeys` anchor — the agent applies this material only
+  over mTLS-verified heartbeat replies and validates `sshd -t` before
+  enabling it.  Nodes without a provisioned CA or cert keep the dedicated-key
+  behavior unchanged.
 - The frontend does not initiate SSH to the management host.
 - Tunnel keys should be constrained to their forwarding purpose.
 
