@@ -3413,3 +3413,35 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   auto-promotes (confirmed/system/deducted/noticed); manual-mapped
   finding creates no incident row.  test-workload-policy.R unaffected
   (exists-guarded call).
+
+## Outbox claim-expiry fix (2026-12-05, session tail)
+
+- Symptom: violation mails went FAILED attempt_count=1 with "Delivery
+  outcome unknown after worker claim expired" (12 rows tombstoned); the
+  mails had likely been accepted by sendmail but the outcome write never
+  landed.
+- Root cause: the notify worker holds BEGIN IMMEDIATE across its full
+  287-node evaluation (~35s). Any short write in the drain path —
+  recover_claims tombstone, claim UPDATE, outbox INSERT, finish_attempt
+  UPDATE+INSERT — died at the 15s busy_timeout when it collided. The
+  finish write loss was the harmful one: send already happened, claim
+  then expired, recovery tombstoned a delivered mail as FAILED.
+- Fix: `cops_db_lock_tolerant(fn, timeout_ms)` in utils.R — retries
+  savepoint-atomic/idempotent writes through lock-busy for up to 90s.
+  `cops_db_begin_immediate` now delegates to it. Applied at every write
+  in the mail path: cops_notify_queue (queue INSERT, dedupe-guarded),
+  cops_notify_claim_message (claim UPDATE), cops_notify_recover_claims
+  (tombstone + exhausted UPDATEs), cops_notify_finish_attempt (outcome
+  UPDATE + attempt INSERT). Claim token + savepoints keep every retry
+  idempotent — no duplicate sends, no double attempt records.
+- Live-verified inside CT100: queue→drain under real worker load now
+  records SENT|local_sendmail|ACCEPTED 0 where it previously threw
+  "database is locked" or stranded SENDING→FAILED tombstones.
+- The 12 pre-fix tombstoned rows stay FAILED by design (duplicate-send
+  guard); their real delivery state is unknowable — the tombstone text
+  is the honest record. To resend: manually UPDATE those rows back to
+  PENDING (operator decision, not automated).
+- Remaining known issue: `cops_workload_notify` (admin event feed,
+  separate from user mail) still drops transition events on lock
+  contention — same retry pattern could be applied there if the event
+  feed matters.

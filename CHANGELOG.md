@@ -106,6 +106,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `user_identity`, `directory_ldap`, `user_warning_*`,
   `mail_discovery`, `auth`, `auth_email`) so promotion and the
   sendmail drain run in the sweep process itself.
+- **Delivery outcomes no longer lost to lock contention**: every write
+  in the mail path — `cops_notify_queue` (outbox INSERT),
+  `cops_notify_claim_message`, `cops_notify_recover_claims`, and
+  `cops_notify_finish_attempt` — now retries through lock-busy for up
+  to 90s via `cops_db_lock_tolerant` (utils.R). Previously the notify
+  worker's ~35s `BEGIN IMMEDIATE` evaluation window killed short drain
+  writes at the 15s busy_timeout; a lost finish write left the claimed
+  row `SENDING` until recovery tombstoned a possibly-delivered mail as
+  FAILED ("Delivery outcome unknown after worker claim expired").
+  Claim tokens and savepoints keep every retry idempotent.
 
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 

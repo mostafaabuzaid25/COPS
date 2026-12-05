@@ -156,7 +156,7 @@ cops_notify_recover_claims <- function(con, message_ids = NULL) {
       expires <- as.numeric(started) + 600
     }
     if (is.finite(expires) && expires > as.numeric(Sys.time())) next
-    cops_notify_with_savepoint(con, function() {
+    cops_db_lock_tolerant(function() cops_notify_with_savepoint(con, function() {
       reason <- "Delivery outcome unknown after worker claim expired; inspect the mail transport before resending"
       changed <- DBI::dbExecute(con,
         "UPDATE outbox SET status='FAILED', error_summary=?, next_attempt_at=NULL,
@@ -165,7 +165,7 @@ cops_notify_recover_claims <- function(con, message_ids = NULL) {
         params = list(reason, row$message_id, cops_na_text(row$claim_token), cops_na_text(row$last_attempt_at)))
       if (changed == 1L) cops_notify_record_attempt(row$message_id, "UNKNOWN", error = reason,
         transport = "worker-recovery", con = con)
-    })
+    }), timeout_ms = 90000L)
   }
   # Older workers could leave exhausted RETRY rows permanently hidden from
   # pending selection. Give those rows a truthful terminal state as well.
@@ -173,11 +173,11 @@ cops_notify_recover_claims <- function(con, message_ids = NULL) {
     "SELECT message_id FROM outbox WHERE status IN ('PENDING','RETRY') AND attempt_count>=?",
     params = list(cops_notify_max_attempts()))$message_id
   if (!is.null(message_ids)) exhausted <- intersect(exhausted, message_ids)
-  for (id in exhausted) DBI::dbExecute(con,
+  for (id in exhausted) cops_db_lock_tolerant(function() DBI::dbExecute(con,
     "UPDATE outbox SET status='FAILED', next_attempt_at=NULL,
       error_summary=COALESCE(error_summary, 'Delivery attempt limit reached')
      WHERE message_id=? AND status IN ('PENDING','RETRY') AND attempt_count>=?",
-    params = list(id, cops_notify_max_attempts()))
+    params = list(id, cops_notify_max_attempts())), timeout_ms = 90000L)
   invisible(NULL)
 }
 

@@ -599,7 +599,9 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-  cops_notify_with_savepoint(con, function() {
+  # Savepoint-atomic and dedupe-guarded — a retry while a heavy writer
+  # holds the DB re-runs the same guarded insert safely.
+  cops_db_lock_tolerant(function() cops_notify_with_savepoint(con, function() {
     if (nzchar(dedupe_key)) {
       existing <- DBI::dbGetQuery(con,
         "SELECT message_id FROM outbox WHERE dedupe_key = ? LIMIT 1", params = list(dedupe_key))
@@ -649,7 +651,7 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
         cops_na_text(if (nzchar(dedupe_key)) dedupe_key else NULL), if (status == "PENDING") now else NA_character_,
         cops_na_text(cc_value)))
     msg_id
-  })
+  }), timeout_ms = 90000L)
 }
 
 cops_notify_outbox_pending <- function(limit = 50, con = NULL, message_ids = NULL) {
@@ -800,14 +802,17 @@ cops_notify_claim_message <- function(row, con) {
   timeout <- suppressWarnings(as.numeric(COPS_NOTIFICATION_CFG$delivery$timeout_s)[1])
   if (length(timeout) != 1L || !is.finite(timeout) || timeout <= 0) timeout <- 30
   token <- paste0(sample(c(letters, 0:9), 32, TRUE), collapse = "")
-  claimed <- DBI::dbExecute(con,
+  # The claim is a guarded idempotent UPDATE — retrying while a heavy
+  # writer holds the DB only re-asks the same question.
+  claimed <- cops_db_lock_tolerant(function() DBI::dbExecute(con,
     "UPDATE outbox SET status='SENDING', last_attempt_at=?, attempt_count=attempt_count+1,
       claim_token=?, claim_expires_at=?
      WHERE message_id=? AND status=? AND attempt_count=? AND next_attempt_at IS ?
        AND last_attempt_at IS ?",
     params = list(cops_notify_timestamp(), token, as.numeric(Sys.time()) + max(600, timeout + 60),
       row$message_id, row$status, as.integer(row$attempt_count),
-      cops_na_text(row$next_attempt_at), cops_na_text(row$last_attempt_at)))
+      cops_na_text(row$next_attempt_at), cops_na_text(row$last_attempt_at))),
+    timeout_ms = 90000L)
   if (claimed == 1L) token else NULL
 }
 
@@ -885,14 +890,19 @@ cops_notify_record_attempt <- function(msg_id, status, error = NULL, transport =
 
 # Persist acceptance/failure together with its audit record, only for the
 # worker that still owns the claim. No database transaction spans sendmail.
+# The send already happened when this runs — a brief foreign writer must
+# not strand the outcome (the claim would expire and tombstone a delivered
+# mail as FAILED).  The savepoint makes both writes atomic and the claim
+# token keeps the retry idempotent.
 cops_notify_finish_attempt <- function(msg_id, token, status, error = NULL, transport = NULL,
                                         transport_id = NULL, exit_code = NULL, response = NULL, con) {
-  cops_notify_with_savepoint(con, function() {
-    changed <- cops_notify_update_message(msg_id, status, error, transport, transport_id, con,
-      increment_attempt = FALSE, claim_token = token)
-    if (changed == 1L) cops_notify_record_attempt(msg_id,
-      if (status == "SENT") "ACCEPTED" else if (status == "SUPPRESSED") "SUPPRESSED" else "FAILED",
-      error, transport, exit_code, response, con)
-    changed == 1L
-  })
+  cops_db_lock_tolerant(function()
+    cops_notify_with_savepoint(con, function() {
+      changed <- cops_notify_update_message(msg_id, status, error, transport, transport_id, con,
+        increment_attempt = FALSE, claim_token = token)
+      if (changed == 1L) cops_notify_record_attempt(msg_id,
+        if (status == "SENT") "ACCEPTED" else if (status == "SUPPRESSED") "SUPPRESSED" else "FAILED",
+        error, transport, exit_code, response, con)
+      changed == 1L
+    }), timeout_ms = 90000L)
 }

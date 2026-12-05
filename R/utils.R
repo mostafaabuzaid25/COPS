@@ -352,33 +352,38 @@ cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
   con
 }
 
-#' BEGIN IMMEDIATE with lock-window tolerance.  The connection's
-#' busy_timeout (default 15s) covers short writer overlaps; heavy
-#' writers (the notify worker's multi-pass evaluation transaction) can
-#' hold the writer lock past that window — the BEGIN then surfaces
-#' "database is locked" instead of the write ever starting.  Retrying
-#' the BEGIN is sufficient: under WAL+IMMEDIATE the writer lock, once
-#' acquired, is held until COMMIT, so mid-transaction lock errors
-#' cannot occur.  `timeout_ms` bounds total wait; anything still locked
-#' past it is a genuinely stuck writer and the error re-raises.
-cops_db_begin_immediate <- function(con, timeout_ms = 60000L,
-                                    sleep_s = 0.5) {
+#' Run `fn` with lock-window tolerance.  The connection's busy_timeout
+#' (default 15s) covers short writer overlaps; heavy writers (the
+#' notify worker's multi-pass evaluation transaction) can hold the
+#' writer lock past that window — writes then surface "database is
+#' locked" instead of ever starting.  `fn` must be idempotent under
+#' retry (claim/upsert-guarded or savepoint-atomic writes).  Anything
+#' still locked past `timeout_ms` is a genuinely stuck writer and the
+#' error re-raises.
+cops_db_lock_tolerant <- function(fn, timeout_ms = 60000L,
+                                  sleep_s = 0.5) {
   deadline <- Sys.time() + as.numeric(timeout_ms) / 1000
   repeat {
-    locked <- tryCatch({
-      DBI::dbExecute(con, "BEGIN IMMEDIATE")
-      FALSE
-    }, error = function(e) {
-      msg <- conditionMessage(e)
-      if (grepl("locked|busy", msg, ignore.case = TRUE)) {
-        if (Sys.time() >= deadline) stop(e)
-        return(TRUE)
-      }
+    out <- tryCatch(list(ok = TRUE, value = fn()), error = function(e) {
+      if (grepl("locked|busy", conditionMessage(e), ignore.case = TRUE) &&
+          Sys.time() < deadline)
+        return(list(ok = FALSE))
       stop(e)
     })
-    if (!isTRUE(locked)) return(invisible(TRUE))
+    if (isTRUE(out$ok)) return(out$value)
     Sys.sleep(sleep_s)
   }
+}
+
+#' BEGIN IMMEDIATE with lock-window tolerance — retrying the BEGIN is
+#' sufficient: under WAL+IMMEDIATE the writer lock, once acquired, is
+#' held until COMMIT, so mid-transaction lock errors cannot occur.
+cops_db_begin_immediate <- function(con, timeout_ms = 60000L,
+                                    sleep_s = 0.5) {
+  cops_db_lock_tolerant(
+    function() DBI::dbExecute(con, "BEGIN IMMEDIATE"),
+    timeout_ms = timeout_ms, sleep_s = sleep_s)
+  invisible(TRUE)
 }
 
 #' Secret-key names redacted by cops_redact_secrets() — any map entry whose
