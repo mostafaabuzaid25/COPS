@@ -123,6 +123,13 @@ agent serves OS-native capabilities only and carries no IPMI path.
 - Power-on of a fully powered-off host is available only through the
   explicit OOB power control (interlock still applies; only the
   agent-liveness check is substituted).
+- Agent-provisioned lanes supplement the OOB store: the agent creates
+  its own BMC account in-band (`bmc_provision`), enables the BMC VNC
+  server via local `racadm` (`vnc_provision`), and exchanges SSH
+  certificates over mTLS heartbeats (`ssh_access` ↔
+  `R/services/ssh_ca_service.R`, per-node material under
+  `site$ssh_ca_dir`). Secrets ride the `bmc_account`/`ssh_access`
+  heartbeat blocks — never argv — keyed to the enrolled hostname.
 
 ## Slurm provider boundary
 
