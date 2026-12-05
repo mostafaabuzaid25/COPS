@@ -3346,3 +3346,22 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   5+ prod users currently lack stored emails — all now reachable.
 - Deployed `user_warning_engine.R` `2eb41346`, `notification_config.R`
   `5c8eea72` == working tree; `cops-app` active; audit IN SYNC.
+
+## 2026-12-04 — LDAP provider suffix stripped from user names
+
+- Prod users rows carried `display_name` like `mxy593 LDAP` — a bare
+  provider tag the existing stripper missed (it required `… LDAP User`).
+- `cops_user_strip_placeholder_name` now strips a trailing provider tag
+  with or without `user` ("LDAP", "System", "NSS", "AD"/"ADFS" …);
+  bare-tag records resolve empty → username fallback.
+- Write chokepoint hardened: `cops_user_upsert` strips `display_name`
+  itself — producers that bypass `cops_user_identity_normalize` can no
+  longer persist placeholder names.
+- Latent bug fixed: `cops_uwarn_ldap_fill` called the nonexistent
+  `cops_user_record_upsert` inside tryCatch — LDAP enrichment upserts
+  silently no-oped. Now calls `cops_user_upsert` with `rec$enrich_only`,
+  so directory names/emails actually fill empty fields.
+- Prod cleanup: 10 `<uid> LDAP` rows reset to the uid
+  (backup `backups/users-preldapstrip-20261204.sqlite`); 0 remaining.
+- Deployed `5ba25ef1`/`13bfb5a7`/`59bdbce3` == working tree; tests
+  `test-user-registry.R`, `test-user-warnings.R` OK; `cops-app` active.

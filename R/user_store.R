@@ -268,6 +268,14 @@ cops_user_list <- function(search = NULL, limit = 200) {
 #' Never merges on uid alone — the network id within the realm is the key.
 cops_user_upsert <- function(rec) {
   if (is.null(rec) || !nzchar(cops_or_dash(rec$network_id, ""))) return(NULL)
+  # Placeholder/provider-suffixed GECOS ("mxa1026 LDAP", "… LDAP User")
+  # is boilerplate — never persist it as a person's name.  Strip at the
+  # write chokepoint so producers that bypass the normalizer are covered
+  # too; empty residue falls back to the network id at bind time.
+  if (exists("cops_user_strip_placeholder_name", mode = "function")) {
+    stripped <- cops_user_strip_placeholder_name(rec$display_name)
+    rec$display_name <- if (nzchar(stripped)) stripped else NULL
+  }
   cops_users_init()
   cuid <- cops_canonical_user_id(rec$network_id, rec$realm)
   now <- cops_users_now()

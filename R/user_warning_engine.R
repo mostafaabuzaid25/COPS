@@ -173,8 +173,12 @@ cops_uwarn_ldap_fill <- function(user, node = NULL) {
       })
     if (gap && nzchar(cops_or_dash(rec[[f]], ""))) user[[f]] <- rec[[f]]
   }
-  tryCatch(cops_user_record_upsert(rec, enrich_only = TRUE),
-           error = function(e) NULL)
+  tryCatch({
+    if (exists("cops_user_upsert", mode = "function")) {
+      rec$enrich_only <- TRUE
+      cops_user_upsert(rec)
+    }
+  }, error = function(e) NULL)
   user
 }
 

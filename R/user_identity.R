@@ -113,15 +113,17 @@ cops_user_lookup_local <- function(username) {
 }
 
 #' NSS/SSSD placeholder GECOS — "LDAP User", "mxa1026 LDAP User",
-#' "System User", bare "User" — is boilerplate, never a person's name.
-#' Strip the placeholder tail; empty residue means the record carried no
-#' name at all (callers then fall back to the username).
+#' "mxa1026 LDAP" (provider tag without the User tail), "System User",
+#' bare "User" — is boilerplate, never a person's name.  Strip the
+#' placeholder tail; empty residue means the record carried no name at
+#' all (callers then fall back to the username).
 cops_user_strip_placeholder_name <- function(dn) {
   dn <- trimws(cops_or_dash(dn, ""))
-  dn <- trimws(sub("\\s+((ldap|system|unix|nss|ads?|adfs)\\s+user)s?$",
+  dn <- trimws(sub("\\s+(ldap|system|unix|nss|ads?|adfs)(\\s+users?)?$",
                    "", dn, ignore.case = TRUE, perl = TRUE))
   if (grepl("^((ldap|system|unix|nss|ads?|adfs)\\s+)?users?$", dn,
-            ignore.case = TRUE)) dn <- ""
+            ignore.case = TRUE) ||
+      grepl("^(ldap|system|unix|nss|ads?|adfs)$", dn, ignore.case = TRUE)) dn <- ""
   dn
 }
 
