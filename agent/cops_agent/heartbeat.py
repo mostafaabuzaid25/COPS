@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import bmc_provision, edgeconn
+from . import bmc_provision, edgeconn, ssh_access
 
 REPO_FILE = "/etc/cops-agent/pip-repo.conf"
 
@@ -314,7 +314,18 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         # the record, stores it in the root-only credential store, and the
         # OOB FreeIPMI lane authenticates with the node's own account.
         "bmc_account": bmc_provision.pending_account(cfg),
+        # SSH certificate exchange — host public keys plus the serial of
+        # the material last applied; the mTLS-verified reply carries the
+        # COPS user-CA anchor and signed HostCertificate material.
+        "ssh_access": _ssh_access_request(cfg),
     }
+
+
+def _ssh_access_request(cfg):
+    try:
+        return ssh_access.request(cfg)
+    except Exception:
+        return None
 
 
 _fp_cache = {}
@@ -434,6 +445,16 @@ def post_heartbeat(cfg, identity_fn, health_fn, server=None, pin=True):
         if stored is not None:
             try:
                 bmc_provision.sync_reported(cfg, stored)
+            except Exception:
+                pass
+        # SSH access material — applied only over the mTLS-verified
+        # channel (the apply itself re-checks has_mtls); a marker reply
+        # carrying only ``serial`` is a no-op.
+        ssh = data.get("ssh", reply.get("ssh"))
+        if isinstance(ssh, dict) and (ssh.get("user_ca")
+                                    or ssh.get("host_certificates")):
+            try:
+                ssh_access.apply_reply(cfg, ssh)
             except Exception:
                 pass
     return reply

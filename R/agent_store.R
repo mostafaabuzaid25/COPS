@@ -1230,6 +1230,28 @@ cops_agent_heartbeat <- function(payload) {
     }, error = function(e) "")
   }
 
+  # SSH certificate exchange — the beat's ssh_access request (host
+  # pubkeys + applied_serial) drains through here for CA signing, keyed
+  # by the same enrolled name as the credential store.  The reply
+  # carries full material until the agent's applied_serial converges to
+  # the stored serial, then a bare marker.  Signing failures never
+  # reject the beat.
+  ssh_reply <- NULL
+  if (is.list(payload$ssh_access) && nzchar(bmc_cred_host) &&
+      exists("cops_ssh_access_merge", mode = "function")) {
+    ssh_reply <- tryCatch({
+      mg <- cops_ssh_access_merge(bmc_cred_host, payload$ssh_access,
+                                  asset = asset, payload = payload)
+      if (isTRUE(mg$ok))
+        cops_ssh_access_reply(
+          bmc_cred_host,
+          cops_or_dash(payload$ssh_access$applied_serial, ""))
+    }, error = function(e) {
+      cops_swallow_log("ssh_access merge", e)
+      NULL
+    })
+  }
+
   desired <- NULL
   dv <- cops_registry_str(asset$desired_version %||% NA)
   iv <- cops_registry_str(asset$installed_version %||% "")
@@ -1265,6 +1287,7 @@ cops_agent_heartbeat <- function(payload) {
     desired_state = desired,
     heartbeat_sec = hb,
     bmc_account_stored = bmc_account_stored,
+    ssh = ssh_reply,
     edge = edge_adv))
 }
 

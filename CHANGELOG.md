@@ -117,6 +117,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FAILED ("Delivery outcome unknown after worker claim expired").
   Claim tokens and savepoints keep every retry idempotent.
 
+### Agent 1.3.12 — SSH certificate exchange + in-band BMC VNC provisioning
+
+- **SSH certificate exchange** (`cops_agent/ssh_access.py`): the agent
+  reports its ssh host PUBLIC keys on the mTLS heartbeat and applies the
+  reply's signed material — the COPS SSH *user* CA installs as a
+  `TrustedUserCAKeys` anchor and each host key gets a `HostCertificate`
+  signed by the COPS SSH *host* CA.  sshd config lands via an
+  Include-aware drop-in (`sshd_config.d/60-cops-access.conf`) or a
+  marked managed block in sshd_config, validated with `sshd -t` and
+  rolled back on rejection, then a non-disruptive reload.  Apply is
+  mTLS-gated (`cfg.has_mtls()`): a plaintext enrollment-pending beat can
+  never write sshd configuration, and the content-addressed
+  `applied_serial` makes the exchange send-until-converged.  `ssh-access`
+  CLI subcommand prints the request block for diagnostics.
+  Management side: `R/services/ssh_ca_service.R` mints the two CAs under
+  `ssh_ca_dir` (site key; default `/etc/cops-hpc-ops/ssh-ca`), signs
+  reported host pubkeys for principals derived from the *enrolled* asset
+  identity + reported addresses (never agent-claimed extras), stores a
+  per-node record, and the heartbeat reply carries full material until
+  `applied_serial` converges, then a bare `{serial}` marker.  The
+  cops-api fast path serves stored records inline and only drains to R
+  when signing is actually needed.  `cops_console_start_ssh` prepends
+  `cops_ssh_console_args()` — a signed 30-day console user cert plus a
+  managed `@cert-authority` known_hosts — and falls back to legacy
+  key/known_hosts behavior when no CA is provisioned.
+- **In-band BMC VNC provisioning** (`cops_agent/vnc_provision.py`):
+  after the `cops` IPMI account commits, the agent enables the BMC's own
+  VNC server with a per-node 8-char random password via LOCAL `racadm`
+  (`iDRAC.VNCServer.*` on iDRAC9, `cfgVncServer*` on legacy), the
+  password traveling inside a 0600 `racadm -f` file — never argv.  A
+  node without a VNC-capable provisioning tool records an honest
+  disabled block (`vnc_no_provisioning_tool`) instead of fabricating
+  success.  The outcome merges into the `bmc_account` state record's
+  `vnc` block, re-binds `account_id` over both secrets, and re-arms
+  send-until-acked so the result rides the next heartbeat; the store
+  sanitizes the block onto the node's credential record where
+  `cops_oob_vnc_lookup` resolves it — the VNC console then works
+  agent-provisioned end to end.  `vnc-provision` CLI subcommand +
+  service-start `needs_vnc` gate handle records provisioned before the
+  lane existed.
+- `required_modules.py` declares `ssh_access.py` startup-required
+  (heartbeat imports it at module level).
+
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 
 - `_stage` compared staged vs vendored binaries by **size** — a rebuild

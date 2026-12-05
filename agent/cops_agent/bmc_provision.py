@@ -177,6 +177,19 @@ def provision(cfg):
         return None
 
 
+def _account_id(rec):
+    """Credential-bound ack token: sha256 over the record's secret(s).
+    A record that also carries a provisioned ``vnc.password`` binds it —
+    management echoes the STORED record's account_id in
+    bmc_account_stored, so an ack that races a rotation can never mark a
+    different secret reported.  Bare-password records keep the deployed
+    1.3.6 digest so their acks stay valid."""
+    pw = str(rec.get("password") or "")
+    vpw = str((rec.get("vnc") or {}).get("password") or "")
+    seed = pw + ":" + vpw if vpw else pw
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+
+
 def _provision_locked(cfg):
     if not glob.glob("/dev/ipmi*"):
         return None
@@ -196,8 +209,7 @@ def _provision_locked(cfg):
         # Credential-bound ack token: management echoes the STORED
         # record's account_id in bmc_account_stored, so an ack that races
         # a rotation can never mark a different password as reported.
-        "account_id": hashlib.sha256(password.encode("utf-8"))
-        .hexdigest()[:12],
+        "account_id": _account_id({"password": password}),
         "slot": slot,
         "channel": int(LAN_CHANNEL),
         "provisioned_at": now_iso(),
@@ -210,6 +222,17 @@ def _provision_locked(cfg):
         json.dump(rec, fh)
     os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
     os.replace(tmp, path)
+    # VNC companion lane — runs under the SAME provision lock so the
+    # record merge can never interleave with this write.  Best-effort:
+    # a node without a VNC-capable BMC still reports its account.
+    try:
+        from . import vnc_provision
+        vnc_provision._provision_vnc_locked(cfg)
+        fresh = pending_account(cfg)
+        if fresh is not None:
+            rec = fresh
+    except Exception:
+        pass
     return rec
 
 

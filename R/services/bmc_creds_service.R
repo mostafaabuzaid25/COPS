@@ -214,6 +214,14 @@ cops_bmc_creds_store_agent <- function(hostname, account,
                provisioned_at = as.character(account$provisioned_at %||% ""),
                updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
                                    tz = "UTC"))
+  # Agent-provisioned VNC lane — the account record may carry a `vnc`
+  # block from the in-band racadm provisioning step.  Sanitized the same
+  # way an operator profile's block is; a beat that reports no vnc
+  # preserves the stored block (the agent only drops it on a real
+  # rotation, which arrives as a full record anyway).
+  want$vnc <- .cops_bmc_vnc_sanitize(account$vnc)
+  if (is.null(want$vnc) && is.list(cur) && is.list(cur$vnc))
+    want$vnc <- cur$vnc
   # A legacy profile-id binding being superseded is preserved on the
   # record — the profile catalog stays in the store, so a failed
   # provisioned credential can be re-pointed by hand, and the lookup
@@ -228,20 +236,52 @@ cops_bmc_creds_store_agent <- function(hostname, account,
   if (is.list(cur) && identical(cur$username, want$username) &&
       identical(cur$password, want$password) &&
       identical(cops_or_dash(cur$account_id, ""),
-                cops_or_dash(want$account_id, ""))) return(TRUE)
+                cops_or_dash(want$account_id, "")) &&
+      identical(cur$vnc %||% NULL, want$vnc %||% NULL)) return(TRUE)
   store$node_credentials[[host]] <- want
   ok <- isTRUE(.cops_bmc_creds_write(store, path)$ok)
   if (ok && exists("cops_audit_log", mode = "function")) {
     # The file's own contract: every mutation emits an audit event —
     # deduped re-reports skip this; only real changes are recorded and
     # the secret is never logged.
+    vnc_tag <- if (is.list(want$vnc)) {
+      if (isTRUE(want$vnc$enabled)) "+vnc"
+      else sprintf("+vnc-unprovisioned(%s)",
+                   cops_or_dash(want$vnc$reason, "unknown"))
+    } else ""
     .cops_bmc_creds_audit(
       "agent", "store_agent", host,
-      if (nzchar(cops_or_dash(want$superseded_profile, "")))
+      paste0(if (nzchar(cops_or_dash(want$superseded_profile, "")))
         sprintf("supersedes profile %s", want$superseded_profile)
-      else "provisioned")
+      else "provisioned", vnc_tag))
   }
   ok
+}
+
+#' Sanitize an agent-reported vnc block for the credential record.
+#' Only the allowlisted keys survive; an enabled block without a valid
+#' port AND password is structurally invalid and dropped (the lookup then
+#' reports it absent, never a half-configured secret).
+.cops_bmc_vnc_sanitize <- function(v) {
+  if (!is.list(v)) return(NULL)
+  enabled <- isTRUE(v$enabled)
+  out <- list(enabled = enabled)
+  reason <- as.character(v$reason %||% "")[1L]
+  if (nzchar(cops_or_dash(reason, ""))) {
+    out$reason <- substr(reason, 1L, 80L)
+  }
+  if (!enabled) return(out)
+  port <- suppressWarnings(as.integer(as.character(v$port %||% "")[1L]))
+  pass <- as.character(v$password %||% "")[1L]
+  if (is.na(port) || port < 1L || port > 65535L ||
+      is.na(pass) || !nzchar(pass) || nchar(pass) > 64L) return(NULL)
+  out$port <- port
+  out$password <- pass
+  prov <- as.character(v$provider %||% "")[1L]
+  if (grepl("^[a-z0-9_]{1,32}$", prov)) out$provider <- prov
+  pat <- as.character(v$provisioned_at %||% "")[1L]
+  if (grepl("^[0-9T:.-]{1,32}", pat)) out$provisioned_at <- pat
+  out
 }
 
 #' Documented site default VNC port — the BMC Credentials form pre-fills

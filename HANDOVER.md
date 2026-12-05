@@ -3445,3 +3445,48 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   separate from user mail) still drops transition events on lock
   contention — same retry pattern could be applied there if the event
   feed matters.
+
+## 2026-12-05 — Agent 1.3.12 (uncommitted): SSH cert exchange + in-band VNC lanes
+
+- **Scope**: operator-requested agent rollout items 2+3 (item 1 — agent
+  in-band BMC account + random password — was already complete/verified).
+- **New agent modules**: `agent/cops_agent/ssh_access.py` (host-pubkey
+  report + mTLS-gated apply of user-CA anchor + signed HostCertificates;
+  Include-aware sshd drop-in or marked managed block; `sshd -t` validate
+  + rollback; reload never restart; `ssh_access.json` 0600 state,
+  content-addressed `applied_serial`) and `vnc_provision.py` (local
+  racadm iDRAC9/cfgVncServer VNC enable + random 8-char password via
+  0600 `racadm -f`; honest disabled reasons; merges `vnc` block into the
+  bmc_account state record, re-binds `account_id`, re-arms
+  send-until-acked).
+- **Wiring**: `heartbeat.py` sends `ssh_access` request + applies reply
+  `ssh` block (mTLS re-checked inside apply); `cli.py` `vnc-provision` /
+  `ssh-access` subcommands + service-start `needs_vnc` gate;
+  `bmc_provision.py` calls VNC under the same flock; `required_modules`
+  declares `ssh_access.py` startup-required.
+- **Mgmt side**: `R/services/ssh_ca_service.R` (new) — user/host CAs
+  under `ssh_ca_dir` (site key, default `/etc/cops-hpc-ops/ssh-ca`,
+  env `COPS_SSH_CA_DIR`), host-cert signing for principals from enrolled
+  asset identity + reported addresses only, per-node
+  `nodes/<host>.json` records, `cops_ssh_console_args` (managed
+  `@cert-authority` known_hosts + 30d console cert, honest-degrade empty
+  when no CA).  `R/agent_store.R` heartbeat merge + `ssh` reply;
+  `bin/cops-api` fast path serves stored records inline, drains to R
+  only when signing needed; `R/services/bmc_creds_service.R` sanitizes
+  the `vnc` block onto the credential record (dedup-covered);
+  `oob_service.R` surfaces `provision_reason` on disabled blocks;
+  `zz_console.R` ssh launch prepends console args.
+- **Contracts**: heartbeat `ssh_access` request `{applied_serial,
+  host_keys[{file,type,key}]}`; reply `ssh` = `{serial,user_ca,
+  principals,host_certificates}` or `{serial}` marker.  `bmc_account.vnc`
+  = `{enabled,port,password,provider,provisioned_at}` or
+  `{enabled:false,reason}`.
+- **Tests**: `test_agent_ssh_access.py` (14), `test_agent_vnc_provision.py`
+  (9), `test-ssh-ca.R`, `test-bmc-creds.R` vnc block, `test_cops_api.py`
+  ssh fast-path (7), `test-agent-identity.R` ssh heartbeat block — all
+  green 2026-12-05.
+- **Outstanding**: NOT committed, NOT deployed; no live-node
+  verification performed or required.  `cops_console_start_ssh` CA args
+  only verified via unit-level `cops_ssh_console_args` fixture (no live
+  ssh).  Publish path: `release-publish` builds the 1.3.12 wheel from
+  `packaging/pypi/cops-agent/pyproject.toml`.

@@ -75,6 +75,8 @@ COPS_SITE_DEFAULTS <- list(
   updater_port = 3837L,
   agent_registry = "",
   agent_ca_dir = "/etc/cops-hpc-ops/agent-ca",
+  ssh_ca_dir = "/etc/cops-hpc-ops/ssh-ca",
+  ssh_ca_principals = "root",
   # Separate trust root for the management client identity — agent certs
   # prove node identity, management certs prove operator authority; the
   # two issuers are never interchangeable.
@@ -266,6 +268,8 @@ cops_site_env <- function() {
     agent_registry = Sys.getenv("COPS_AGENT_REGISTRY", ""),
     agent_ca_dir = Sys.getenv("COPS_AGENT_CA_DIR", ""),
     mgmt_ca_dir = Sys.getenv("COPS_MGMT_CA_DIR", ""),
+    ssh_ca_dir = Sys.getenv("COPS_SSH_CA_DIR", ""),
+    ssh_ca_principals = Sys.getenv("COPS_SSH_CA_PRINCIPALS", ""),
     agent_heartbeat_sec = as.integer(Sys.getenv("COPS_AGENT_HEARTBEAT_SEC", "0")),
     agent_telemetry_push = Sys.getenv("COPS_AGENT_TELEMETRY_PUSH", ""),
     admin_center = Sys.getenv("COPS_ADMIN_CENTER", ""),

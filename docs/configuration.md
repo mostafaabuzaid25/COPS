@@ -13,8 +13,9 @@ See [Data Acquisition and Command Execution](data-acquisition.md).
 `R/site.R` (`cops_site()`) is the single source of truth for
 deployment/runtime configuration.  `config/site.yml` is the operator-facing
 file: agent/API transport (`agent_port`, `api_base`, `api_token_file`,
-`exporter_token_file`, `agent_registry`, `agent_ca_dir`,
-`collector_command`), paths (`app_dir`, `cache_dir`, `collection_dir`,
+`exporter_token_file`, `agent_registry`, `agent_ca_dir`, `ssh_ca_dir`,
+`ssh_ca_principals`, `collector_command`), paths (`app_dir`, `cache_dir`,
+`collection_dir`,
 `lib_dir`, `config_dir`, `node_hosts_file`), management edge
 (`mgmt`, `mgmt_edge`, `mgmt_priv_domain`), and the compatibility
 `cluster_prefix_map`.  Implementation code reads `cops_site()$key` or an

@@ -323,6 +323,11 @@ python3 tests/test_edge_concurrency.py           # edge listener burst/stalled-s
 python3 tests/test_edge_progress.py              # native bootstrap-progress journal path (no Rscript spawn)
 python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist + fresh-node setup tests
 python3 tests/test_agent_bmc_detect.py           # BMC-IP detection — cache-only, no in-band IPMI
+python3 tests/test_agent_bmc_provision.py        # in-band BMC account provisioning (0600 commit file, flock, ack)
+python3 tests/test_agent_ssh_access.py           # agent SSH cert exchange (mTLS-gated apply, drop-in/managed block, rollback)
+python3 tests/test_agent_vnc_provision.py        # in-band racadm VNC provisioning (0600 -f file, honest degrade)
+python3 tests/test_cops_api.py                   # cops-api edge security + heartbeat fast path (ssh_access reply/drain)
+Rscript --vanilla tests/test-ssh-ca.R            # SSH CA mint/sign/node-record/reply/console-args contract
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
@@ -836,7 +841,7 @@ journalctl -u cops-hpc-ops-websockify -f
 `R/api/api_server.R`, `R/api/routes_nodes.R`, `R/api/routes_metrics.R`,
 `R/api/routes_slurm.R`, `R/api/routes_bmc.R`, `R/api/routes_console.R`,
 `R/monitoring_integration.R`, `R/network_topo_graph.R`,
-`config/integrations.yml`.
+`R/services/ssh_ca_service.R`, `config/integrations.yml`.
 
 ### Target Agent platform (evolved from cops-exporter)
 

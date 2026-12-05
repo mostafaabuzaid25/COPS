@@ -19,4 +19,8 @@ STARTUP_MODULES = (
     "cops_agent/scheduler.py",
     "cops_agent/netselect.py",
     "cops_agent/heartbeat.py",
+    # heartbeat imports ssh_access at module level — the cert-exchange
+    # lane is startup-required transitively even though its own paths
+    # degrade to no-ops without it.
+    "cops_agent/ssh_access.py",
 )

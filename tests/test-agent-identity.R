@@ -352,6 +352,58 @@ expect(identical(stored$node_credentials$`rhel-prod-a`$password,
                  "attacker-secret"),
        "the invalid report left the stored record untouched")
 
+# --- ssh_access heartbeat delivery ------------------------------------------
+# The agent reports ssh host PUBLIC keys; the R drain signs them under the
+# host CA keyed by the ENROLLED hostname and replies with the material —
+# converging to a {serial} marker once the agent applies it.
+source(file.path(repo, "R", "services", "ssh_ca_service.R"))
+ssh_ca_dir <- file.path(tmp, "ssh-ca")
+# The real cops_site() would resolve the production default
+# (/etc/cops-hpc-ops/ssh-ca) — pin the resolver at the fixture dir so the
+# test never writes CA material outside the repo.
+cops_ssh_ca_dir <- function() ssh_ca_dir
+nkey <- file.path(tmp, "node_host_key")
+invisible(system2("ssh-keygen",
+                  c("-t", "ed25519", "-f", nkey, "-N", "''", "-q")))
+npub <- readLines(paste0(nkey, ".pub"))[1]
+hb_ssh <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a",
+  ssh_access = list(applied_serial = "", host_keys = list(list(
+    file = "ssh_host_ed25519_key.pub", type = "ssh-ed25519",
+    key = npub)))))
+expect(isTRUE(hb_ssh$ok), "heartbeat carrying ssh_access is accepted")
+expect(!is.null(hb_ssh$data$ssh) &&
+       nzchar(hb_ssh$data$ssh$serial %||% ""),
+       "ssh reply carries signed material")
+expect(!is.null(hb_ssh$data$ssh$host_certificates$`ssh_host_ed25519_key.pub`),
+       "reply carries a HostCertificate for the reported key")
+expect(grepl("^ssh-ed25519 ", hb_ssh$data$ssh$user_ca %||% ""),
+       "reply carries the user CA pubkey")
+srec <- jsonlite::fromJSON(
+  file.path(ssh_ca_dir, "nodes", "rhel-prod-a.json"),
+  simplifyVector = FALSE)
+expect(identical(srec$host, "rhel-prod-a") &&
+       identical(srec$serial, hb_ssh$data$ssh$serial),
+       "ssh record is keyed by the enrolled hostname")
+# Converged: reporting the applied serial yields a bare marker.
+hb_cv <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a",
+  ssh_access = list(applied_serial = hb_ssh$data$ssh$serial,
+                    host_keys = list(list(
+                      file = "ssh_host_ed25519_key.pub",
+                      type = "ssh-ed25519", key = npub)))))
+expect(is.null(hb_cv$data$ssh$host_certificates) &&
+       identical(hb_cv$data$ssh$serial, hb_ssh$data$ssh$serial),
+       "converged ssh reply is a bare {serial} marker")
+# A malformed request never signs and never rejects the beat.
+hb_bad <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", hostname = "rhel-prod-a",
+  ssh_access = list(applied_serial = "",
+                    host_keys = list(list(file = "x", type = "y",
+                                          key = "garbage")))))
+expect(isTRUE(hb_bad$ok),
+       "an invalid ssh_access never rejects the heartbeat")
+
 # --- Heartbeat slurm_* precedence ---------------------------------------------
 # Once the controller identity-map owns slurm_* (authoritative), a heartbeat
 # reporting a different os_hostname must not overwrite it and must not spam

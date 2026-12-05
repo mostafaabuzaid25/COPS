@@ -677,6 +677,9 @@ cops_oob_vnc_lookup <- function(node, creds_path = NULL) {
   list(ok = TRUE, enabled = isTRUE(vnc$enabled), port = port,
        password = as.character(vnc$password %||% ""),
        password_configured = nzchar(as.character(vnc$password %||% "")),
+       # Agent-provisioned records carry the in-band outcome reason
+       # (e.g. racadm_missing / bmc_vnc_unsupported) on a disabled block.
+       provision_reason = cops_or_dash(vnc$reason, ""),
        profile = vlabel)
 }
 
@@ -710,8 +713,11 @@ cops_oob_vnc_config <- function(node, ep = NULL,
                password_configured = isTRUE(vnc$password_configured),
                endpoint = ep_label, profile = cops_or_dash(vnc$profile, ""))
   if (!isTRUE(vnc$enabled)) {
+    preason <- cops_or_dash(vnc$provision_reason, "")
     return(c(list(available = FALSE, reason = "vnc_disabled",
-                  note = "VNC is disabled in the bound credential profile"),
+                  note = if (nzchar(preason))
+                    sprintf("VNC not provisioned (%s)", preason)
+                  else "VNC is disabled in the bound credential profile"),
              desc))
   }
   if (is.null(vnc$port)) {

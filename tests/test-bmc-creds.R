@@ -112,6 +112,67 @@ expect(!isTRUE(cops_bmc_creds_store_agent("node341",
     list(username = "cops", password = paste(rep("x", 65), collapse = "")))),
        "oversized password refused at the boundary")
 
+# --- store_agent: VNC lane passthrough --------------------------------------
+# An agent-provisioned vnc block rides the same account record; the store
+# sanitizes it like an operator profile's block and the OOB lookup then
+# resolves the direct record's explicit VNC config.
+acct_v <- modifyList(acct2, list(
+  account_id = "aabbccddee01",
+  vnc = list(enabled = TRUE, port = 5901L, password = "vn3-secret",
+             provider = "idrac9", provisioned_at = "2026-12-05T10:00:00Z",
+             injected = "drop-me")))
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct_v)))
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+vnc <- raw$node_credentials$node340$vnc
+expect(isTRUE(vnc$enabled) && identical(vnc$port, 5901L) &&
+       identical(vnc$password, "vn3-secret") &&
+       identical(vnc$provider, "idrac9") && is.null(vnc$injected),
+       "store sanitizes and keeps the provisioned vnc block")
+# Dedup covers vnc too: identical account+vnc re-report must not rewrite.
+before <- paste(readLines(creds_path, warn = FALSE), collapse = "\n")
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct_v)) &&
+       identical(paste(readLines(creds_path, warn = FALSE),
+                       collapse = "\n"), before),
+       "an identical account+vnc report is a deduped no-op write")
+# A beat without vnc preserves the stored block.
+acct_nv <- modifyList(acct_v, list(vnc = NULL))
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct_nv)))
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(raw$node_credentials$node340$vnc$password, "vn3-secret"),
+       "a vnc-less report preserves the stored vnc block")
+# Honest disabled outcome lands as a disabled block with the reason.
+acct_d <- modifyList(acct_v, list(
+  vnc = list(enabled = FALSE, reason = "vnc_no_provisioning_tool")))
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct_d)))
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(isFALSE(raw$node_credentials$node340$vnc$enabled) &&
+       identical(raw$node_credentials$node340$vnc$reason,
+                 "vnc_no_provisioning_tool"),
+       "a disabled vnc outcome stores the provisioning reason")
+# Malformed enabled blocks are refused wholesale — no half-configured
+# secret ever lands.
+acct_bad <- modifyList(acct_v, list(
+  vnc = list(enabled = TRUE, port = "nope", password = "x")))
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct_bad)))
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(is.null(raw$node_credentials$node340$vnc) ||
+       isFALSE(raw$node_credentials$node340$vnc$enabled),
+       "a malformed enabled vnc block never lands")
+# Restore the working block for downstream lookups.
+expect(isTRUE(cops_bmc_creds_store_agent("node340", acct_v)))
+
+# The provisioned block resolves through the OOB VNC lookup — the same
+# path the console launcher uses.  Source the service with stubs for
+# its few external seams.
+if (exists("cops_oob_vnc_lookup")) {
+  lk <- cops_oob_vnc_lookup("node340")
+  expect(isTRUE(lk$ok) && isTRUE(lk$enabled) &&
+         identical(lk$port, 5901L) &&
+         identical(lk$password, "vn3-secret") &&
+         identical(lk$profile, "agent_provisioned"),
+         "agent-provisioned vnc block resolves via cops_oob_vnc_lookup")
+}
+
 # --- list is write-only -----------------------------------------------------
 lst <- cops_bmc_creds_list(ADMIN)
 expect(isTRUE(lst$ok) && length(lst$data$accounts) == 1L,

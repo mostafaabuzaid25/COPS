@@ -116,6 +116,14 @@ def cmd_serve(args):
         if not has_account(cfg):
             threading.Thread(target=provision, args=(cfg,),
                              daemon=True).start()
+        else:
+            # VNC companion lane — a record provisioned before VNC
+            # support landed gets one in-band attempt (the recorded
+            # result, success or unsupported, stops further retries).
+            from .vnc_provision import needs_vnc, provision_vnc
+            if needs_vnc(cfg):
+                threading.Thread(target=provision_vnc, args=(cfg,),
+                                 daemon=True).start()
     except Exception:
         pass
 
@@ -356,6 +364,18 @@ def main(argv=None):
              "(best-effort; prints the account JSON or null)")
     p.add_argument("--config")
 
+    p = sub.add_parser(
+        "vnc-provision",
+        help="provision the BMC VNC server in-band via racadm "
+             "(best-effort; prints the vnc block or null)")
+    p.add_argument("--config")
+
+    p = sub.add_parser(
+        "ssh-access",
+        help="print the SSH certificate-exchange request block and "
+             "applied state (diagnostic)")
+    p.add_argument("--config")
+
     sub.add_parser("version", help="print version")
 
     sub.add_parser("units", help="(re)write the systemd unit files")
@@ -404,7 +424,25 @@ def main(argv=None):
             # The password must not reach stdout/journal — it travels the
             # mTLS heartbeat only.
             rec = {k: v for k, v in rec.items() if k != "password"}
+            if isinstance(rec.get("vnc"), dict):
+                rec["vnc"] = {k: v for k, v in rec["vnc"].items()
+                              if k != "password"}
         print(json.dumps(rec))
+        return 0
+    if cmd == "vnc-provision":
+        from .vnc_provision import provision_vnc
+        cfg = AgentConfig(path=args.config)
+        vnc = provision_vnc(cfg)
+        if isinstance(vnc, dict):
+            vnc = {k: v for k, v in vnc.items() if k != "password"}
+        print(json.dumps(vnc))
+        return 0
+    if cmd == "ssh-access":
+        from .ssh_access import applied_serial, host_public_keys
+        cfg = AgentConfig(path=args.config)
+        print(json.dumps({
+            "applied_serial": applied_serial(cfg),
+            "host_keys": host_public_keys()}, indent=2, sort_keys=True))
         return 0
     if cmd == "version":
         print("cops-agent %s (api v1, schema %s)" % (__version__,

@@ -500,6 +500,162 @@ class HeartbeatBindingTests(unittest.TestCase):
         con.close()
         self.assertEqual(row, ("cpu", "auto"))
 
+    # -- SSH certificate exchange fast path -------------------------------
+
+    _SSH_REQ_KEYS = [{"file": "ssh_host_ed25519_key.pub",
+                      "type": "ssh-ed25519",
+                      "key": "ssh-ed25519 AAAAfakehostkey"}]
+
+    def _ssh_ca_env(self, stack):
+        ca_dir = os.path.join(self.tmp, "ssh-ca")
+        os.makedirs(os.path.join(ca_dir, "nodes"), exist_ok=True)
+        stack.enter_context(mock.patch.object(
+            cops_api, "SITE_YML", os.path.join(self.tmp, "no-site.yml")))
+        stack.enter_context(mock.patch.dict(
+            os.environ, {"COPS_SSH_CA_DIR": ca_dir}))
+        return ca_dir
+
+    def _write_ssh_record(self, ca_dir, host, serial="s" * 64,
+                          keys=None, certs=None):
+        rec = {"host": host, "serial": serial,
+               "user_ca": "ssh-ed25519 AAAAuserca",
+               "user_principals": ["root"],
+               "host_principals": [host],
+               "host_key_lines": keys if keys is not None
+               else [self._SSH_REQ_KEYS[0]["key"]],
+               "host_certificates": certs if certs is not None
+               else {"ssh_host_ed25519_key.pub":
+                     "ssh-ed25519-cert-v01@openssh.com AAAAcert"}}
+        path = os.path.join(ca_dir, "nodes", host + ".json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        return rec
+
+    def test_ssh_access_reply_drains_without_record(self):
+        with mock.patch.dict(os.environ,
+                             {"COPS_SSH_CA_DIR": self.tmp}), \
+                mock.patch.object(cops_api, "SITE_YML",
+                                  os.path.join(self.tmp, "no-site.yml")):
+            reply, drain = cops_api._ssh_access_reply(
+                {"host_keys": self._SSH_REQ_KEYS}, "n1")
+        self.assertIsNone(reply)
+        self.assertTrue(drain)
+
+    def test_ssh_access_reply_marker_when_converged(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        ca_dir = self._ssh_ca_env(stack)
+        self._write_ssh_record(ca_dir, "n1")
+        reply, drain = cops_api._ssh_access_reply(
+            {"host_keys": self._SSH_REQ_KEYS,
+             "applied_serial": "s" * 64}, "n1")
+        self.assertFalse(drain)
+        self.assertEqual(reply, {"serial": "s" * 64})
+
+    def test_ssh_access_reply_material_when_divergent(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        ca_dir = self._ssh_ca_env(stack)
+        self._write_ssh_record(ca_dir, "n1")
+        reply, drain = cops_api._ssh_access_reply(
+            {"host_keys": self._SSH_REQ_KEYS, "applied_serial": ""}, "n1")
+        self.assertFalse(drain)
+        self.assertEqual(reply["serial"], "s" * 64)
+        self.assertIn("user_ca", reply)
+        self.assertIn("host_certificates", reply)
+
+    def test_ssh_access_reply_drains_on_changed_keys(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        ca_dir = self._ssh_ca_env(stack)
+        self._write_ssh_record(ca_dir, "n1")
+        reply, drain = cops_api._ssh_access_reply(
+            {"host_keys": [{"file": "ssh_host_ed25519_key.pub",
+                            "type": "ssh-ed25519",
+                            "key": "ssh-ed25519 AAAAdifferent"}],
+             "applied_serial": "s" * 64}, "n1")
+        self.assertIsNone(reply)
+        self.assertTrue(drain)
+
+    def test_edge_heartbeat_ssh_drains_when_unrecorded(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self._ssh_ca_env(stack)
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO assets (asset_id, agent_id,"
+                    " certificate_fingerprint, status,"
+                    " os_hostname)"
+                    " VALUES ('node-ssh1','agent-ssh','sha256:sshcert',"
+                    " 'registered','n-ssh')")
+        con.commit(); con.close()
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-ssh", "hostname": "n-ssh",
+             "ssh_access": {"applied_serial": "",
+                            "host_keys": self._SSH_REQ_KEYS}},
+            peer_fp="sha256:sshcert")
+        self.assertTrue(env["ok"], env)
+        self.assertIsNone(env["data"]["ssh"])
+        con = sqlite3.connect(self.db)
+        queued = con.execute(
+            "SELECT COUNT(*) FROM heartbeat_queue").fetchone()[0]
+        con.close()
+        self.assertEqual(queued, 1)
+
+    def test_edge_heartbeat_ssh_serves_material_enrolled_host(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        ca_dir = self._ssh_ca_env(stack)
+        # Record keyed by the enrolled canonical name; payload's
+        # self-reported hostname is different and must not be used.
+        self._write_ssh_record(ca_dir, "n-canonical")
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO assets (asset_id, agent_id,"
+                    " certificate_fingerprint, status,"
+                    " os_hostname)"
+                    " VALUES ('node-ssh2','agent-ssh2','sha256:c2',"
+                    " 'registered','n-canonical')")
+        con.commit(); con.close()
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-ssh2", "hostname": "attacker-alias",
+             "ssh_access": {"applied_serial": "old",
+                            "host_keys": self._SSH_REQ_KEYS}},
+            peer_fp="sha256:c2")
+        self.assertTrue(env["ok"], env)
+        self.assertEqual(env["data"]["ssh"]["serial"], "s" * 64)
+        self.assertIn("host_certificates", env["data"]["ssh"])
+
+    def test_edge_heartbeat_ssh_converged_not_queued(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        ca_dir = self._ssh_ca_env(stack)
+        self._write_ssh_record(ca_dir, "n-cv")
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO assets (asset_id, agent_id,"
+                    " certificate_fingerprint, status,"
+                    " os_hostname)"
+                    " VALUES ('node-cv','agent-cv','sha256:cv',"
+                    " 'registered','n-cv')")
+        con.commit(); con.close()
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-cv", "hostname": "n-cv",
+             "certificate_fingerprint": "sha256:cv",
+             "ssh_access": {"applied_serial": "s" * 64,
+                            "host_keys": self._SSH_REQ_KEYS}},
+            peer_fp="sha256:cv")
+        self.assertTrue(env["ok"], env)
+        self.assertEqual(env["data"]["ssh"], {"serial": "s" * 64})
+        con = sqlite3.connect(self.db)
+        queued = con.execute(
+            "SELECT COUNT(*) FROM heartbeat_queue").fetchone()[0]
+        con.close()
+        self.assertEqual(queued, 0)
+
 
 class TelemetryPushTests(unittest.TestCase):
     """Opt-in POST /api/v1/agents/telemetry — mTLS-bound spool insert.

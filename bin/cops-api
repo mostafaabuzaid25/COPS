@@ -1627,6 +1627,57 @@ def _bmc_cred_recorded(hostname):
         return ""
 
 
+def _ssh_access_record(hostname):
+    """The stored per-node SSH access record written by the R drain's
+    cops_ssh_access_merge — {serial, user_ca, principals,
+    host_certificates, host_key_lines} or None.  Read-only; the fast
+    path never signs (ssh-keygen lives in the R service), it only
+    serves what signing already produced."""
+    if not hostname:
+        return None
+    ca_dir = (_site_conf("ssh_ca_dir", "")
+              or os.environ.get("COPS_SSH_CA_DIR")
+              or "/etc/cops-hpc-ops/ssh-ca")
+    path = os.path.join(ca_dir, "nodes",
+                        str(hostname).lower() + ".json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        return rec if isinstance(rec, dict) else None
+    except Exception:
+        return None
+
+
+def _ssh_access_reply(ssh_req, hostname):
+    """Compute the reply ssh block and whether the beat needs the R
+    drain.  Returns (reply_dict_or_None, needs_drain):
+      - no/missing record or changed host keys  -> drain (R must sign)
+      - stored serial == agent applied_serial   -> {serial} marker
+      - otherwise                               -> stored material
+    Serving stored material directly keeps the signing lane in exactly
+    one place while avoiding a queue on every converged beat."""
+    if not isinstance(ssh_req, dict) or not ssh_req.get("host_keys"):
+        return None, False
+    rec = _ssh_access_record(hostname)
+    if rec is None:
+        return None, True
+    reported = sorted(
+        str(k.get("key") or "") for k in ssh_req["host_keys"]
+        if isinstance(k, dict))
+    stored = sorted(str(k) for k in (rec.get("host_key_lines") or []))
+    if reported != stored:
+        return None, True
+    serial = str(rec.get("serial") or "")
+    if not serial:
+        return None, True
+    if str(ssh_req.get("applied_serial") or "") == serial:
+        return {"serial": serial}, False
+    reply = {k: rec[k] for k in
+             ("serial", "user_ca", "principals", "host_certificates")
+             if rec.get(k) is not None}
+    return reply, False
+
+
 def _edge_heartbeat(payload, peer_fp=""):
     """Hot-path agent heartbeat applied directly to the registry sqlite.
 
@@ -1710,6 +1761,21 @@ def _edge_heartbeat(payload, peer_fp=""):
         # store-side dedup lives in cops_agent_heartbeat /
         # cops_bmc_creds_store_agent, not this fast path.
         if payload.get("bmc_account"):
+            dirty = True
+
+        # SSH certificate exchange: the stored per-node record answers
+        # converged beats directly; only unsigned/changed key sets drain
+        # to R for signing.
+        cred_host = (next(
+            (str(row[k]) for k in ("canonical_hostname", "os_hostname")
+             if row is not None and k in set(row.keys()) and row[k]),
+            hostname) or hostname)
+        # Enrolled rows only: an unenrolled beat may not read a record
+        # keyed by a self-reported hostname — it drains and the R merge
+        # keys/signs under the enrolled canonical name instead.
+        ssh_reply, ssh_needs_drain = _ssh_access_reply(
+            payload.get("ssh_access"), cred_host if row is not None else "")
+        if ssh_needs_drain:
             dirty = True
 
         # routes_json: agent self-reported IPs are IP SANs on its cert — the
@@ -1860,10 +1926,11 @@ def _edge_heartbeat(payload, peer_fp=""):
         # the record (self-healing re-report).  Keyed by the enrolled
         # asset's canonical hostname — never the self-reported field —
         # and guarded for pre-migration registries that lack the column.
-        "bmc_account_stored": _bmc_cred_recorded(
-            next((str(row[k]) for k in ("canonical_hostname", "os_hostname")
-                  if row is not None and k in set(row.keys()) and row[k]),
-                 hostname) or hostname),
+        "bmc_account_stored": _bmc_cred_recorded(cred_host),
+        # Signed SSH access material (user CA + HostCertificates) once
+        # the R drain has produced it, or a {serial} marker when the
+        # agent already applied the stored material.
+        "ssh": ssh_reply,
         # Verified failover metadata: after this CA/mTLS-authenticated beat the
         # agent may canonicalize legacy IP-literal servers onto the durable
         # management name and persist the measured multi-edge candidates.

@@ -344,8 +344,20 @@ cops_console_start_ssh <- function(node, session_id) {
   if (!nzchar(host)) {
     stop("SSH host not known for node ", node)
   }
-  res <- cops_console_start_x_session(session_id, "xterm",
-                                     c("-e", "ssh", host, "-t", "/bin/bash"))
+  # Certificate lane: when the COPS SSH CA is provisioned the console
+  # gets a signed user cert + @cert-authority host verification; without
+  # it the args are empty and the legacy key/known_hosts behavior is
+  # untouched (honest degrade).
+  ssh_args <- character(0)
+  if (exists("cops_ssh_console_args", mode = "function")) {
+    ssh_args <- tryCatch(cops_ssh_console_args(host),
+                         error = function(e) character(0))
+  }
+  if (!length(ssh_args)) ssh_args <- character(0)
+  ssh_args <- ssh_args[nzchar(ssh_args)]
+  res <- cops_console_start_x_session(
+    session_id, "xterm",
+    c("-e", "ssh", ssh_args, host, "-t", "/bin/bash"))
   res$target <- paste0("ssh:", host)
   res
 }
