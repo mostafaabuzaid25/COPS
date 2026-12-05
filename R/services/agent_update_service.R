@@ -85,25 +85,10 @@ cops_agent_update_resolve_version <- function(desired_version,
 #' the `channel` argument is accepted and ignored.  "" when nothing
 #' qualifies.
 cops_agent_update_latest_for_channel <- function(channel = NULL) {
-  pkg_dir <- file.path(
-    Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
-    "pypi", "packages")
-  whl <- basename(Sys.glob(file.path(pkg_dir, "cops_agent-*.whl")))
-  have <- sub("^cops_agent-([^-]+)-.*$", "\\1", whl)
-  rel <- tryCatch({
-    con <- cops_registry_db(); cops_registry_init(con)
-    on.exit(cops_registry_close(con))
-    cops_registry_query(con,
-      paste0("SELECT version FROM releases ",
-             "WHERE channel = 'production' AND state = 'AVAILABLE'"),
-      list())
-  }, error = function(e) data.frame())
-  if (!is.data.frame(rel) || !nrow(rel)) return("")
-  vers <- intersect(as.character(rel$version), have)
-  vers <- vers[grepl("^[0-9]", vers)]
-  if (!length(vers)) return("")
-  vers[order(numeric_version(sub("\\.dev(\\d+)$", ".0.\\1", vers)),
-             decreasing = TRUE)][1]
+  catalog <- tryCatch(cops_agent_release_catalog(),
+                      error = function(e) data.frame())
+  if (!is.data.frame(catalog) || !nrow(catalog)) return("")
+  as.character(catalog$version[1L])
 }
 
 #' Classify a curl transport failure into a stable update error code +
@@ -1832,19 +1817,14 @@ cops_agent_update_job_for <- function(asset_id, version, con = NULL) {
 #' Release target for the adoption view: the newest AVAILABLE registered
 #' release — one channel (production), so at most one row, possibly none.
 cops_agent_rollout_targets <- function(con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  rel <- cops_registry_query(con,
-    "SELECT version FROM releases WHERE state = 'AVAILABLE'")
-  if (!nrow(rel)) return(data.frame(version = character(0),
-                                    channel = character(0),
-                                    stringsAsFactors = FALSE))
-  vers <- as.character(rel$version)
-  top <- vers[order(numeric_version(
-    sub("\\.dev(\\d+)$", ".0.\\1", vers)), decreasing = TRUE)][1]
-  data.frame(version = top, channel = "production",
-             stringsAsFactors = FALSE)
+  catalog <- tryCatch(cops_agent_release_catalog(con),
+                      error = function(e) data.frame())
+  if (!is.data.frame(catalog) || !nrow(catalog)) {
+    return(data.frame(version = character(0), channel = character(0),
+                      stringsAsFactors = FALSE))
+  }
+  data.frame(version = as.character(catalog$version[1L]),
+             channel = "production", stringsAsFactors = FALSE)
 }
 
 #' Release-adoption snapshot for the UI: flat totals for a version.

@@ -212,28 +212,46 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
                      by_reason = lapply(by_reason, as.integer)))
 }
 
-#' Select choices for the Agent Updates release picker: one entry per
-#' published wheel, newest first, labelled "<version> · <state>" from
-#' the releases registry (unregistered wheels are unregistered builds)
-#' — plus a leading "latest" sentinel that resolves to the newest
-#' AVAILABLE production release at dispatch time.
-cops_agent_release_choices <- function() {
+#' Production releases that are both registered AVAILABLE and backed by
+#' an indexed wheel, newest first. This is the shared source for the
+#' picker and the "latest" resolver.
+cops_agent_release_catalog <- function(con = NULL) {
+  empty <- data.frame(version = character(0), channel = character(0),
+                      state = character(0), stringsAsFactors = FALSE)
   pkg_dir <- file.path(
     Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
     "pypi", "packages")
   whl <- basename(Sys.glob(file.path(pkg_dir, "cops_agent-*.whl")))
-  vers <- unique(sub("^cops_agent-([^-]+)-.*$", "\\1", whl))
-  vers <- vers[grepl("^[0-9]", vers)]
-  vers <- vers[order(numeric_version(sub("\\.dev(\\d+)$", ".0.\\1", vers)),
-                     decreasing = TRUE)]
-  rel <- tryCatch(cops_agent_releases(), error = function(e) data.frame())
-  lbl <- vapply(vers, function(v) {
-    if (is.data.frame(rel) && nrow(rel) && v %in% rel$version) {
-      i <- match(v, rel$version)
-      sprintf("%s · %s", v, cops_or_dash(rel$state[i], "AVAILABLE"))
-    } else {
-      sprintf("%s · unregistered", v)
-    }
-  }, character(1))
-  c("Latest release" = "latest", stats::setNames(vers, lbl))
+  wheel_versions <- unique(sub("^cops_agent-([^-]+)-.*$", "\\1", whl))
+  wheel_versions <- wheel_versions[grepl("^[0-9]", wheel_versions)]
+  if (!length(wheel_versions)) return(empty)
+
+  rel <- tryCatch(cops_agent_releases(con), error = function(e) data.frame())
+  required <- c("version", "channel", "state")
+  if (!is.data.frame(rel) || !nrow(rel) ||
+      !all(required %in% names(rel))) return(empty)
+
+  version <- as.character(rel$version)
+  channel <- tolower(trimws(as.character(rel$channel)))
+  state <- toupper(trimws(as.character(rel$state)))
+  approved <- !is.na(version) & nzchar(version) &
+    !is.na(channel) & channel == "production" &
+    !is.na(state) & state == "AVAILABLE" &
+    version %in% wheel_versions
+  versions <- unique(version[approved])
+  if (!length(versions)) return(empty)
+  versions <- versions[order(
+    numeric_version(sub("\\.dev(\\d+)$", ".0.\\1", versions)),
+    decreasing = TRUE)]
+  data.frame(version = versions, channel = "production",
+             state = "AVAILABLE", stringsAsFactors = FALSE)
+}
+
+#' Select release choices that match the production deploy gate, plus
+#' a leading "latest" sentinel that resolves from the same catalog.
+cops_agent_release_choices <- function() {
+  catalog <- cops_agent_release_catalog()
+  versions <- as.character(catalog$version)
+  labels <- sprintf("%s · AVAILABLE", versions)
+  c("Latest release" = "latest", stats::setNames(versions, labels))
 }

@@ -367,9 +367,13 @@ con <- cops_registry_db(); cops_registry_init(con)
 DBI::dbExecute(con, paste0(
   "INSERT OR REPLACE INTO releases ",
   "(version, channel, notes, state, registered_by, registered_at) ",
-  "VALUES (?,?,?,?,?,?)"),
+  "VALUES (?,?,?,?,?,?), (?,?,?,?,?,?), (?,?,?,?,?,?)"),
   params = list("1.2.0", "production", "test", "AVAILABLE", "test",
-                "2026-01-01T00:00:00Z"))
+                "2026-01-01T00:00:00Z",
+                "1.2.1", "production", "retired artifact", "RETIRED", "test",
+                "2026-01-02T00:00:00Z",
+                "1.2.2", "production", "unbuilt release", "AVAILABLE", "test",
+                "2026-01-03T00:00:00Z"))
 cops_registry_close(con)
 
 choices <- cops_agent_release_choices()
@@ -377,12 +381,14 @@ expect(is.character(choices) && unname(choices)[1] == "latest" &&
        identical(names(choices)[1], "Latest release"),
        "release choices must lead with 'Latest release'")
 vers <- unname(choices[choices != "latest"])
-expect(identical(vers, c("1.2.1", "1.2.0", "1.1.9")),
-       "release choices must order newest wheel first")
-expect(grepl("unregistered", names(choices)[2], fixed = TRUE),
-       "unregistered wheels must label as unregistered")
-expect(grepl("1.2.0 · AVAILABLE", names(choices)[3], fixed = TRUE),
-       "registered wheels must label with version and state")
+expect(identical(vers, "1.2.0"),
+       "picker includes only registered AVAILABLE releases with a wheel")
+expect(identical(names(choices)[2], "1.2.0 · AVAILABLE"),
+       "registered release label reflects the deployable state")
+expect(!any(grepl("unregistered|RETIRED|1.2.2", names(choices))),
+       "unregistered, retired, and unbuilt artifacts are not selectable")
+expect(identical(cops_agent_update_latest_for_channel(), "1.2.0"),
+       "latest resolves from the exact release set shown in the picker")
 expect(!any(grepl("channel|development", names(choices),
                   ignore.case = TRUE)),
        "release labels carry no channel text — one channel exists")

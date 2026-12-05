@@ -119,7 +119,8 @@ cops_registry_exec(con,
   "INSERT INTO releases (version, channel, state, registered_at)
    VALUES ('1.2.0','production','AVAILABLE',datetime('now')),
           ('1.2.1','production','AVAILABLE',datetime('now')),
-          ('1.1.9','production','RETIRED',datetime('now'))", list())
+          ('1.1.9','production','RETIRED',datetime('now')),
+          ('1.2.3','production','AVAILABLE',datetime('now'))", list())
 cops_registry_close(con)
 
 # ===========================================================================

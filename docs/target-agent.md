@@ -174,6 +174,11 @@ dispatch. Each request has a unique ID; finished attempts are terminal.
 Completion requires the post-restart service health, exact version and fresh
 heartbeat, not merely an active systemd unit. A new attempt is a new request.
 
+The Updates release picker and `latest` resolver use the same catalog:
+only production releases registered `AVAILABLE` with a matching published
+`cops-agent` wheel are selectable. Unregistered or retired wheels may remain
+in the package index for diagnostics, but are not offered as production targets.
+
 Fleet dispatch accepts full release versions, never development/prerelease builds.
 Failed outcomes are reported with reasons; they are not silently repaired or
 retried. No canary or live-node software-verification stage exists.
