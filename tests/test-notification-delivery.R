@@ -77,6 +77,19 @@ main <- function() {
   stopifnot(row(unrelated)$status == "PENDING")
   cat("OK\n")
 
+  cat("cc stored on queue and passed to transport: ")
+  stopifnot(fails(cops_notify_queue("mxa1026@case.edu", "test_email", "ccbad", "body",
+                                  test_mode = TRUE, cc = "not-an-email", con = con)))
+  cc_id <- cops_notify_queue("mxa1026@case.edu", "test_email", "withcc", "body",
+                             test_mode = TRUE,
+                             cc = c("hpc-admin@case.edu", " MXA1026@case.edu ", "hpc-admin@case.edu"),
+                             con = con)
+  stopifnot(row(cc_id)$cc == "hpc-admin@case.edu")
+  process(cc_id)
+  stopifnot(row(cc_id)$status == "SENT",
+    identical(mails[[length(mails)]]$extra$cc, "hpc-admin@case.edu"))
+  cat("OK\n")
+
   cat("explicit test works while operational mail is paused: ")
   COPS_NOTIFICATION_CFG$enabled <<- FALSE
   paused_test <- queue("paused test")

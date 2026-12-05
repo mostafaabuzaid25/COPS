@@ -120,8 +120,14 @@ cops_email_single_recipient_valid <- function(to) {
 
 cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
                                     attachments = NULL, boundary = NULL,
-                                    message_id = NULL) {
+                                    message_id = NULL, cc = NULL) {
   if (!cops_email_single_recipient_valid(to)) stop("Invalid email recipient")
+  cc <- unique(trimws(unlist(strsplit(as.character(unlist(cc, use.names = FALSE)),
+                                      ",", fixed = TRUE))))
+  cc <- cc[nzchar(cc)]
+  if (length(cc) &&
+      !all(vapply(cc, cops_email_single_recipient_valid, logical(1))))
+    stop("Invalid email cc recipient")
   to <- trimws(as.character(to))
   from <- cops_email_ascii(cops_sanitize_recipient(from))
   subject <- cops_email_ascii(gsub("[\r\n]", "", as.character(subject)))
@@ -138,7 +144,9 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
       !grepl("^<[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+>$", message_id)) stop("Invalid email Message-ID")
   if (!is.null(boundary) && (length(boundary) != 1L || is.na(boundary) ||
       !grepl("^[A-Za-z0-9._-]{1,70}$", boundary))) stop("Invalid MIME boundary")
-  headers <- c(paste0("To: ", to), paste0("From: ", from),
+  headers <- c(paste0("To: ", to),
+               if (length(cc)) paste0("Cc: ", paste(cc, collapse = ", ")),
+               paste0("From: ", from),
                paste0("Subject: ", subject),
                paste0("Date: ", format(Sys.time(), "%a, %d %b %Y %H:%M:%S %z")),
                paste0("Message-ID: ", message_id),
@@ -212,7 +220,7 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
 
 cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_path,
                                             body_html = NULL, attachments = NULL,
-                                            message_id = NULL) {
+                                            message_id = NULL, cc = NULL) {
   if (is.null(sendmail_path) || !nzchar(sendmail_path)) sendmail_path <- "/usr/sbin/sendmail"
 
   # Strip CR/LF from envelope/header values and downgrade to ASCII for legacy
@@ -231,7 +239,7 @@ cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_pa
 
   msg <- cops_email_mime_message(to, from, subject, body, body_html,
                                  attachments = attachments,
-                                 message_id = message_id)
+                                 message_id = message_id, cc = cc)
 
   res <- tryCatch(cops_safe_process_run(sendmail_path,
       c("-f", from_bare, "-t", "-oi"), stdin = msg,
@@ -249,10 +257,11 @@ cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_pa
 }
 
 cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
-                                     body_html = NULL, attachments = NULL) {
+                                     body_html = NULL, attachments = NULL,
+                                     cc = NULL) {
   isTRUE(cops_send_email_sendmail_result(to, from, subject, body, sendmail_path,
                                          body_html = body_html,
-                                         attachments = attachments)$ok)
+                                         attachments = attachments, cc = cc)$ok)
 }
 
 cops_send_temporary_password <- function(username, temporary_password, expiry_min = 30,

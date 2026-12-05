@@ -3257,3 +3257,42 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   `da2ec2d6` — verified live via natural load (no cache-bust).
 - Suites: `test-network-topo-graph.R`, `test-network-switch.R`,
   `test-topo-explorer.R` OK; `node --check` + R `parse()` clean.
+
+## 2026-12-04 — Commission crash fix + full deployment drift audit
+
+- **Commission crash root cause:** `observeEvent(input$commission_run)`
+  calls `cops_inventory_mutate_routed()` — CT100's
+  `R/data_service_client.R` was Nov-5 vintage, missing the entire routed
+  layer (`mutate_routed`, `row_routed`, `live_sync_routed`,
+  `live_dirty_routed`, `maintenance_routed`, `inventory_remove`).
+  Deployed current file (`6d791c97`); two crash-orphaned COMMISSION jobs
+  stuck `running` with NULL leases marked `failed` in
+  `/var/cache/cops-hpc-ops/jobs.sqlite` (in-session jobs aren't
+  lease-reaped).
+- **pct push trap found:** `pct push` runs on the hypervisor and reads
+  **mgm1's own `/opt/COPS`** — a stale non-git staging mirror — NOT the
+  repo on lab4t. Pushes via `ssh cops-mgm1 "pct push 100 …"` deployed
+  mirror-stale bytes while reporting success. Correct transport: tar
+  stream (`tar -czf - -T list | ssh cops-mgm1 "pct exec 100 -- tar -xzf -
+  -C /opt/COPS"`) or rsync the mirror first. Mirror now synced
+  (`rsync -a`); documented in AGENTS.md "Deployment transport".
+- **Full drift audit:** new `bin/cops-deploy-audit` — sha256-compares the
+  complete deployable file set inside CT100 vs working tree; `--sync`
+  streams all DRIFT/MISSING paths in one tar pass. Prod-owned paths
+  (config/, deploy/, data/, backups/, dev/, cops-os/, audit/, binary
+  payloads, caches, test results/fixtures) excluded by design.
+- **Synced to CT100:** 11 stale R files (`admin_shell`, `agent_store`,
+  `api/api_server`, `api/routes_bmc`, `auth_email`, `bmc_creds_ui`,
+  `docs_ui`, `network_switch`, `services/bmc_creds_service`,
+  `services/oob_service`, `setup_wizard`), `bin/cops-api`,
+  `bin/cops-collect`, `bin/cops-deployment-paths` (nobody:nogroup-owned —
+  stage+rename workaround), `bin/cops-tunnel-start`, `bin/cops-ui-verify`,
+  `packaging/iso/{ks.cfg,ks-http.cfg,ks-img-flinger.cfg,img-build.sh}`,
+  12+ docs files (infrastructure/, review/, network-topology-explorer.md,
+  infographics generator), `AGENTS.md`, `bin/cops-deploy-audit`, ~261 test
+  code files. Removed stale `tests/test-ha.R` (HA feature deleted in
+  `3fcd1ddc`; backed up to `drift-sync2-20261204T154500Z`).
+- **Final state:** `bin/cops-deploy-audit` → `IN SYNC` — deployed tree
+  matches working tree across the entire deployable set; `cops-app`
+  active. Backups: `drift-sync-20261204T152744Z`,
+  `drift-sync2-20261204T154500Z` under CT100 `/opt/COPS/backups/`.

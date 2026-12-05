@@ -120,3 +120,5 @@ user_warning_email:
   max_per_user_per_day: 2
   require_verified_recipient: yes
   deduplicate_by_incident: yes
+  # Every queued user warning also Cc:s these addresses (oversight copy).
+  cc_recipients: []

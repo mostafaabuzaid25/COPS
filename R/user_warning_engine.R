@@ -16,6 +16,7 @@ cops_uwarn_defaults <- list(
   max_per_user_per_day = 2L,
   require_verified_recipient = TRUE,
   deduplicate_by_incident = TRUE,
+  cc_recipients = list(),
   base_url_path = "#workloads")
 
 cops_uwarn_cfg <- function() {
@@ -33,6 +34,11 @@ cops_uwarn_cfg <- function() {
   cfg$max_per_user_per_day <- suppressWarnings(
     as.integer(cfg$max_per_user_per_day))
   if (is.na(cfg$max_per_user_per_day)) cfg$max_per_user_per_day <- 2L
+  cfg$cc_recipients <- unique(trimws(as.character(
+    unlist(cfg$cc_recipients, use.names = FALSE))))
+  cfg$cc_recipients <- cfg$cc_recipients[
+    nzchar(cfg$cc_recipients) &
+      vapply(cfg$cc_recipients, cops_email_valid, logical(1))]
   cfg
 }
 
@@ -435,7 +441,8 @@ cops_user_warning_queue <- function(user, template, data,
     cops_notify_queue(
       recipient = data$recipient_email, template = template$template_id,
       subject = rendered$subject, body_text = rendered$text,
-      body_html = rendered$html, dedupe_key = idem),
+      body_html = rendered$html, dedupe_key = idem,
+      cc = cops_uwarn_cfg()$cc_recipients),
     error = function(e) structure(list(), class = "cops_queue_error",
                                   message = conditionMessage(e)))
   if (inherits(msg_id, "cops_queue_error") || is.null(msg_id) ||
@@ -487,6 +494,13 @@ cops_user_warning_queue <- function(user, template, data,
                           result = paste0("queued:", template$template_id),
                           detail = notice_id),
            error = function(e) NULL)
+  # Drain immediately — no periodic outbox timer exists, so a queued warning
+  # could otherwise sit PENDING until an unrelated notification flushes.
+  # A drain failure must never fail the confirm; the message stays queued.
+  if (exists("cops_notify_process_outbox", mode = "function")) {
+    tryCatch(cops_notify_process_outbox(message_ids = as.character(msg_id)),
+             error = function(e) NULL)
+  }
   list(ok = TRUE, notice_id = notice_id, message_id = as.character(msg_id),
        subject = rendered$subject)
 }

@@ -105,7 +105,8 @@ cops_notify_init_db <- function(con = NULL) {
       dedupe_key    TEXT,
       next_attempt_at TEXT,
       claim_token TEXT,
-      claim_expires_at REAL
+      claim_expires_at REAL,
+      cc            TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status)",
     "CREATE INDEX IF NOT EXISTS idx_outbox_event_id ON outbox(event_id)",
@@ -355,6 +356,7 @@ cops_notify_init_db <- function(con = NULL) {
     "ALTER TABLE outbox ADD COLUMN next_attempt_at TEXT",
     "ALTER TABLE outbox ADD COLUMN claim_token TEXT",
     "ALTER TABLE outbox ADD COLUMN claim_expires_at REAL",
+    "ALTER TABLE outbox ADD COLUMN cc TEXT",
     "ALTER TABLE delivery_attempts ADD COLUMN exit_code INTEGER",
     "ALTER TABLE delivery_attempts ADD COLUMN transport_response TEXT",
     "ALTER TABLE notification_rules ADD COLUMN last_evaluated TEXT",
@@ -569,7 +571,8 @@ cops_notify_resolve_event <- function(fingerprint, con = NULL) {
 
 cops_notify_queue <- function(recipient, template, subject, body_text, body_html = NULL,
                              event_id = NULL, test_mode = FALSE,
-                             dedupe_key = NULL, priority = FALSE, con = NULL) {
+                             dedupe_key = NULL, priority = FALSE, con = NULL,
+                             cc = NULL) {
   # Validate before opening SQLite. Never convert malformed multi-address input
   # or control characters into a different recipient by sanitizing first.
   if (length(recipient) != 1L || is.na(recipient) ||
@@ -577,6 +580,12 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
     stop("Invalid notification recipient")
   }
   recipient <- trimws(recipient)
+  cc <- unique(trimws(unlist(strsplit(as.character(unlist(cc, use.names = FALSE)),
+                                      ",", fixed = TRUE))))
+  cc <- cc[nzchar(cc) & tolower(cc) != tolower(recipient)]
+  if (length(cc) && !all(vapply(cc, cops_email_valid, logical(1))))
+    stop("Invalid notification cc recipient")
+  cc_value <- if (length(cc)) paste(cc, collapse = ", ") else NA_character_
   is_test <- cops_notify_is_test(template, test_mode)
   if (is_test && !identical(tolower(recipient), tolower(cops_notify_test_recipient()))) {
     stop("Test notifications may only be sent to ", cops_notify_test_recipient())
@@ -632,10 +641,11 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
     }
     DBI::dbExecute(con,
       "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
-          created_at, status, error_summary, dedupe_key, next_attempt_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          created_at, status, error_summary, dedupe_key, next_attempt_at, cc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       params = list(msg_id, cops_na_text(event_id), template, as.integer(is_test), recipient, subject,
         cops_na_text(body_text), cops_na_text(body_html), now, status, cops_sanitize_error(error_summary),
-        cops_na_text(if (nzchar(dedupe_key)) dedupe_key else NULL), if (status == "PENDING") now else NA_character_))
+        cops_na_text(if (nzchar(dedupe_key)) dedupe_key else NULL), if (status == "PENDING") now else NA_character_,
+        cops_na_text(cc_value)))
     msg_id
   })
 }

@@ -1,0 +1,78 @@
+#!/bin/bash
+# cops-deploy-audit — drift check: deployed /opt/COPS inside CT100 vs this
+# repo working tree.  Run after EVERY deploy; a clean deployment prints
+# "IN SYNC".  Anything else lists the exact paths to reconcile.
+#
+# Usage:  bin/cops-deploy-audit [--sync] [mgm-host] [ct-id]
+#   defaults: cops-mgm1 / 100
+#   --sync   push every DRIFT+MISSING file to the target via tar stream
+#            (pct exec tar -x), then re-audit.  TGT-ONLY paths are
+#            reported but never touched.
+#
+# Exit 0 when in sync, 1 on drift, 2 on usage/transport errors.
+#
+# DEPLOY TRANSPORT — read this before pushing by hand:
+#   This repo lives on the DEV host (lab4t).  `pct push` runs on the
+#   hypervisor (cops-mgm1) and reads ITS /opt/COPS — a stale staging
+#   mirror, NOT this repo.  Never deploy via `ssh cops-mgm1 "pct push
+#   100 /opt/COPS/x ..."`; it pushes the mirror's stale copy.  The only
+#   correct path is streaming repo bytes into the container:
+#     tar -czf - -T list | ssh cops-mgm1 "pct exec 100 -- tar -xzf - -C /opt/COPS"
+#
+# Scope: deployable source files only — R/, www/, bin/, docs/, tests/
+# (code only), agent/, packaging/, app.R, VERSION, root *.md.  Repo-only
+# trees (dev/, cops-os/, audit/, .agent*/, brand kit, caches) and
+# prod-owned paths (config/, data/, state/, backups/, deploy/, binary
+# payloads) are excluded — those legitimately diverge.
+
+set -euo pipefail
+
+SYNC=0
+[ "${1:-}" = "--sync" ] && { SYNC=1; shift; }
+MGM="${1:-cops-mgm1}"
+CT="${2:-100}"
+
+# Single-line find expression (kept identical on both sides).
+FEXPR='-type f \( -name "*.R" -o -name "*.js" -o -name "*.css" -o -name "*.py" -o -name "*.sh" -o -name "*.md" -o -name "*.html" -o -name "app.R" -o -name "VERSION" -o -path "./bin/*" -o -path "./packaging/*" -o -path "./agent/*" \) -not -path "./backups/*" -not -path "./.git/*" -not -path "./data/*" -not -path "./state/*" -not -path "./config/*" -not -path "./deploy/*" -not -path "./tests/ui/results/*" -not -path "./tests/results/*" -not -path "./tests/fixtures/*" -not -path "./packaging/iso/rpms/*" -not -path "./dev/*" -not -path "./cops-os/*" -not -path "./audit/*" -not -path "./.agents/*" -not -path "./.devin/*" -not -path "./.codex/*" -not -path "./.agent/*" -not -path "./.pytest_cache/*" -not -path "./node_modules/*" -not -path "./COPS_Brand_Kit*/*" -not -name "*.pyc" -not -name "*.tar.gz"'
+
+manifest_remote() {
+  ssh "$MGM" "pct exec $CT -- sh -c 'cd /opt/COPS && find . $FEXPR | sort | xargs sha256sum'" 2>/dev/null \
+    | awk '{print $2" "$1}' | sort
+}
+manifest_local() {
+  cd "$(dirname "$0")/.."
+  eval "find . $FEXPR | sort | xargs sha256sum" | awk '{print $2" "$1}' | sort
+}
+
+manifest_remote > /tmp/.cops-dep-$$.txt
+manifest_local  > /tmp/.cops-loc-$$.txt
+
+join /tmp/.cops-dep-$$.txt /tmp/.cops-loc-$$.txt \
+  | awk '$2!=$3{print "DRIFT   ", $1}' > /tmp/.cops-drift-$$.txt
+comm -23 <(cut -d" " -f1 /tmp/.cops-dep-$$.txt) <(cut -d" " -f1 /tmp/.cops-loc-$$.txt) \
+  | awk '{print "TGT-ONLY", $1}' >> /tmp/.cops-drift-$$.txt
+comm -13 <(cut -d" " -f1 /tmp/.cops-dep-$$.txt) <(cut -d" " -f1 /tmp/.cops-loc-$$.txt) \
+  | awk '{print "MISSING ", $1}' >> /tmp/.cops-drift-$$.txt
+
+sort /tmp/.cops-drift-$$.txt
+
+if [ "$SYNC" = "1" ]; then
+  grep -E "^(DRIFT|MISSING)" /tmp/.cops-drift-$$.txt | awk '{print $2}' > /tmp/.cops-push-$$.txt
+  if [ -s /tmp/.cops-push-$$.txt ]; then
+    echo "---"
+    echo "syncing $(wc -l < /tmp/.cops-push-$$.txt) file(s) via tar stream..."
+    cd "$(dirname "$0")/.."
+    tar --files-from=/tmp/.cops-push-$$.txt -czf - 2>/dev/null \
+      | ssh "$MGM" "pct exec $CT -- tar -xzf - -C /opt/COPS --no-same-owner" \
+      && echo "synced — re-run to confirm" || { echo "SYNC FAILED"; exit 2; }
+  fi
+fi
+
+n=$(wc -l < /tmp/.cops-drift-$$.txt)
+if [ "$n" = "0" ]; then
+  echo "IN SYNC — deployed matches repo working tree"; rc=0
+else
+  echo "---"; echo "$n path(s) out of sync"; rc=1
+fi
+rm -f /tmp/.cops-dep-$$.txt /tmp/.cops-loc-$$.txt /tmp/.cops-drift-$$.txt /tmp/.cops-push-$$.txt
+exit $rc

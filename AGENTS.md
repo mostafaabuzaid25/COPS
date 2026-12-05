@@ -643,6 +643,29 @@ fleet rollout — that requires separate approval.
   handlers — selectize `selectInput` changes are jQuery-only
   `trigger('change')` events a native listener never sees.
 
+## Deployment transport + drift audit
+
+The repo working tree lives on the **dev host** (lab4t `/opt/COPS`). CT 100
+`cops-core` runs on the `cops-mgm1` hypervisor. **Two separate `/opt/COPS`
+copies exist on mgm1**: the hypervisor's own staging mirror AND the
+container's deployed tree — neither is this repo.
+
+- **`pct push` reads the hypervisor's filesystem.** `ssh cops-mgm1
+  "pct push 100 /opt/COPS/x /opt/COPS/x"` pushes *mgm1's mirror copy*, not
+  the repo's. Only use it right after syncing the mirror
+  (`rsync -a /opt/COPS/ cops-mgm1:/opt/COPS/` — run before EVERY push).
+- **Direct deploy (preferred):** stream repo bytes into the container —
+  `tar -czf - -T list | ssh cops-mgm1 "pct exec 100 -- tar -xzf - -C /opt/COPS"`.
+- **Audit after every deploy:** `bin/cops-deploy-audit` — compares sha256
+  of the whole deployable set inside CT 100 vs the working tree;
+  `bin/cops-deploy-audit --sync` pushes every DRIFT/MISSING path via the
+  tar stream. Prints `IN SYNC` when deployment is latest. Prod-owned
+  paths (`config/`, `deploy/`, `data/`, `backups/`, binary payloads) are
+  excluded by design.
+- After file changes: `systemctl restart cops-app` inside CT 100
+  (`ssh cops-mgm1 "pct exec 100 -- systemctl restart cops-app"`), then
+  `bin/cops-deploy-audit` must print `IN SYNC`.
+
 ## Services
 
 ```bash

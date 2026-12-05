@@ -65,7 +65,8 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     cooldown_hours = 24,
     max_per_user_per_day = 2,
     require_verified_recipient = TRUE,
-    deduplicate_by_incident = TRUE
+    deduplicate_by_incident = TRUE,
+    cc_recipients = list()
   ),
   # Slurm state-classification policy used by R/notification_slurm.R.
   slurm = list(

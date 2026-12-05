@@ -243,7 +243,8 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL, message_ids = NUL
     # a known SMTP acceptance into an automatic transport retry.
     result <- tryCatch(cops_send_email_sendmail_result(row$recipient, from,
       row$subject, row$body_text, mail$sendmail_path,
-      body_html = cops_or_dash(row$body_html, ""), message_id = transport_id),
+      body_html = cops_or_dash(row$body_html, ""), message_id = transport_id,
+      cc = cops_or_dash(row$cc, "")),
       error = function(e) list(ok = FALSE, exit_code = NA_integer_, response = conditionMessage(e)))
     accepted <- isTRUE(result$ok)
     response <- cops_or_dash(result$response, "")
