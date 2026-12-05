@@ -165,6 +165,8 @@ args <- cops_ssh_console_args("node12.example.com", dir = ca_dir)
 expect(length(args) > 0, "console args must exist once CA is up")
 kh_arg <- args[grepl("UserKnownHostsFile", args)]
 expect(grepl("known_hosts", kh_arg), "managed known_hosts must be set")
+expect(!any(grepl(" ", args)),
+       "no console arg may embed a space (xterm -e re-shells)")
 kh <- file.path(ca_dir, "known_hosts")
 expect(grepl("^@cert-authority \\* ssh-ed25519",
              readLines(kh)[1]),

@@ -1635,17 +1635,47 @@ def _ssh_access_record(hostname):
     serves what signing already produced."""
     if not hostname:
         return None
-    ca_dir = (_site_conf("ssh_ca_dir", "")
-              or os.environ.get("COPS_SSH_CA_DIR")
-              or "/etc/cops-hpc-ops/ssh-ca")
-    path = os.path.join(ca_dir, "nodes",
-                        str(hostname).lower() + ".json")
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(_ssh_record_path(hostname), "r",
+                  encoding="utf-8") as fh:
             rec = json.load(fh)
         return rec if isinstance(rec, dict) else None
     except Exception:
         return None
+
+
+def _ssh_record_path(hostname):
+    ca_dir = (_site_conf("ssh_ca_dir", "")
+              or os.environ.get("COPS_SSH_CA_DIR")
+              or "/etc/cops-hpc-ops/ssh-ca")
+    return os.path.join(ca_dir, "nodes",
+                        str(hostname).lower() + ".json")
+
+
+def _ssh_apply_note(hostname, ssh_req, rec):
+    """Patch the record's apply-outcome fields when a converged beat
+    reports a different result.  Converged beats never drain to R, so
+    without this a node that recovers keeps its last failure (e.g.
+    config_invalid) recorded forever — the apply is silent on the
+    node, these fields are management's only view of it."""
+    res = str(ssh_req.get("apply_result") or "")[:64]
+    err = str(ssh_req.get("apply_error") or "")[:200]
+    if not res and not err:
+        return
+    if (str(rec.get("apply_result") or "") == res
+            and str(rec.get("apply_error") or "") == err):
+        return
+    rec["apply_result"] = res
+    rec["apply_error"] = err
+    rec["apply_reported_at"] = _reg_now()
+    path = _ssh_record_path(hostname)
+    try:
+        tmp = "%s.tmp-%d" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        os.replace(tmp, path)
+    except Exception:
+        pass
 
 
 def _ssh_access_reply(ssh_req, hostname):
@@ -1676,6 +1706,7 @@ def _ssh_access_reply(ssh_req, hostname):
     if not serial:
         return None, True
     if str(ssh_req.get("applied_serial") or "") == serial:
+        _ssh_apply_note(hostname, ssh_req, rec)
         return {"serial": serial}, False
     reply = {k: rec[k] for k in
              ("serial", "user_ca", "principals", "host_certificates")

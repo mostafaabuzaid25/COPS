@@ -404,8 +404,12 @@ cops_ssh_console_args <- function(host = "", dir = cops_ssh_ca_dir()) {
   if (!isTRUE(ca$ok)) return(character(0))
   kh <- cops_ssh_known_hosts(dir)
   if (!nzchar(kh)) return(character(0))
-  home_kh <- path.expand("~/.ssh/known_hosts")
-  args <- c("-o", sprintf("UserKnownHostsFile=%s %s", kh, home_kh))
+  # One path only: the console lane launches through `xterm -e`, which
+  # re-shells its command — a space-separated multi-file value would be
+  # re-split and the second path misread as the hostname.  The managed
+  # file is authoritative on this lane (unknown hosts prompt and are
+  # learned into it).
+  args <- c("-o", sprintf("UserKnownHostsFile=%s", kh))
   cert <- .cops_ssh_console_cert(dir)
   if (nzchar(cert)) {
     args <- c(args,

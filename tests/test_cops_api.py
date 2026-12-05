@@ -616,6 +616,39 @@ class HeartbeatBindingTests(unittest.TestCase):
         self.assertIn("user_ca", reply)
         self.assertIn("host_certificates", reply)
 
+    def test_ssh_access_reply_updates_apply_note_on_converged(self):
+        # Converged beats never drain — the fast path must patch the
+        # record's apply fields or a recovered node keeps its last
+        # failure (e.g. config_invalid) recorded forever.
+        import contextlib
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        ca_dir = self._ssh_ca_env(stack)
+        rec = self._write_ssh_record(ca_dir, "n1")
+        rec["apply_result"] = "config_invalid"
+        rec["apply_error"] = "line 162: HostCertificate not allowed"
+        path = os.path.join(ca_dir, "nodes", "n1.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        reply, drain = cops_api._ssh_access_reply(
+            {"host_keys": self._SSH_REQ_KEYS,
+             "applied_serial": "s" * 64,
+             "apply_result": "applied", "apply_error": ""}, "n1")
+        self.assertFalse(drain)
+        self.assertEqual(reply, {"serial": "s" * 64})
+        with open(path, "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        self.assertEqual(rec["apply_result"], "applied")
+        self.assertEqual(rec["apply_error"], "")
+        self.assertIn("apply_reported_at", rec)
+        # Same report again — no rewrite (mtime unchanged is the
+        # observable signal; just verify it stays a no-op).
+        reply, drain = cops_api._ssh_access_reply(
+            {"host_keys": self._SSH_REQ_KEYS,
+             "applied_serial": "s" * 64,
+             "apply_result": "applied", "apply_error": ""}, "n1")
+        self.assertFalse(drain)
+
     def test_ssh_access_reply_drains_on_changed_keys(self):
         import contextlib
         stack = contextlib.ExitStack()
