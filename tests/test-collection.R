@@ -224,14 +224,14 @@ expect_equal(mapped_servers$bmc_ip, c("192.168.180.84", "192.168.177.194"),
 # the sweep must not starve enrolled/heartbeating servers over a display
 # decision (prod: cops/hpc-ww1/lab*t showed NOT COLLECTED with AGENT OK).
 bound_inventory <- data.frame(
-  hostname = c("cops", "ipkvm-kh10-u14", "ghost1"),
-  profile = c("", "", ""),
-  agent_asset_id = c("node-a1", "node-a2", ""),
-  asset_kind = c("server", "infra", "server"),
+  hostname = c("cops", "ipkvm-kh10-u14", "ghost1", "", "bad/name"),
+  profile = c("", "", "", "", ""),
+  agent_asset_id = c("node-a1", "node-a2", "", "node-empty", "node-invalid"),
+  asset_kind = c("server", "infra", "server", "server", "server"),
   stringsAsFactors = FALSE)
 bound_servers <- cops_inventory_servers(bound_inventory, require_bmc = FALSE)
 expect_equal(bound_servers$hostname, "cops",
-             "agent-bound blank-profile server collected; infra kind + unbound blank excluded")
+             "agent-bound blank-profile server collected; infra, unbound, and invalid-name rows excluded")
 expect_equal(cops_slurm_display_state("IDLE+DYNAMIC_NORM"), "IDLE",
              "dynamic registration metadata must not pollute displayed Slurm state")
 os <- cops_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION_ID="8.10"')

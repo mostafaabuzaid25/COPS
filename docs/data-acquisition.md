@@ -49,6 +49,10 @@ In the default runtime this does **not** imply an SSH connection was used. The T
 
 There is no legacy SSH collection mode: `COPS_USE_HTTP_COLLECTOR` and `COPS_LEGACY_SSH_FALLBACK` are deleted and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. The transport is verified HTTPS only — missing trust material fails closed.
 
+Managed-node sweeps require a valid inventory hostname. Registry-bound rows
+with blank or invalid names remain inventory records but are excluded from
+collection fan-out; they must never become empty progress/cache keys.
+
 ## Node exporter API
 
 `cops-agent` normally listens on the configured agent port (default `3835`);

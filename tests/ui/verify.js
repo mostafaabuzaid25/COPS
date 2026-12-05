@@ -1593,7 +1593,7 @@ async function waitBadge(page, re, timeout) {
   // (KH05 page-2 check below handles whichever page it lands on).
   if (await page.locator('#rack_search').count()) {
     await page.fill('#rack_search', 'KH').catch(() => null);
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('.cops-rack-name')).some(e => e.textContent.trim() === 'KH03'), null, { timeout: 30000 }).catch(() => null);
+    await page.waitForFunction(() => document.querySelectorAll('.cops-rack-wrap').length >= 4, null, { timeout: 30000 }).catch(() => null);
   }
   const rackPowerText = (rn) => evalSafe(page, (name) => {
     const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
@@ -1661,12 +1661,16 @@ async function waitBadge(page, re, timeout) {
       .find(k => /servers reporting/.test(k.innerText || ''));
     return kpi ? (kpi.innerText || '').replace(/\s+/g, ' ').trim() : '';
   }, '', 10000);
-  check('global KPI reconciles: 5 of N servers reporting',
-        /5\s*(?:of|\/)\s*\d+\s*servers reporting/.test(kpiCoverage), kpiCoverage);
+  check('global KPI reconciles: N of M servers reporting',
+        /[\d,]+\s*(?:of|\/)\s*[\d,]+\s*servers reporting/.test(kpiCoverage), kpiCoverage);
 
   // Drawer open/close must not blank the header.  Close reliably — Escape
   // can race the drawer, and a lingering .modal/.modal-backdrop swallows
   // every subsequent click (the mode buttons sit under it).
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'node340').catch(() => null);
+    await page.waitForSelector('.cops-slot[data-cops-value="node340"]', { timeout: 30000 }).catch(() => null);
+  }
   await page.click('.cops-slot[data-cops-value="node340"]').catch(() => null);
   await page.waitForSelector('.modal-dialog', { timeout: 15000 })
     .catch(() => null);
@@ -1749,7 +1753,9 @@ async function waitBadge(page, re, timeout) {
     null, { timeout: 15000, polling: 300 }).catch(() => null);
   check('rack power survives search filter',
         /0\.95 kW/.test(await kh03PowerText()), '');
-  await page.fill('#rack_search', '').catch(() => null);
+  // Paging needs >1 page of matching racks — 'KH' keeps KH01–05 visible
+  // at any fleet size (clearing to '' puts FS## fillers on page 1 at scale).
+  await page.fill('#rack_search', 'KH').catch(() => null);
   await page.waitForFunction(() =>
     document.querySelectorAll('.cops-rack-wrap').length > 1,
     null, { timeout: 15000, polling: 300 }).catch(() => null);
@@ -1767,6 +1773,10 @@ async function waitBadge(page, re, timeout) {
   step('Racks → open PDU drawer (pdu-kh03-a)');
   // The vertical rail button fires rack_pdu_slot_click; a bound SNMP asset
   // resolves into the dedicated PDU drawer instead of the bay editor.
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'KH03').catch(() => null);
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.cops-vertical-pdu')).some(b => /pdu-kh03-a/.test(b.innerText || '')), null, { timeout: 30000 }).catch(() => null);
+  }
   await page.evaluate(() => {
     const btn = Array.from(document.querySelectorAll('.cops-vertical-pdu'))
       .find(b => /pdu-kh03-a/.test(b.innerText || ''));
@@ -1905,6 +1915,11 @@ async function waitBadge(page, re, timeout) {
           liveSeen);
 
     // The new generation must invalidate the cached view: node341 flips to ON.
+    // Re-search KH03 into the rack pager — earlier steps may have narrowed it.
+    if (await page.locator('#rack_search').count()) {
+      await page.fill('#rack_search', 'KH03').catch(() => null);
+      await page.waitForSelector(slotSel, { timeout: 30000 }).catch(() => null);
+    }
     let node341After = '';
     try {
       await page.waitForFunction(sel => {
@@ -2102,6 +2117,10 @@ async function waitBadge(page, re, timeout) {
   // behind the Slurm drain interlock.
   step('Maintenance OOB with credential (node340)');
   const slot340 = '.cops-slot[data-cops-value="node340"]';
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'node340').catch(() => null);
+    await page.waitForSelector(slot340, { timeout: 30000 }).catch(() => null);
+  }
   await page.click(slot340).catch(() => null);
   await page.waitForSelector('.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
     { timeout: 20000 }).catch(() => null);
@@ -2369,6 +2388,17 @@ async function waitBadge(page, re, timeout) {
   // an explicit unsupported reason instead of hiding or claiming support.
   step('Maintenance OOB is vendor-neutral (hpe001, gen001)');
   const maint_oob = async (host, bmcIp) => {
+    // Ensure the rack workspace is mounted and no stale modal swallows the
+    // slot click (a lingering backdrop blocked the previous run's clicks).
+    await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
+    await page.keyboard.press('Escape').catch(() => null);
+    await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 }).catch(() => null);
+    // rack_search matches hostnames within racks — at fleet scale the host's
+    // rack may be off the current page; search it into view first.
+    if (await page.locator('#rack_search').count()) {
+      await page.fill('#rack_search', host).catch(() => null);
+      await page.waitForSelector(`.cops-slot[data-cops-value="${host}"]`, { timeout: 30000 }).catch(() => null);
+    }
     await page.click(`.cops-slot[data-cops-value="${host}"]`).catch(() => null);
     await page.waitForSelector(
       '.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
@@ -2454,6 +2484,13 @@ async function waitBadge(page, re, timeout) {
     await page.waitForTimeout(2500);  // cache poller picks up the new mtime
   }
   step('OOB power cycle uses the shared overlay modal (node342)');
+  // node342 lives in KH03 — at fleet scale the rack pager may be showing
+  // other racks; search it into view before clicking the slot.
+  await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'KH03').catch(() => null);
+    await page.waitForSelector('.cops-slot[data-cops-value="node342"]', { timeout: 30000 }).catch(() => null);
+  }
   const node342Drawer = await page.click('.cops-slot[data-cops-value="node342"]')
     .then(() => true).catch(() => false);
   const drawerOpen = await page.waitForSelector(

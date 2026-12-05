@@ -1581,6 +1581,7 @@ cops_collect_nodes <- function(racks = NULL) {
 
   terminal <- c("completed", "failed", "timeout", "unreachable")
   for (h in targets) {
+    if (!nzchar(h)) next
     rec <- .cops_fetch_progress$nodes[[h]]
     if (is.null(rec) || !(rec$state %in% terminal)) {
       cops_fetch_progress_update(node = h, state = "failed",
@@ -1762,6 +1763,12 @@ cops_inventory_servers <- function(df, require_bmc = TRUE) {
     kind[is.na(kind)] <- ""
     managed <- managed | (bound & !kind %in% c("infra", "rack"))
   }
+  valid_hostname <- if ("hostname" %in% names(df)) {
+    vapply(df$hostname, function(host) !is.null(cops_validate_node(host)),
+           logical(1))
+  } else {
+    rep(FALSE, nrow(df))
+  }
   # The canonical BMC map remains an accepted address source. Requiring the
   # denormalized racks.csv field alone silently removed previously monitored
   # controllers from collection whenever that field was blank or malformed.
@@ -1775,7 +1782,7 @@ cops_inventory_servers <- function(df, require_bmc = TRUE) {
   # require_bmc keeps the historical IPMI/SSH scope.  The HTTP exporter path
   # passes require_bmc = FALSE so managed nodes without a configured BMC are
   # still collected over HTTP instead of being dropped before any probe runs.
-  keep <- managed & (!isTRUE(require_bmc) |
+  keep <- managed & valid_hostname & (!isTRUE(require_bmc) |
                        vapply(bmc, cops_validate_bmc_ipv4, logical(1)))
   df[keep, , drop = FALSE]
 }
