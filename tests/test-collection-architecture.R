@@ -164,34 +164,39 @@ inventory <- data.frame(
   stringsAsFactors = FALSE)
 write.csv(inventory, Sys.getenv("COPS_RACKS"), row.names = FALSE, quote = FALSE)
 
-# (4) An unreachable agent produces explicit failed records — proven offline,
-# with preserved last-known facts — never a silent transport switch.
+# (4) An unreachable agent produces explicit OS failure evidence without
+# rewriting the independent OOB BMC record.
 cops_ensure_collection_dirs()
+oob_before <- list(hostname = "node_off", state = "collected", power = "on",
+                   bmc_ip = "10.0.0.2", bmc_user = "root",
+                   collected_at = cops_timestamp())
+cops_write_json_atomic(oob_before,
+  file.path(COPS_IPMI_DIR, "node_off.json"))
 cops_write_missing_node_records("node_off", reason = "agent_unreachable",
                                 collected_at = cops_timestamp())
 ipmi_rec <- jsonlite::fromJSON(file.path(COPS_IPMI_DIR, "node_off.json"),
                                simplifyVector = FALSE)
 ssh_rec <- jsonlite::fromJSON(file.path(COPS_SSH_DIR, "node_off.json"),
                               simplifyVector = FALSE)
-expect_equal(ipmi_rec$state, "failed", "offline agent -> explicit failed hardware record")
-expect_equal(ipmi_rec$error, "agent_unreachable", "offline reason is recorded")
+expect_equal(ipmi_rec$state, "collected",
+             "offline agent does not mark OOB BMC data failed")
+expect_equal(ipmi_rec$power, "on",
+             "offline agent does not replace current OOB power")
 expect_equal(ssh_rec$state, "failed", "offline agent -> explicit failed OS record")
 
-# (5) Provenance: server hardware comes from the agent record domain only;
-# the merged model labels the OS channel as the agent source.
+# (5) Provenance: BMC power comes from OOB and OS state from the agent.
 src <- source
 cops_merge_collection()
 merged <- jsonlite::fromJSON(file.path(COPS_MERGED_DIR, "all.json"),
                              simplifyVector = FALSE)
-expect_equal(merged$nodes$node_off$modes$power_state$source, "agent",
-             "power-state provenance is the agent, not a management transport")
-expect(!identical(merged$nodes$node_off$health$state, "HEALTHY"),
-       "an offline agent never reports HEALTHY")
+expect_equal(merged$nodes$node_off$modes$power_state$source, "ipmi",
+             "BMC power provenance names the OOB IPMI domain")
+expect_equal(merged$nodes$node_off$health$state, "AGENT UNAVAILABLE",
+             "OOB power-on plus offline agent reports agent unavailability")
 
-# (6) In-band parsing still works — the parser serves the agent's local
-# ipmitool output inside the payload.
+# (6) OOB SDR parsing still supplies a server power reading.
 expect_equal(cops_parse_ipmi_server_power("Pwr Consumption | 4312 Watts | ok"), 4312,
-             "in-band chassis power parser still works on agent payloads")
+             "OOB SDR power parser still works on hardware records")
 expect(is.na(cops_parse_ipmi_server_power("Pwr Consumption | 0 Watts | ok")),
        "bogus 0 W is rejected so DCMI fallback can win")
 

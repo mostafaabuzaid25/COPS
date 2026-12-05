@@ -76,8 +76,13 @@ authoritative for current state):
 8. **No schema changes to fix display text.** Machine tokens/IDs are
    immutable; only visible prose is humanized
    (`R/display_labels.R` + `www/display-labels.js`).
-9. **Git policy.** No automatic commit/push/merge/rebase. Diffs stay
-   uncommitted for user review unless a commit is explicitly requested.
+9. **Git policy.** After required verification, create a local commit by
+   default for each completed, session-owned change; exclude unrelated
+   or in-flight work. Never amend/rewrite history or push without an
+   explicit request. Production deployment requires approval for the
+   exact tested revision, target, and procedure; after that approval,
+   execute deployment and post-deploy checks automatically. A standing
+   preference is not authorization.
 
 ## Phase 0 — Current-source discovery and provenance (required first step)
 

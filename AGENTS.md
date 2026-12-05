@@ -105,9 +105,19 @@ infrastructure. Read-only inspection is allowed.
 
 All development AND verification happen on `main` in the primary
 checkout — no extra branches, `git worktree` directories, or parallel
-source copies for either.  Do not automatically `git commit` / `push` /
-`merge` / `rebase`. Make the changes, show diff/status, leave the final
-commit to the user unless explicitly requested.
+source copies for either. After required verification, create a local
+commit by default for each completed, session-owned change. Stage only
+that change; preserve other agents' or in-flight work. Never amend or
+rewrite history, and do not push without an explicit request.
+
+Production deployment is the expected delivery for production-facing
+changes after verification, but remains a separately approved external
+action. Require explicit authorization for the exact tested revision,
+target, and procedure. Once approved, execute that deployment and its
+post-deploy checks automatically without step-by-step approval. A
+standing preference is not authorization for a specific release. If
+authorization or verification is missing, leave it undeployed and
+report `NOT DEPLOYED`.
 
 ### Multi-agent coordination
 
@@ -209,6 +219,12 @@ software-wide regression → sanity` — all against the `main` source with
 isolated fixture paths and mock/injected agents; there is no live-node
 stage.
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
+
+`app.R` must run both startup guards before sourcing `R/app_sources.R`,
+because the source loader can write the compiled-source cache. The
+fixture guard checks raw path-valued `COPS_*` overrides and resolved
+auth/runtime/cache/log/collection/config paths; keep its R path inventory
+in sync with `bin/cops-fixture-guard`.
 
 The designated pre-release test nodes are `lab1`–`lab8` (eight-node
 test lab; `lab9`/compt262 is provisioned but is **not** a designated

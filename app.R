@@ -21,18 +21,25 @@ options(error = function() {
   cat(geterrmessage(), "\n")
   try(traceback())
   cat("\n")
+  if (!interactive()) quit(save = "no", status = 1L, runLast = FALSE)
 }, shiny.maxRequestSize = 5 * 1024^2)
 
-# Load all R modules in the required source order (see R/app_sources.R).
-source("R/app_sources.R")
+# The app-source loader warms the compiled-source cache. Run both startup
+# guards before loading it so a contaminated fixture cannot write first.
+source("R/site.R")
+source("R/utils.R")
+source("R/startup_guard.R")
 
 # Fail closed on test contamination: no production boot with fixture/mock
 # seams in the environment (explicit dev instances set COPS_DEV_INSTANCE=1).
 cops_production_guard()
 # Reverse direction: a declared dev/fixture instance must never resolve a
-# writable path into production territory (/etc/cops*, /var/lib/cops*, the
-# deployed racks.csv/registry).  No-op on real production services.
+# writable path into production territory (/etc/cops*, auth/runtime DBs,
+# caches, logs, the deployed racks.csv/registry). No-op on production.
 cops_fixture_guard()
+
+# Load all R modules in the required source order (see R/app_sources.R).
+source("R/app_sources.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.

@@ -412,6 +412,40 @@ cops_oob_collect_asset <- function(binding, creds_path = NULL,
   res
 }
 
+#' Keep power history only when the previous record proves OOB provenance.
+#' Legacy agent/in-band records must never become stale BMC evidence.
+cops_oob_with_last_known_power <- function(record, previous = NULL) {
+  scalar <- function(value, default = "") {
+    if (is.null(value) || length(value) == 0L || is.list(value)) return(default)
+    value <- as.character(value[[1L]])
+    if (is.na(value) || !nzchar(value)) default else value
+  }
+  current <- tolower(scalar(record$power, "unknown"))
+  if (current %in% c("on", "off")) {
+    record$last_known_power_state <- NULL
+    record$last_known_power_at <- NULL
+    return(record)
+  }
+  if (!is.list(previous)) return(record)
+  has_oob_provenance <-
+    identical(scalar(previous$transport), "freeipmi_oob") ||
+    identical(scalar(previous$bmc_check), "freeipmi_oob")
+  if (!has_oob_provenance) return(record)
+
+  previous_power <- tolower(scalar(previous$last_known_power_state, ""))
+  previous_at <- scalar(previous$last_known_power_at, "")
+  if (!previous_power %in% c("on", "off") &&
+      identical(scalar(previous$state), "collected")) {
+    previous_power <- tolower(scalar(previous$power, ""))
+    previous_at <- scalar(previous$collected_at, "")
+  }
+  if (previous_power %in% c("on", "off")) {
+    record$last_known_power_state <- previous_power
+    record$last_known_power_at <- previous_at
+  }
+  record
+}
+
 #' Convert a per-asset collect result into the stored collection record.
 #' The record shape deliberately matches the legacy per-domain ipmi record
 #' (power/sdr/sensors/fru/sel/mc_info/dcmi_power) so the merge, drawers and
@@ -486,14 +520,23 @@ cops_oob_asset_record <- function(res, previous = NULL) {
     rec$partial <- isTRUE(res$partial)
   }
   if (isTRUE(res$partial)) rec$partial <- TRUE
-  # Stale preservation: keep the last good timestamp + freshness marker when
-  # this attempt failed but a previous valid record exists.
-  if (!is.null(previous) && isTRUE(previous$state == "collected") &&
-      !isTRUE(res$ok)) {
+  # Preserve staleness only from a previous record marked as management-side
+  # FreeIPMI. Do not promote an old agent/in-band reading into OOB history.
+  previous_is_oob <- is.list(previous) &&
+    (identical(cops_or_dash(previous$transport, ""), "freeipmi_oob") ||
+     identical(cops_or_dash(previous$bmc_check, ""), "freeipmi_oob"))
+  previous_good_at <- if (isTRUE(previous_is_oob)) {
+    if (identical(cops_or_dash(previous$state, ""), "collected")) {
+      cops_or_dash(previous$collected_at, "")
+    } else {
+      cops_or_dash(previous$last_good_collected_at, "")
+    }
+  } else ""
+  if (nzchar(previous_good_at) && !isTRUE(res$ok)) {
     rec$stale <- TRUE
-    rec$last_good_collected_at <- cops_or_dash(previous$collected_at, "")
+    rec$last_good_collected_at <- previous_good_at
   }
-  rec
+  cops_oob_with_last_known_power(rec, previous)
 }
 
 # --- fleet sweep --------------------------------------------------------------

@@ -276,16 +276,18 @@ Browser
   |
   +-- HTTPS --> node agent ---------> local Linux commands / /proc / /sys
   +-- HTTPS --> Slurm agent --------> local Slurm CLI
-  +-- HTTPS --> node agent hw API --> OS-native only (no IPMI path)
+  +-- HTTPS --> node agent hw API --> OS-native telemetry only
   +-- FreeIPMI OOB --> BMC sensors/FRU/chassis/identity/power (read sweep)
   |                +--> operator-triggered control plane (power/SEL/SOL)
   +-- SNMP  --> infra assets (pdu/switch/ups/env) -> normalized snapshots
 ```
 
 (BMC telemetry comes ONLY from the management-side OOB FreeIPMI
-read-only sweep (`R/services/oob_collect_service.R`) — no Redfish, no
-in-band IPMI anywhere (the agent runs zero IPMI).  The OOB plane also
-carries the explicit, operator-triggered control path inside
+read-only sweep (`R/services/oob_collect_service.R`) — no Redfish or
+agent-side IPMI telemetry. One-shot local account bootstrap is separate
+and is limited to account provisioning. Telemetry and operator-triggered
+power/SEL/SOL controls remain management-side OOB operations. The OOB plane
+carries the explicit control path inside
 `CopsOobProvider`/`CopsSelService` (power/SEL-read/SEL-clear/SOL).
 OPEN BMC (`bmc_web`) and VNC CONSOLE (`vnc`) are distinct
 console session types sharing the COPS noVNC popup: bmc_web embeds the
@@ -370,12 +372,13 @@ scontrol update NodeName=<node> State=UNDRAIN
 ### Hardware (out-of-band)
 
 Hardware evidence is split: OS-native facts are produced on each node by
-its Target Agent, while all BMC-facing data is produced by the
-management-side FreeIPMI OOB collector — the only BMC transport.
+its Target Agent, while all BMC telemetry/control data is produced by the
+management-side FreeIPMI OOB collector. The agent has no BMC telemetry path.
 
 - `GET /api/v1/hardware/<capability>` serves health/inventory/sensors/
   thermal/power/firmware/fru/management from `OsNativeProvider`
-  (`/proc`, `/sys`, DMI, hwmon) only — the agent carries no IPMI path;
+  (`/proc`, `/sys`, DMI, hwmon) only — the agent carries no IPMI telemetry
+  path;
   BMC data comes from the management-side FreeIPMI OOB collector.
 - `POST /api/v1/hardware/power` is retired — the agent reports
   unsupported; power is an OOB control-plane op (`cops_oob_exec` →
@@ -627,8 +630,8 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   Updater privileged ops require a management-peer cert — an agent cert
   alone is not enough.  Heartbeats are bound to the enrolled cert
   fingerprint.
-- The agent exposes `/api/v1/hardware/*` (OS-native only — no IPMI path,
-  no `/dev/ipmi*` probing) with per-capability provenance — see
+- The agent exposes `/api/v1/hardware/*` (OS-native only — no IPMI telemetry
+  path or `/dev/ipmi*` probing) with per-capability provenance — see
   `agent/cops_agent/collectors/hardware.py`.
 - Identity: `assets.profile` (agent runtime role) and
   `assets.physical_profile` (inventory class) are separate columns;

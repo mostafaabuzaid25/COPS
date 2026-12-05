@@ -51,10 +51,11 @@
 
 - Redfish is retired.
 - Agent-local collection is OS-native ONLY (`/proc`, `/sys`, DMI, hwmon)
-  for telemetry — the agent's only IPMI uses are (a) the read-only
-  in-band FreeIPMI power-state fallback for nodes without OOB reach
-  (`legacy.py` `collect_ipmi`, marked `inband_fallback`) and (b) the
-  one-shot in-band account provisioning below.  No network IPMI ever.
+  for telemetry. There is no agent-side IPMI polling or BMC power-state
+  fallback; legacy `ipmi` blocks from older agents are ignored. The
+  one-shot local account-provisioning exception below is bootstrap-only;
+  it does not feed telemetry or replace the management-side OOB control
+  plane. Agents never use network IPMI.
 - BMC telemetry (sensors/FRU/chassis/identity/power) comes from the
   management-side OOB FreeIPMI read-only sweep
   (`R/services/oob_collect_service.R`, `COPS_FREEIPMI_READ_OPS`,
@@ -998,9 +999,18 @@ and all live-infrastructure safety limits.
   or detached parallel trees/copies for either implementation or
   verification work.  Parallel work goes through normal working-tree
   edits on main, coordinated by the session that owns them.
-- Do not automatically `git commit` / `push` / `merge` / `rebase`
-  without explicit request (mirrors AGENTS.md); when the operator asks
-  for a commit, stage and commit on main directly.
+- After required verification, create a local commit by default for
+  each completed, session-owned change on main. Stage only that change;
+  preserve other agents' or in-flight work. Never amend or rewrite
+  history, and do not push without an explicit request.
+- Production deployment is the expected delivery for production-facing
+  changes after verification, but remains a separately approved external
+  action. Require explicit authorization for the exact tested revision,
+  target, and procedure. Once approved, execute that deployment and its
+  post-deploy checks automatically without step-by-step approval. A
+  standing preference is not authorization for a specific release. If
+  authorization or verification is missing, leave it undeployed and
+  report `NOT DEPLOYED`.
 
 ==================================================
 24. WHOLE-APPLICATION UI REDESIGN & VIEWABLE DELIVERY GATE

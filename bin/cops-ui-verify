@@ -105,6 +105,7 @@ export COPS_CONFIG_DIR="$WORK/config"
 export COPS_CACHE_DIR="$WORK/cache"
 export COPS_LIB_DIR="$WORK/lib"
 export COPS_RACKS="$WORK/racks.csv"
+export COPS_RACKS_PATH="$WORK/racks.csv"
 export COPS_AUTH_DB="$WORK/auth.sqlite"
 # Sessions/rate-limit events live in the runtime auth DB — without this the
 # site default (/var/lib/cops-auth/runtime.sqlite) leaks fixture logins into

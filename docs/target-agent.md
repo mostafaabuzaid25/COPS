@@ -22,9 +22,12 @@ commonly uses 3836. These are defaults, not hard-coded client endpoints.
 Use site/configuration accessors and generated enrollment commands.
 
 The agent reads `/proc`, `/sys`, DMI, hwmon and bounded local tools.
-It runs **no IPMI**. Management-side FreeIPMI is the only BMC collection/control
-transport. SNMP is also a separate management-side provider. An unavailable
-agent produces explicit failed/missing evidence; there is no SSH fallback.
+It runs **no IPMI telemetry or monitoring**. Management-side FreeIPMI is the
+only BMC telemetry and operator-control transport. The one-shot local account
+bootstrap is provisioning-only; it does not provide telemetry or replace
+management-side power/SEL/SOL operations. SNMP is also a separate
+management-side provider. An unavailable agent produces explicit
+failed/missing evidence; there is no SSH fallback.
 
 ## Local providers and APIs
 

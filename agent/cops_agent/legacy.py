@@ -3,19 +3,15 @@
 The legacy probe reuses the same shell program the old COPS SSH collector ran,
 so the node-side parsers in R/collect.R continue to work unchanged.
 
-BMC telemetry is primarily the management-side FreeIPMI out-of-band
-collector's job.  ``collect_ipmi()`` below is the marked in-band FALLBACK
-lane — read-only ``ipmi-dcmi``/``ipmi-chassis`` probes (FreeIPMI, never
-``ipmitool``) that only fill gaps where the management node cannot reach
-the BMC network.  The ``ipmi`` record keeps its historical shape and an
-honest retired/degraded marker so old consumers degrade cleanly.
+BMC telemetry is exclusively the management-side FreeIPMI out-of-band
+collector's job. This module only collects OS and scheduler evidence; it
+does not probe BMCs or attach an ``ipmi`` record to agent responses.
 """
 
 import os
 import stat
-from concurrent.futures import ThreadPoolExecutor
 
-from .util import b64, have, now_iso, run
+from .util import b64, now_iso, run
 
 SSH_TIMEOUT = 240
 
@@ -116,63 +112,6 @@ done
 """
 
 
-def collect_ipmi():
-    """In-band IPMI fallback record — OOB sweep stays the primary lane.
-
-    Runs local read-only FreeIPMI probes (`ipmi-dcmi` power statistics
-    and `ipmi-chassis --get-chassis-status`) when the binaries exist on
-    the node.  Consumers MUST prefer the OOB record whenever one exists;
-    this lane only fills gaps where the management node cannot reach the
-    BMC network.  When no local IPMI tooling is present the record keeps
-    the historical honest-degraded shape: status 255 and
-    `power="not_supported"`.
-    """
-    rec = {
-        "bmc_ip": "",
-        "credential_profile": "",
-        "power": "not_supported",
-        "power_status": 255,
-        "power_stdout_b64": "",
-        "power_stderr_b64": "",
-        "retired": True,
-        "inband_fallback": True,
-        "retired_reason":
-            "in-band IPMI is a fallback — OOB FreeIPMI is the primary lane",
-    }
-    for key in ["sdr", "sensors", "fru", "sel", "mc_info", "dcmi_power",
-                "psu"]:
-        rec["%s_status" % key] = 255
-        rec["%s_stdout_b64" % key] = ""
-        rec["%s_stderr_b64" % key] = ""
-
-    # Read-only local probes — FreeIPMI only, matching the OOB lane's
-    # toolchain (no ipmitool dependency).  Short timeouts; the output
-    # feeds the same payload fields the OOB consumer already parses.
-    if have("ipmi-dcmi"):
-        rc, out, err = run(
-            "ipmi-dcmi --get-system-power-statistics",
-            timeout=15, shell=True)
-        rec["dcmi_power_status"] = rc
-        rec["dcmi_power_stdout_b64"] = b64(out)
-        rec["dcmi_power_stderr_b64"] = b64(err)
-        rec["retired"] = False
-    if have("ipmi-chassis"):
-        rc, out, err = run(
-            ["ipmi-chassis", "--get-chassis-status"], timeout=15)
-        rec["power_status"] = rc
-        rec["power_stdout_b64"] = b64(out)
-        rec["power_stderr_b64"] = b64(err)
-        low = out.lower()
-        if rc == 0:
-            rec["power"] = (
-                "on" if ("system power" in low and ": on" in low)
-                        or "power is on" in low else
-                "off" if ("system power" in low and ": off" in low)
-                         or "power is off" in low else "unknown")
-        rec["retired"] = False
-    return rec
-
-
 def collect_ssh():
     # Lazy re-ensure — respawns the vendored daemon if it died since
     # serve-start; a no-op stat-scan when anything already answers.
@@ -241,19 +180,11 @@ def collect_node(host, node_profile="cpu"):
     if not node_profile:
         node_profile = "cpu"
 
-    # IPMI details and the OS probe can run concurrently.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        ipmi_future = pool.submit(collect_ipmi)
-        ssh_future = pool.submit(collect_ssh)
-        ipmi = ipmi_future.result()
-        ssh = ssh_future.result()
-
-    if ipmi["power"] == "off":
-        ssh["skipped"] = True
-        ssh["ssh_status"] = "not_attempted_powered_off"
-    else:
-        ssh["skipped"] = False
-        ssh["ssh_status"] = "not_attempted" if ssh["status"] != 0 else "collected"
+    # BMC state is supplied by the management-side OOB collector. Never
+    # gate OS telemetry on an agent-local IPMI probe.
+    ssh = collect_ssh()
+    ssh["skipped"] = False
+    ssh["ssh_status"] = "not_attempted" if ssh["status"] != 0 else "collected"
     ssh["target"] = answered_route
 
     utilization = _collect_utilization()
@@ -262,7 +193,6 @@ def collect_node(host, node_profile="cpu"):
         "hostname": host,
         "collected_at": now_iso(),
         "profile": node_profile,
-        "ipmi": ipmi,
         "ssh": ssh,
         "utilization": utilization,
         "cpu_status": utilization["cpu_status"],
@@ -286,5 +216,3 @@ def collect_slurm():
         sections.append("---%s_STATUS=%d---" % (name, rc))
         sections.append("---%s_END---" % name)
     return "\n".join(sections) + "\n"
-
-

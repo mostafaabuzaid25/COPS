@@ -500,7 +500,8 @@ def cmd_setup(args):
         sys.stderr.write("error: openssl key/CSR generation failed\n")
         return 70
     _service_readable(key_path, 0o640)
-    csr = open(csr_path).read()
+    with open(csr_path) as csr_file:
+        csr = csr_file.read()
 
     from . import agent_version
     from .netselect import route_facts, resolve_host

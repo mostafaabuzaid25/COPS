@@ -40,23 +40,23 @@ expect_equal(reclaimed, lock_path, "dead writer lock is reclaimed")
 cops_collection_lock_release(lock_path)
 
 stamp <- "2026-08-31T16:00:00Z"
-cops_write_json_atomic(list(hostname = "node01", state = "collected", power = "on",
-                            collected_at = "2026-08-31T15:00:00Z"),
-                       file.path(COPS_IPMI_DIR, "node01.json"))
+oob_before <- list(hostname = "node01", state = "collected", power = "on",
+                   collected_at = "2026-08-31T15:00:00Z")
+cops_write_json_atomic(oob_before, file.path(COPS_IPMI_DIR, "node01.json"))
 cops_write_missing_node_records(c("node01", "../escape"),
                                 reason = "worker_did_not_complete",
                                 collected_at = stamp)
 ipmi <- jsonlite::fromJSON(file.path(COPS_IPMI_DIR, "node01.json"), simplifyVector = FALSE)
 ssh <- jsonlite::fromJSON(file.path(COPS_SSH_DIR, "node01.json"), simplifyVector = FALSE)
-expect_equal(ipmi$state, "failed", "missing worker replaces old IPMI success")
-expect_equal(ipmi$error, "worker_did_not_complete", "IPMI failure reason is explicit")
-expect_equal(ipmi$last_known_power_state, "on",
-             "current IPMI failure retains last-known power as historical evidence")
-expect_equal(ipmi$last_known_power_at, "2026-08-31T15:00:00Z",
-             "last-known BMC evidence retains its own timestamp")
+expect_equal(ipmi$state, "collected",
+             "missing agent leaves the independent OOB record intact")
+expect_equal(ipmi$power, "on",
+             "agent failure cannot overwrite current OOB power")
 expect_equal(ssh$state, "failed", "missing worker writes explicit SSH failure")
 expect_equal(ssh$collected_at, stamp, "failure evidence belongs to the current generation")
 expect(!file.exists(file.path(COPS_IPMI_DIR, "escape.json")), "invalid inventory names cannot escape staging")
+expect(!file.exists(file.path(COPS_SSH_DIR, "escape.json")),
+       "invalid inventory names cannot escape the agent failure path")
 
 collector <- paste(readLines(file.path(repo, "R", "collect.R"), warn = FALSE), collapse = "\n")
 agent_collector <- paste(readLines(file.path(repo, "bin", "cops-collect-http"), warn = FALSE), collapse = "\n")

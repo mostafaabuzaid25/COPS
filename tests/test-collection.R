@@ -6,7 +6,7 @@ dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
            COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
-           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
+           COPS_BMC_CREDS = file.path(tmp, "bmc-creds.json"),
            COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
            COPS_CLUSTERS_CONFIG = file.path(tmp, "clusters.json"),
            COPS_BASE = repo)
@@ -138,19 +138,6 @@ expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ sess
              "command_failed", "legacy unreachable text maps to an in-band failure state")
 expect_equal(cops_ipmi_power_state("", "REDFISH_UNAVAILABLE: transport:timed out"),
              "timeout", "retired transport text maps to an in-band failure state")
-last_known <- cops_ipmi_with_last_known(
-  list(power = "bmc_unreachable", state = "failed", collected_at = "2026-08-31T12:10:00Z"),
-  list(power = "off", state = "collected", collected_at = "2026-08-31T12:00:00Z"))
-expect_equal(last_known$last_known_power_state, "off",
-             "failed BMC attempt preserves separately labeled last-known power")
-expect_equal(last_known$last_known_power_at, "2026-08-31T12:00:00Z",
-             "failed BMC attempt never relabels old evidence as current")
-current_power <- cops_ipmi_with_last_known(
-  list(power = "on", state = "collected", collected_at = "2026-08-31T12:20:00Z"),
-  last_known)
-expect(is.null(current_power$last_known_power_state) &&
-         is.null(current_power$last_known_power_at),
-       "successful current BMC evidence does not duplicate a historical label")
 fans <- cops_ipmi_fans("Fan1A | 19800 RPM | ok\nFan1A Status | 0x00 | ok\nInlet Temp | 24 C | ok")
 expect_equal(length(fans), 1L, "SDR fan parser must ignore non-RPM status records")
 expect_equal(fans[[1]]$rpm, 19800, "SDR fan RPM parser")
@@ -287,10 +274,16 @@ inventory <- data.frame(
 cops_ensure_collection_dirs()
 for (i in seq_len(nrow(inventory))) {
   power <- c("on", "off", "bmc_unreachable", "unknown")[i]
-  state <- if (power %in% c("on", "off")) "collected" else "failed"
-  cops_write_json_atomic(list(hostname = inventory$hostname[i], power = power,
-                             state = state, collected_at = cops_timestamp()),
-                        file.path(COPS_IPMI_DIR, paste0(inventory$hostname[i], ".json")))
+  state <- if (power %in% c("on", "off", "unknown")) "collected" else "failed"
+  record <- list(hostname = inventory$hostname[i], power = power,
+                 state = state, collected_at = cops_timestamp(),
+                 bmc_check = "freeipmi_oob", transport = "freeipmi_oob")
+  if (identical(inventory$hostname[i], "node_unknown")) {
+    record$last_known_power_state <- "off"
+    record$last_known_power_at <- "2026-08-31T12:00:00Z"
+  }
+  cops_write_json_atomic(record,
+    file.path(COPS_IPMI_DIR, paste0(inventory$hostname[i], ".json")))
 }
 
 commands <- character(0)
@@ -307,28 +300,30 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
 ssh_fixtures <- list(
   node_on = list(ssh_status = "authentication_failed", state = "failed",
                  reachable = FALSE, ssh_error = "Permission denied (publickey)"),
-  node_off = list(ssh_status = "not_attempted_powered_off", state = "collected"),
+  node_off = list(ssh_status = "connection_refused", state = "failed"),
   node_bmc = list(ssh_status = "reachable", state = "collected",
                   reachable = TRUE, hostname_reported = "node_bmc",
                   os = list(name = "rhel", version = "9.6")),
-  node_unknown = list(ssh_status = "not_attempted_power_unknown", state = "missing"))
+  node_unknown = list(ssh_status = "connection_refused", state = "failed"))
 for (i in seq_len(nrow(inventory))) {
   hn <- inventory$hostname[i]
   rec <- c(list(hostname = hn, collected_at = cops_timestamp()),
            ssh_fixtures[[hn]])
-  power <- c("on", "off", "bmc_unreachable", "unknown")[i]
-  rec$power <- power
   cops_write_json_atomic(rec, file.path(COPS_SSH_DIR, paste0(hn, ".json")))
 }
 records <- lapply(inventory$hostname, cops_read_ssh)
 names(records) <- inventory$hostname
 expect_equal(records$node_on$ssh_status, "authentication_failed", "powered-on agent failure")
-expect_equal(records$node_on$power, "on", "agent failure must not overwrite power")
-expect_equal(records$node_off$ssh_status, "not_attempted_powered_off", "powered-off agent gate")
+expect(is.null(records$node_on$power),
+       "agent OS record does not publish BMC power")
+expect_equal(records$node_off$ssh_status, "connection_refused",
+             "OOB power-off state does not suppress agent collection")
 expect_equal(records$node_bmc$ssh_status, "reachable", "BMC-unreachable node with answering agent is collected")
-expect_equal(records$node_bmc$power, "bmc_unreachable", "agent data must not overwrite BMC power state")
+expect(is.null(records$node_bmc$power),
+       "agent OS record does not publish BMC reachability")
 expect_equal(records$node_bmc$state, "collected", "BMC-unreachable + agent-reachable node is collected")
-expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power without agent stays not_attempted")
+expect_equal(records$node_unknown$ssh_status, "connection_refused",
+             "unknown BMC power does not suppress agent collection")
 
 # Transport contract: the "nodes" source dispatches to the Target Agent API
 # collector only — never an SSH/IPMI fan-out.  Legacy source names normalize
@@ -357,12 +352,17 @@ write.csv(inventory, Sys.getenv("COPS_RACKS"), row.names = FALSE, quote = FALSE)
 cops_merge_collection()
 merged <- jsonlite::fromJSON(file.path(COPS_MERGED_DIR, "all.json"), simplifyVector = FALSE)
 expect_equal(merged$nodes$node_off$bmc$power_state, "off", "merged power-off state")
-expect_equal(merged$nodes$node_off$ssh$status, "not_attempted_powered_off", "merged powered-off SSH state")
+expect_equal(merged$nodes$node_off$ssh$status, "connection_refused",
+             "OOB power-off remains distinct from unavailable agent state")
 expect_equal(merged$nodes$node_bmc$bmc$power_state, "bmc_unreachable", "merged BMC failure")
 expect_equal(merged$nodes$node_bmc$health$state, "HEALTHY", "BMC unreachable but SSH reachable is healthy")
 expect_equal(merged$nodes$node_bmc$ssh$status, "reachable", "BMC unreachable does not override SSH reachable")
 expect_equal(merged$nodes$node_on$health$state, "AGENT UNAVAILABLE", "power-on plus agent failure")
 expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View power label")
+expect_equal(merged$nodes$node_unknown$bmc$power_state, "unknown",
+             "last-known power is not promoted over a current OOB unknown")
+expect_equal(merged$nodes$node_unknown$bmc$last_known_power_state, "off",
+             "last-known OOB power remains separately available")
 
 # --- Single-pass SSH probe -------------------------------------------------
 # Reachability and telemetry now arrive from one SSH session per node, so the

@@ -3,10 +3,8 @@
 # Opt-in telemetry push ingestion: edge-spooled raw node records must land
 # in collection/ssh/<host>.json through the same splitter the pull
 # sweep uses — delete-on-success only, publish under the merge lease as
-# scheduled work.  The ipmi/ per-domain file is owned exclusively by the
-# OOB FreeIPMI collector — an agent payload must never write it (in-band
-# IPMI is retired), though ipmi power state still propagates into the
-# agent-owned ssh record.
+# scheduled work. The ipmi/ per-domain file and power state are owned
+# exclusively by the management-side OOB FreeIPMI collector.
 
 repo <- getwd()
 tmp <- tempfile("cops-telemetry-drain-")
@@ -14,7 +12,7 @@ dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
-           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
+           COPS_BMC_CREDS = file.path(tmp, "bmc_creds.json"),
            COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
            COPS_BASE = repo,
            COPS_AGENT_TELEMETRY_PUSH = "1")
@@ -59,8 +57,8 @@ raw_record <- list(
   collected_at = NOW,
   profile = "cpu",
   ipmi = list(bmc_ip = "local", credential_profile = "open",
-              power = "on",
-              power_stdout_b64 = jsonlite::base64_enc(charToRaw("Chassis Power is on")),
+              power = "off",
+              power_stdout_b64 = jsonlite::base64_enc(charToRaw("Chassis Power is off")),
               power_stderr_b64 = "",
               sdr_status = 0L,
               sdr_stdout_b64 = jsonlite::base64_enc(charToRaw(
@@ -86,6 +84,9 @@ push <- function(rec) {
                   NOW))
 }
 push(raw_record)
+cops_ensure_collection_dirs()
+cops_write_json_atomic(raw_record,
+  file.path(COPS_NODES_DIR, "node-a.json"))
 # Malformed payload — poison, must be dropped (never wedges the queue).
 cops_registry_exec(con,
   "INSERT INTO telemetry_queue (payload, queued_at) VALUES ('{not json', ?)",
@@ -125,7 +126,7 @@ expect(grepl("node-err", left$payload), "failed payload is the node-err record")
 # The applied record wrote the agent-owned ssh/ domain file via
 # cops_process_raw_node_file — and ONLY that domain: ipmi/<host>.json is
 # the OOB collector's exclusive surface, so the push path must not create
-# it even when the payload carries a retired ipmi block.
+# it even when an older agent payload carries an ipmi block.
 expect(!file.exists(file.path(COPS_IPMI_DIR, "node-a.json")),
        "agent push never writes ipmi/<host>.json — OOB collector owns it")
 ssh <- jsonlite::fromJSON(file.path(COPS_SSH_DIR, "node-a.json"),
@@ -133,8 +134,10 @@ ssh <- jsonlite::fromJSON(file.path(COPS_SSH_DIR, "node-a.json"),
 expect_equal(ssh$hostname, "node-a", "pushed record lands in ssh/<host>.json")
 expect_equal(ssh$collected_at, NOW,
              "staleness stamps from agent collected_at, not write time")
-expect_equal(ssh$power, "on",
-             "agent ipmi power state still propagates into the ssh record")
+expect_equal(ssh$power, "unknown",
+             "legacy agent ipmi power does not propagate into the ssh record")
+expect(!identical(ssh$ssh_status, "not_attempted_powered_off"),
+       "legacy agent power-off claim cannot suppress OS telemetry")
 expect_equal(ssh$utilization$cpu_utilization_pct, 12.5,
              "agent utilization block survives the push path")
 
@@ -146,6 +149,8 @@ merged <- jsonlite::fromJSON(
   simplifyVector = FALSE)
 expect("node-a" %in% names(merged$nodes %||% merged),
        "pushed node appears in the merged generation")
+expect(!identical(merged$nodes[["node-a"]]$bmc$power_state, "off"),
+       "legacy agent IPMI cannot supply merged BMC power state")
 expect_equal(Sys.getenv("COPS_COLLECTION_ORIGIN"), "",
              "drain restores the caller's collection origin")
 
@@ -184,8 +189,8 @@ sparse_ssh <- jsonlite::fromJSON(
   file.path(COPS_SSH_DIR, "node-sparse.json"), simplifyVector = FALSE)
 expect_equal(sparse_ssh$hostname, "node-sparse",
              "sparse record lands in ssh/<host>.json")
-expect_equal(sparse_ssh$power, "on",
-             "sparse ipmi power state still propagates into the ssh record")
+expect_equal(sparse_ssh$power, "unknown",
+             "sparse legacy IPMI power is ignored by the ssh record")
 expect_equal(sparse_ssh$state, "failed",
              "sparse ssh probe degrades to a failed state, not a crash")
 expect(nzchar(cops_or_dash(sparse_ssh$ssh_status, "")),

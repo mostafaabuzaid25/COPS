@@ -12,10 +12,10 @@ There is NO IPMI path in this module — no in-band ``ipmitool``
 invocation, no network BMC transport, no ``-H <bmc-ip>`` client of any
 kind.  BMC sensor, SEL, FRU, chassis and power data are collected
 out-of-band by the management-side FreeIPMI collector over remote IPMI
-LAN; the agent's contract is OS and workload telemetry only.  (The
-``legacy.py`` compat payload additionally carries a marked, read-only
-in-band FreeIPMI fallback — ``ipmi-dcmi``/``ipmi-chassis`` — for nodes
-the OOB lane cannot reach.)
+LAN; the agent's contract is OS and workload telemetry only. Older
+``legacy.py`` payloads containing an ``ipmi`` block are ignored by the
+management merge path. One-shot local account provisioning is separate
+from this telemetry provider.
 
 Every capability result carries provenance — ``provider``, ``transport``
 and ``detail`` — so consumers can tell exactly which local mechanism
@@ -286,5 +286,4 @@ class HardwareCollector(object):
                    status="" if any_ok else "unsupported",
                    message="" if any_ok else
                    "no OS-native hardware provider available")
-
 

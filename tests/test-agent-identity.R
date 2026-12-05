@@ -9,7 +9,7 @@ dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
-           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
+           COPS_BMC_CREDS = file.path(tmp, "bmc-creds.json"),
            COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
            COPS_BASE = repo)
 

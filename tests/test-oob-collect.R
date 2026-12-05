@@ -156,7 +156,9 @@ expect(identical(out$results$n_good$code, "ok") &&
        "one failing BMC never fails the fleet — partial completion recorded")
 
 # --- stale preservation --------------------------------------------------------
-prev <- list(state = "collected", collected_at = "2020-01-01T00:00:00Z")
+prev <- list(state = "collected", power = "off",
+             transport = "freeipmi_oob", bmc_check = "freeipmi_oob",
+             collected_at = "2020-01-01T00:00:00Z")
 fres <- cops_oob_collect_asset(mk_binding("n_s", "10.0.0.20"),
                                creds_path = "x",
                                ops = "bmc_info",
@@ -169,8 +171,24 @@ expect(!isTRUE(fres$ok) &&
 rec <- cops_oob_asset_record(fres, previous = prev)
 expect(isTRUE(rec$stale) &&
          identical(rec$last_good_collected_at, "2020-01-01T00:00:00Z") &&
-         identical(rec$bmc_check, "authentication_failed"),
-       "failed refresh preserves last-good data and marks the record stale")
+         identical(rec$bmc_check, "authentication_failed") &&
+         identical(rec$last_known_power_state, "off") &&
+         identical(rec$last_known_power_at, "2020-01-01T00:00:00Z"),
+       "failed refresh preserves only proven OOB state as separately dated history")
+rec_again <- cops_oob_asset_record(fres, previous = rec)
+expect(isTRUE(rec_again$stale) &&
+         identical(rec_again$last_good_collected_at, "2020-01-01T00:00:00Z") &&
+         identical(rec_again$last_known_power_state, "off") &&
+         identical(rec_again$last_known_power_at, "2020-01-01T00:00:00Z"),
+       "repeated failures retain the original last-good timestamp and power")
+legacy_prev <- list(state = "collected", power = "off",
+                    bmc_check = "ipmi_inband", transport = "agent",
+                    collected_at = "2020-01-01T00:00:00Z")
+legacy_rec <- cops_oob_asset_record(fres, previous = legacy_prev)
+expect(is.null(legacy_rec$last_known_power_state) &&
+         is.null(legacy_rec$last_known_power_at) &&
+         !isTRUE(legacy_rec$stale),
+       "legacy agent/in-band power is never promoted into OOB history")
 good <- cops_oob_asset_record(
   list(asset = "n_s", binding = list(bmc_ip = "10.0.0.20",
                                      credential_profile = "p1"),
@@ -180,10 +198,13 @@ good <- cops_oob_asset_record(
                                        manufacturer_name = "Dell Inc.",
                                        firmware_revision = "4.40",
                                        ipmi_version = "2.0"),
-                       chassis = list(power = "on"))))
+                       chassis = list(power = "on"))),
+  previous = rec)
 expect(identical(good$bmc_check, "freeipmi_oob") &&
          identical(good$transport, "freeipmi_oob") &&
          identical(good$power, "on") &&
+         is.null(good$last_known_power_state) &&
+         is.null(good$last_known_power_at) &&
          identical(good$mc_info$manufacturer, "Dell Inc.") &&
          identical(good$collection_driver, "LAN_2_0"),
        "good record carries freeipmi_oob provenance + typed sections")

@@ -2400,10 +2400,19 @@ async function waitBadge(page, re, timeout) {
       await page.waitForSelector(`.cops-slot[data-cops-value="${host}"]`, { timeout: 30000 }).catch(() => null);
       await page.waitForTimeout(1500);  // slot grid re-renders once more post-search
     }
-    await page.click(`.cops-slot[data-cops-value="${host}"]`).catch(() => null);
-    await page.waitForSelector(
-      '.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
-      { timeout: 20000 }).catch(() => null);
+    const openDrawer = async () => {
+      await page.click(`.cops-slot[data-cops-value="${host}"]`).catch(() => null);
+      return page.waitForSelector(
+        '.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
+        { timeout: 15000 }).then(() => true).catch(() => false);
+    };
+    // First call can inherit a slow-detaching modal from the SEL section —
+    // one retry after a force-close covers the transient.
+    if (!(await openDrawer())) {
+      await page.keyboard.press('Escape').catch(() => null);
+      await page.waitForSelector('.modal', { state: 'detached', timeout: 8000 }).catch(() => null);
+      await openDrawer();
+    }
     const tab = await page.$('.modal a[data-value="Maintenance"]');
     if (tab) {
       await tab.click().catch(() => null);
@@ -2614,16 +2623,44 @@ async function waitBadge(page, re, timeout) {
 
   // ---------- Retire asset confirmation (same drawer, cancel only) ------
   step('RETIRE ASSET uses the shared overlay modal');
-  // Retire lives in the header's Manage disclosure menu — open it first.
-  // The drawer re-renders on cache-poll invalidation; wait for the trigger
-  // instead of clicking blind.
-  await page.waitForSelector('.modal details.cops-menu > summary.cops-menu-trigger', { timeout: 15000 }).catch(() => null);
-  await page.click('.modal details.cops-menu > summary.cops-menu-trigger')
-    .catch(() => null);
-  await page.waitForSelector('#retire_node', { timeout: 8000 }).catch(() => null);
-  await page.click('#retire_node').catch(() => null);
+  // Retire renders either inside the header's Manage disclosure (live
+  // nodes) or directly in drawer pills (archived/NOT-IN-SNAPSHOT variant,
+  // app_server.R) — try the button first so the wrong variant doesn't
+  // stall the click; reopen the drawer if it closed entirely.
+  if (!(await page.$('.modal'))) {
+    if (await page.locator('#rack_search').count()) {
+      await page.fill('#rack_search', 'node342').catch(() => null);
+      await page.waitForSelector('.cops-slot[data-cops-value="node342"]', { timeout: 30000 }).catch(() => null);
+    }
+    await page.click('.cops-slot[data-cops-value="node342"]').catch(() => null);
+    await page.waitForSelector('.modal', { timeout: 15000 }).catch(() => null);
+  }
+  const retireBtn = page.locator('#retire_node');
+  if (!(await retireBtn.isVisible().catch(() => false))) {
+    // The drawer carries several <details> disclosures — open the ancestor
+    // of #retire_node directly rather than clicking the first summary
+    // (the F-005/F-012 reveal pattern; clicking a wrong trigger stalls).
+    await page.evaluate(() => {
+      const b = document.getElementById('retire_node');
+      let d = b && b.closest('details');
+      while (d) { d.open = true; d = d.parentElement ? d.parentElement.closest('details') : null; }
+    });
+  }
+  await retireBtn.click({ timeout: 8000 }).catch(() => null);
   const retModal = await page.waitForSelector('.cops-confirm-modal',
     { timeout: 8000 }).then(() => true).catch(() => false);
+  if (!retModal) {
+    const diag = await evalSafe(page, () => {
+      const m = document.querySelector('.modal');
+      return {
+        hasModal: !!m,
+        hasRetire: !!document.getElementById('retire_node'),
+        menuTriggers: document.querySelectorAll('.modal summary, .modal details').length,
+        modalText: m ? (m.textContent || '').replace(/\s+/g, ' ').slice(0, 200) : ''
+      };
+    }, {});
+    console.log('  [diag] retire: ' + JSON.stringify(diag));
+  }
   check('retire opens overlay modal', retModal);
   check('retire modal is danger severity',
         !!(await page.$('.cops-confirm-modal.cops-sev-danger')));

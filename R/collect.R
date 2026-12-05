@@ -2,7 +2,7 @@
 #
 # COPS runs on the COPS management node.  OS/workload telemetry is fetched
 # over the per-node Target Agent HTTP(S) API (OS-native collectors only —
-# the agent carries no IPMI path).  BMC hardware data — power,
+# the agent carries no IPMI telemetry path).  BMC hardware data — power,
 # SDR/sensors, FRU, SEL, chassis, DCMI — is collected out-of-band by the
 # management-side FreeIPMI collector (`cops_oob_collect_fleet`) against
 # each asset's bound BMC endpoint over remote IPMI 2.0 LAN.  There is no
@@ -478,36 +478,9 @@ cops_snapshot_badge_state <- function(fetch_active, coll,
 #' Current collection state remains authoritative.  A failed attempt is still
 #' written as failed, while the last successful on/off observation is retained
 #' in separately labeled fields for operator diagnosis and history.
-cops_ipmi_with_last_known <- function(record, previous = NULL) {
-  scalar <- function(value, default = "") {
-    if (is.null(value) || length(value) == 0L || is.list(value)) return(default)
-    value <- as.character(value[[1L]])
-    if (is.na(value) || !nzchar(value)) default else value
-  }
-  current_power <- tolower(scalar(record$power, "unknown"))
-  if (current_power %in% c("on", "off")) {
-    # A successful reading is already current evidence. Do not duplicate it
-    # into the historical fields shown only when the current attempt fails.
-    record$last_known_power_state <- NULL
-    record$last_known_power_at <- NULL
-    return(record)
-  }
-  if (!is.null(previous) && is.list(previous)) {
-    previous_power <- tolower(scalar(previous$last_known_power_state,
-                                      scalar(previous$power, "")))
-    previous_at <- scalar(previous$last_known_power_at,
-                          scalar(previous$collected_at, ""))
-    if (previous_power %in% c("on", "off")) {
-      record$last_known_power_state <- previous_power
-      record$last_known_power_at <- previous_at
-    }
-  }
-  record
-}
-
-# Replace records for workers that never produced output with current, explicit
-# failure evidence. Preserve last-known-good power only as historical context;
-# it must never make an incomplete generation look healthy.
+# Replace agent records for workers that never produced output with current,
+# explicit failure evidence. Agent failures must not rewrite the independently
+# collected OOB BMC domain.
 cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_complete",
                                              collected_at = cops_timestamp()) {
   hosts <- unique(vapply(hosts, function(host) {
@@ -516,28 +489,6 @@ cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_comp
   }, character(1)))
   hosts <- hosts[nzchar(hosts)]
   for (host in hosts) {
-    ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
-    previous_ipmi <- if (cops_fs_exists(ipmi_path)) tryCatch(
-      jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
-    # Preserve the last known telemetry snapshot so rack power, thermal and FRU
-    # data survive a partial or failed full cycle without being zeroed out. The
-    # record is still explicitly marked failed so health rendering stays honest.
-    preserve <- c("sdr", "sensors", "fru", "mc_info", "sel", "temperatures",
-                  "bmc_ip", "bmc_user", "last_known_power_state",
-                  "last_known_power_at", "collected_at")
-    failed_ipmi <- list(
-      hostname = host, state = "failed", power = "unknown",
-      collected_at = collected_at, error = reason)
-    if (!is.null(previous_ipmi) && is.list(previous_ipmi)) {
-      for (field in preserve) {
-        if (!is.null(previous_ipmi[[field]])) failed_ipmi[[field]] <- previous_ipmi[[field]]
-      }
-      if (nzchar(cops_or_dash(previous_ipmi$collected_at, ""))) {
-        failed_ipmi$collected_at <- previous_ipmi$collected_at
-      }
-    }
-    failed_ipmi <- cops_ipmi_with_last_known(failed_ipmi, previous_ipmi)
-    cops_write_json_atomic(failed_ipmi, ipmi_path)
     cops_write_json_atomic(list(
       hostname = host, state = "failed", ssh_status = "service_error",
       reachable = FALSE, collected_at = collected_at, error = reason),
@@ -1057,115 +1008,11 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
   }
 
   host <- cops_clean_scalar(raw$hostname)
-  ipmi_raw <- if (!is.null(raw$ipmi)) raw$ipmi else list()
   ssh_raw <- if (!is.null(raw$ssh)) raw$ssh else list()
 
-  # bmc_user is inventory metadata (racks.csv) — the collector never reads
-  # a management-side credential file.
-  if (is.null(inventory_users)) inventory_users <- cops_inventory_user_map()
-
-  # ----- IPMI record ---------------------------------------------------------
-  # Keep the raw legacy in-band marker before blanking: pre-migration
-  # agents reported bmc_ip="local" / credential_profile="open" for local
-  # `ipmitool -I open` collection on the node itself.  Current records
-  # arrive from the OOB FreeIPMI collector with a real BMC IP.
-  raw_bmc_ip <- cops_clean_scalar(ipmi_raw$bmc_ip)
-  bmc_ip <- raw_bmc_ip
-  if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- ""
-  profile_id <- cops_clean_scalar(ipmi_raw$credential_profile)
-  power <- cops_clean_scalar(ipmi_raw$power)
-  if (!nzchar(power)) power <- "unknown"
-
-  bmc_user <- cops_clean_scalar(ipmi_raw$bmc_user)
-  if (!nzchar(bmc_user) && host %in% names(inventory_users)) {
-    bmc_user <- unname(inventory_users[[host]])
-  }
-
-  power_stdout <- if (nzchar(ipmi_raw$power_stdout_b64 %||% "")) {
-    rawToChar(jsonlite::base64_dec(ipmi_raw$power_stdout_b64))
-  } else ""
-  power_stderr <- if (nzchar(ipmi_raw$power_stderr_b64 %||% "")) {
-    rawToChar(jsonlite::base64_dec(ipmi_raw$power_stderr_b64))
-  } else ""
-
-  ipmi_rec <- list(
-    hostname = host,
-    bmc_ip = bmc_ip,
-    bmc_user = bmc_user,
-    power = power,
-    collected_at = cops_clean_scalar(raw$collected_at),
-    state = "unknown"
-  )
-
-  has_local_ipmi <- identical(raw_bmc_ip, "local") ||
-    identical(profile_id, "open")
-
-  if (!nzchar(bmc_ip) && !has_local_ipmi) {
-    ipmi_rec$power <- "hardware_unavailable"
-    ipmi_rec$state <- "missing_bmc"
-    ipmi_rec$bmc_check <- "NO HARDWARE DATA"
-  } else {
-    ipmi_rec$power_status <- power
-    ipmi_rec$raw_stdout <- power_stdout
-    ipmi_rec$raw_stderr <- power_stderr
-
-    if (power %in% c("on", "off")) {
-      ipmi_rec$state <- "collected"
-      # In-band provenance: the agent ran `ipmitool -I open` locally.
-      ipmi_rec$bmc_check <- "ipmi_inband"
-
-      read_b64 <- function(x) {
-        if (nzchar(x %||% "")) rawToChar(jsonlite::base64_dec(x)) else ""
-      }
-      sdr_raw <- read_b64(ipmi_raw$sdr_stdout_b64)
-      sensors_raw <- read_b64(ipmi_raw$sensors_stdout_b64)
-      fru_raw <- read_b64(ipmi_raw$fru_stdout_b64)
-      sel_raw <- read_b64(ipmi_raw$sel_stdout_b64)
-      mc_raw <- read_b64(ipmi_raw$mc_info_stdout_b64)
-
-      ipmi_rec$sdr <- list(
-        status = as.integer(ipmi_raw$sdr_status %||% 255L),
-        summary = cops_ipmi_sensor_summary(sdr_raw),
-        raw = sdr_raw,
-        fans = cops_ipmi_fans(sdr_raw))
-      ipmi_rec$sensors <- list(
-        status = as.integer(ipmi_raw$sensors_status %||% 255L),
-        raw = sensors_raw,
-        temperatures = cops_ipmi_temperatures(sensors_raw))
-      ipmi_rec$fru <- list(
-        status = as.integer(ipmi_raw$fru_status %||% 255L),
-        raw = fru_raw,
-        product_name = cops_first_match("Product Name\\s*:\\s*(.+)", fru_raw, ""))
-      sel_lines <- if (nzchar(sel_raw)) strsplit(sel_raw, "\n", fixed = TRUE)[[1]] else character(0)
-      ipmi_rec$sel <- list(
-        status = as.integer(ipmi_raw$sel_status %||% 255L),
-        raw = sel_raw,
-        bounded = TRUE,
-        window = 50L,
-        count = length(grep("\\|", sel_lines)))
-      ipmi_rec$mc_info <- list(
-        status = as.integer(ipmi_raw$mc_info_status %||% 255L),
-        raw = mc_raw,
-        manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", mc_raw, ""),
-        fw = cops_first_match("FW Revision\\s*:\\s*(.+)", mc_raw, ""))
-      # Older exporters do not emit these sections; %||% keeps the parse safe.
-      ipmi_rec$dcmi_power <- list(
-        status = as.integer(ipmi_raw$dcmi_power_status %||% 255L),
-        raw = read_b64(ipmi_raw$dcmi_power_stdout_b64 %||% ""))
-      ipmi_rec$psu <- list(
-        status = as.integer(ipmi_raw$psu_status %||% 255L),
-        raw = read_b64(ipmi_raw$psu_stdout_b64 %||% ""))
-    } else {
-      ipmi_rec$state <- "failed"
-      ipmi_rec$bmc_check <- power
-    }
-  }
-
-  # The per-domain ipmi record is owned exclusively by the FreeIPMI
-  # out-of-band collector — in-band IPMI is purged, so an agent payload
-  # (which carries only the retired stub) is never written here under any
-  # collection mode.  ipmi_rec above is still consumed below for power
-  # state propagation into the ssh/merged records.
+  # Agent telemetry is OS-only. Ignore legacy raw$ipmi blocks so stale or
+  # older agents cannot override the management-side OOB BMC record.
+  power <- "unknown"
 
   # ----- SSH record ----------------------------------------------------------
   ssh_rec <- list(
@@ -1185,11 +1032,8 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
   ssh_status <- suppressWarnings(as.integer(ssh_raw$status))
   if (length(ssh_status) == 0L || is.na(ssh_status)) ssh_status <- -1L
 
-  if (identical(power, "off")) {
-    ssh_rec$reachable <- FALSE
-    ssh_rec$ssh_status <- "not_attempted_powered_off"
-    ssh_rec$state <- "collected"
-  } else if (isTRUE(ssh_raw$skipped) && identical(ssh_raw$ssh_status, "not_attempted_power_unknown")) {
+  if (isTRUE(ssh_raw$skipped) &&
+      identical(ssh_raw$ssh_status, "not_attempted_power_unknown")) {
     ssh_rec$reachable <- FALSE
     ssh_rec$ssh_status <- "not_attempted_power_unknown"
     ssh_rec$state <- "failed"
@@ -1227,10 +1071,7 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
   final_state <- "failed"
   final_message <- as.character(ssh_rec$ssh_status)
 
-  if (identical(power, "off") || identical(ssh_rec$ssh_status, "not_attempted_powered_off")) {
-    final_state <- "completed"
-    final_message <- "Node powered off"
-  } else if (identical(ssh_rec$ssh_status, "reachable")) {
+  if (identical(ssh_rec$ssh_status, "reachable")) {
     final_state <- "completed"
     final_message <- "Hardware data received"
   } else if (identical(ssh_rec$ssh_status, "timeout")) {
@@ -1266,8 +1107,7 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     final_message <- "Agent collection failed"
   }
 
-  # final_state is derived from the agent fetch result itself — a missing or
-  # failed in-band hardware section never overrides a successful OS probe.
+  # Agent OS collection state is independent of OOB hardware availability.
 
   list(host = host, state = final_state, message = final_message)
 }
@@ -4088,8 +3928,8 @@ cops_merge_collection <- function() {
       )
     )
 
-    # Hardware domain ("ipmi" record — OOB FreeIPMI data, authoritative
-    # for power state; legacy records may carry agent in-band data).
+    # Hardware domain ("ipmi") is produced only by the management-side OOB
+    # FreeIPMI collector. Agent records cannot supply BMC state.
     if (!is.null(ipmi) && !is.null(ipmi$state)) {
       merged$sources$ipmi <- list(
         state = cops_record_state(ipmi, cops_source_max_age("ipmi"),
@@ -4104,6 +3944,7 @@ cops_merge_collection <- function() {
       )
       if (!is.null(ipmi$power)) merged$power <- ipmi$power
       if (identical(merged$power, "unknown") &&
+          !identical(merged$sources$ipmi$state, "collected") &&
           !is.null(ipmi$last_known_power_state) &&
           tolower(cops_or_dash(ipmi$last_known_power_state, "")) %in% c("on", "off")) {
         merged$power <- ipmi$last_known_power_state
@@ -4122,26 +3963,6 @@ cops_merge_collection <- function() {
       if (!is.null(ipmi$mc_info)) merged$mc_info <- ipmi$mc_info
       if (!is.null(ipmi$dcmi_power)) merged$dcmi_power <- ipmi$dcmi_power
       if (!is.null(ipmi$psu)) merged$psu <- ipmi$psu
-    }
-
-    # In-band fallback: the OOB ipmi domain is authoritative whenever it
-    # collected.  Only when it did not (unreachable/failed/missing) may an
-    # agent payload that ran local read-only IPMI fill power/DCMI gaps.
-    if (!identical(merged$sources$ipmi$state, "collected")) {
-      agent_node <- tryCatch({
-        nf <- file.path(COPS_NODES_DIR, paste0(hostname, ".json"))
-        if (cops_fs_exists(nf))
-          jsonlite::fromJSON(nf, simplifyVector = FALSE) else NULL
-      }, error = function(e) NULL)
-      ag <- if (is.list(agent_node)) agent_node$ipmi else NULL
-      ag_power <- tolower(cops_or_dash(if (is.list(ag)) ag$power else "", ""))
-      if (ag_power %in% c("on", "off")) {
-        if (identical(merged$power, "unknown")) merged$power <- ag_power
-        merged$bmc_check <- cops_or_dash(merged$bmc_check, "ipmi_inband")
-        if (is.null(merged$dcmi_power) && !is.null(ag$dcmi_power)) {
-          merged$dcmi_power <- ag$dcmi_power
-        }
-      }
     }
 
     # OS domain ("ssh" record — produced by the node's agent).
@@ -4271,11 +4092,9 @@ cops_merge_collection <- function() {
       collected_at = slurm$collected_at,
       source_state = merged$sources$slurm$state)
     merged$jobs <- if (!is.null(slurm$jobs)) slurm$jobs else list()
-    # Health contract under the agent architecture: power state and OS
-    # telemetry both come from the node's agent.  A powered-on node whose
-    # agent is unreachable is AGENT UNAVAILABLE — never a cue for a hidden
-    # SSH/IPMI retry; a powered-off node reports OFF from the last-known
-    # power state, and every source ages into STALE on its own clock.
+    # BMC power and OS telemetry have independent producers. A current OOB
+    # power-on reading plus an unreachable agent is AGENT UNAVAILABLE; a
+    # powered-off reading remains OFF, and each source ages on its own clock.
     merged$health <- list(state = if (ssh_current && identical(merged$ssh_status, "reachable")) "HEALTHY"
       else if (ipmi_current && identical(merged$power, "off")) "OFF"
       else if (ipmi_current && identical(merged$power, "bmc_unreachable")) "HARDWARE UNAVAILABLE"
@@ -4287,7 +4106,7 @@ cops_merge_collection <- function() {
       else if (merged$power %in% c("on", "off")) "ok" else "not_collected"
     merged$modes <- list(
       power_state = list(value = NULL, status = power_mode_status,
-                         label = merged$power, source = "agent",
+                         label = merged$power, source = "ipmi",
                          collected_at = merged$sources$ipmi$collected_at),
       health = list(value = NULL, status = if (merged$health$state == "UNKNOWN") "not_collected" else "ok",
                     label = merged$health$state, source = "merged"),
@@ -4757,7 +4576,7 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   cops_ensure_collection_dirs()
   # Source vocabulary: "nodes" is the managed-node sweep — a fan-out over the
   # Target Agent HTTP(S) API (each agent produces OS-native telemetry only;
-  # it carries no IPMI path).  "slurm" is the independent scheduler source.
+  # it carries no IPMI telemetry path). "slurm" is the scheduler source.
   # BMC data comes from the management-side FreeIPMI OOB collector —
   # "ipmi"/"ssh" remain only as on-disk record domains and are normalized
   # here in case a stale internal caller still passes them.

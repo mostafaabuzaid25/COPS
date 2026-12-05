@@ -8,7 +8,7 @@ COPS has three logical collection domains with independent state and provenance:
 2. **Node OS telemetry** — the same Target Agent HTTP API on each managed node.
 3. **Slurm** — Target Agent HTTP API on each configured Slurm head/login host.
 
-The only BMC transport is management-side out-of-band FreeIPMI: the agent carries **no IPMI path** — hardware data is *produced* on the management host by `bin/cops-oob-collect` talking remote LAN to the BMC.
+The only BMC telemetry/control transport is management-side out-of-band FreeIPMI: the agent carries **no IPMI telemetry path** — hardware data is *produced* on the management host by `bin/cops-oob-collect` talking remote LAN to the BMC. One-shot local account bootstrap is separate and does not supply BMC readings.
 
 Legacy SSH/pdsh collectors are fully removed. The Target Agent API is the only managed-node collection transport; `cops-collect --ipmi/--ssh` are refused, and `bin/cops-collect-one-node`/`bin/cops-collect-parallel` are deleted.
 
@@ -116,7 +116,7 @@ The agent's SEL read/clear and hardware power endpoints are retired —
 they return honest `unsupported`/404.  On the node, `HardwareCollector`
 resolves OS-native providers only (`OsNativeProvider` — `/proc`, `/sys`,
 DMI, `lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`, `nvidia-smi`,
-`ethtool`, machine-id); there is no IPMI path in the agent.
+`ethtool`, machine-id); there is no IPMI telemetry path in the agent.
 
 BMC-facing capabilities are served by the management-side FreeIPMI
 collector (`bin/cops-oob-collect` → `cops_oob_collect_fleet`), which

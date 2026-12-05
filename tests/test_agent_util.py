@@ -143,12 +143,9 @@ class CollectNodePayloadTests(unittest.TestCase):
         legacy._PREV_PROC_STAT = None
 
     def _node(self, stat):
-        fake_ipmi = {"power": "on", "power_status": 0}
         fake_ssh = {"status": 0, "stdout_b64": "", "stderr_b64": "",
                     "fallback": False}
-        with mock.patch.object(legacy, "collect_ipmi",
-                               return_value=dict(fake_ipmi)), \
-             mock.patch.object(legacy, "collect_ssh",
+        with mock.patch.object(legacy, "collect_ssh",
                                return_value=dict(fake_ssh)), \
              mock.patch.object(legacy, "run",
                                return_value=(0, "node1.example\n", "")), \
@@ -160,6 +157,8 @@ class CollectNodePayloadTests(unittest.TestCase):
 
     def test_payload_contract(self):
         rec = self._node(STAT_A)
+        self.assertNotIn("ipmi", rec)
+        self.assertFalse(rec["ssh"]["skipped"])
         self.assertIn("utilization", rec)
         self.assertEqual(rec["cpu_status"], "warming_up")
         u = rec["utilization"]
