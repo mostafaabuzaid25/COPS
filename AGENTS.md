@@ -329,6 +329,7 @@ python3 tests/test_agent_vnc_provision.py        # in-band racadm VNC provisioni
 python3 tests/test_cops_api.py                   # cops-api edge security + heartbeat fast path (ssh_access reply/drain)
 Rscript --vanilla tests/test-ssh-ca.R            # SSH CA mint/sign/node-record/reply/console-args contract
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
+bash tests/test-installer-freeipmi.sh           # installer freeipmi block: set -u safety, edge-index-only, repo.key reconstruct
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
 

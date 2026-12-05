@@ -16,6 +16,13 @@ const themes = ['light', 'dark'];
 const results = [], captures = [], errors = [];
 const failedRequests = [];
 const controlCoverage = new Map(), drivenControls = new Map();
+async function reveal(link) {
+  const groups = link.locator('xpath=ancestor::details');
+  for (let i = 0; i < await groups.count(); i++) {
+    const group = groups.nth(i);
+    if (await group.getAttribute('open') === null) await group.locator(':scope > summary').click();
+  }
+}
 // These are the only dynamic text normalizations. Operational numbers,
 // units, profile/status words, column labels and ordinary paths stay exact.
 const normalizations = [
@@ -23,7 +30,9 @@ const normalizations = [
   {name:'display timestamp', pattern:/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?(?:Z| UTC| EDT| EST)?\b/g, replace:'<timestamp>'},
   {name:'source time-only clock', pattern:/\b\d{2}:\d{2}:\d{2} [AP]M\b/g, replace:'<source-clock>'},
   {name:'relative age', pattern:/\b\d+(?:\.\d+)?\s*(?:seconds?|minutes?|hours?|days?|[smhd])(?:\s+\d+\s*[smhd])?\s+ago\b/gi, replace:'<age> ago'},
-  {name:'fixture sandbox', pattern:/\/tmp\/cops-ui-verify\.[A-Za-z0-9]+/g, replace:'<fixture>'}
+  {name:'fixture sandbox', pattern:/\/tmp\/cops-ui-verify\.[A-Za-z0-9]+/g, replace:'<fixture>'},
+  {name:'render duration', pattern:/rendered in \d+(?:\.\d+)?\s*m?s/g, replace:'rendered in <ms>'},
+  {name:'uptime', pattern:/uptime \d+(?:\.\d+)?s/g, replace:'uptime <s>'}
 ];
 function stableText(text) {
   for (const item of normalizations) text = text.replace(item.pattern,item.replace);
@@ -173,7 +182,9 @@ async function nested(page, value, width) {
       console.log('INFO fixture draft reset before ' + section + ': ' + count);
       await page.evaluate(() => window.CopsPending.clear());
     }
-    await page.locator('.cops-admin-nav [data-admin-section=' + JSON.stringify(section) + ']').click();
+    const link = page.locator('.cops-admin-nav [data-admin-section=' + JSON.stringify(section) + ']');
+    await reveal(link);
+    await link.click();
     driven('admin:' + section,'real admin section click; mount checked separately');
     const mounted = await page.waitForSelector('.cops-admin-section[data-admin-section=' + JSON.stringify(section) + ']', {timeout: 20000}).then(() => true).catch(() => false);
     check('Config-' + section + ': admin section mounts', mounted);

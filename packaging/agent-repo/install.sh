@@ -619,14 +619,22 @@ else
   if [ -z "$VPY" ] || [ ! -x "$VPY" ]; then VPY=$(command -v python3 2>/dev/null); fi
   # Enrolled-node re-runs reach this step before the bootstrap session
   # exports PIP_INDEX_URL — reconstruct it from the persisted repo key so
-  # the pip wheel stays the primary path (edge index, never PyPI).
-  if [ -z "$PIP_INDEX_URL" ] && [ -s /etc/cops-agent/repo.key ]; then
+  # the pip wheel stays the primary path (edge index, never PyPI).  The
+  # edge cert is the self-signed COPS CA: pip needs the staged anchor to
+  # verify it (same export the package-install path makes below).
+  if [ -z "${PIP_INDEX_URL:-}" ] && [ -s /etc/cops-agent/repo.key ]; then
     _FK=$(tr -d "[:space:]" < /etc/cops-agent/repo.key 2>/dev/null)
     if [ -n "$_FK" ]; then
       export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
+      [ -s /etc/cops-agent/ca.crt ] && \
+        export REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
     fi
   fi
-  if [ -n "$VPY" ] && [ -x "$VPY" ]; then
+  # The wheel path exists only when a keyed edge index is known — a bare
+  # pip would resolve public PyPI, which is never a COPS package source.
+  # Fresh installs land here before bootstrap stages the index (no
+  # repo.key yet) and take the os-package fallback below.
+  if [ -n "${PIP_INDEX_URL:-}" ] && [ -n "$VPY" ] && [ -x "$VPY" ]; then
     if "$VPY" -m pip install --quiet --no-input freeipmi-tools >/dev/null 2>&1; then
       VBIN=$(dirname "$VPY")
       mkdir -p /usr/local/sbin 2>/dev/null
