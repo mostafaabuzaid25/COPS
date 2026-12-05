@@ -30,7 +30,10 @@ python3 - "$REPO/config/site.template.yml" <<'PY' || bad "template parse/sanitiz
 import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
 assert isinstance(doc, dict) and doc, "template parses to a map"
-raw = open(sys.argv[1]).read()
+# Active (uncommented) content must be site-agnostic — comments may
+# document real provider ids (e.g. cwru_ldap) and example values.
+raw = "\n".join(line.split("#", 1)[0]
+                for line in open(sys.argv[1]).read().splitlines())
 for site in ("case.edu", "cwru", "192.168.", "login.case.edu",
              "ldap.case.edu", "markov", "pioneer", "ollama", "11434"):
     assert site not in raw, f"site-specific value in template: {site}"

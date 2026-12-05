@@ -514,7 +514,8 @@ expect(gate > 0L && evaluation > gate,
        "Shiny evaluation remains behind the explicit disabled-by-default development escape hatch")
 worker_source <- paste(readLines("bin/cops-notify", warn = FALSE), collapse = "\n")
 expect(grepl("cops-notify-evaluate.lock", worker_source, fixed = TRUE) &&
-       grepl("BEGIN IMMEDIATE", worker_source, fixed = TRUE),
+       (grepl("BEGIN IMMEDIATE", worker_source, fixed = TRUE) ||
+        grepl("cops_db_begin_immediate", worker_source, fixed = TRUE)),
        "the background worker retains process and SQLite write serialization")
 cat("OK\n")
 

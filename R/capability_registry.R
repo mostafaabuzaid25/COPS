@@ -248,7 +248,9 @@ COPS_CAPABILITY_REGISTRY <- list(
   list(id = "bmc.credentials.manage", user_facing = TRUE,
        permission = "bmc.creds.manage",
        ui_surface = "config/infrastructure/bmc-credentials",
-       control = "bmc_cred_profile_save",
+       # Agent-provisioned model: the surface has no save control — its
+       # only action is the read-only reachability probe.
+       control = "bmc_cred_verify",
        browser_test = "cops-ui-verify:bmc-creds"),
   list(id = "backup.create",    user_facing = TRUE,
        permission = "backup.manage",
