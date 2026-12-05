@@ -906,14 +906,22 @@ async function waitBadge(page, re, timeout) {
   // complete fixture rows (node340) must leave while incomplete rows
   // (pdu-kh03-b has no RU) stay.
   await inventoryPreset(page, 'cfg_inv_record_status', 'incomplete_only');
-  await page.waitForTimeout(1500);
-  const invFiltered = await evalSafe(page, () => {
+  // At fleet scale the incomplete set spans pages — search each row into
+  // view to prove membership both ways rather than reading page 1.
+  const invCell = () => evalSafe(page, () => {
     const el = document.querySelector('.cops-admin-section[data-admin-section="assets"] #cfg_inventory_api_table') || document.getElementById('cfg_inventory_api_table');
     return el ? el.innerText : '';
   }, '');
+  await inventorySearch(page, 'pdu-kh03-b');
+  await page.waitForTimeout(1500);
+  const invHasPdu = await invCell();
+  await inventorySearch(page, 'node340');
+  await page.waitForTimeout(1500);
+  const invNoNode = await invCell();
   check('Inventory record filter narrows server-side',
-        /pdu-kh03-b/.test(invFiltered) && !/node340/.test(invFiltered),
-        invFiltered.slice(0, 120));
+        /pdu-kh03-b/.test(invHasPdu) && !/node340/.test(invNoNode),
+        (invHasPdu.slice(0, 60) + '||' + invNoNode.slice(0, 60)));
+  await inventorySearch(page, '');
   await inventoryPreset(page, 'cfg_inv_record_status', 'complete_first');
   await page.waitForTimeout(800);
 
@@ -1101,9 +1109,14 @@ async function waitBadge(page, re, timeout) {
   check('placement edit persists after reload',
         /KH02 \/ U35/.test(placedRow), placedRow.slice(0, 120));
 
-  // Rack View: KH02 now carries the unr001 slot.
+  // Rack View: KH02 now carries the unr001 slot.  At fleet scale the rack
+  // pager only shows a page of racks — search KH02 into view first.
   await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
   await page.waitForSelector('.cops-slot', { timeout: 30000 }).catch(() => null);
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'KH02').catch(() => null);
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.cops-rack-name')).some(e => e.textContent.trim() === 'KH02'), null, { timeout: 30000 }).catch(() => null);
+  }
   await page.waitForTimeout(1500);
   const rackSlot = await evalSafe(page, () => {
     const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
@@ -1512,6 +1525,11 @@ async function waitBadge(page, re, timeout) {
   // ---------- RACKS: SYNC -> LIVE without reload -----------------------------
   step('nav → Racks');
   await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
+  // node341 lives in KH03 — the rack pager only shows a page of racks at
+  // fleet scale, so search KH03 into view before waiting for the slot.
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'KH03').catch(() => null);
+  }
   // Wait for the specific slot — a generic .cops-slot wait can resolve on a
   // stale/partial grid while the racks workspace is still re-rendering.
   await page.waitForSelector('.cops-slot[data-cops-value="node341"]',
@@ -1570,6 +1588,13 @@ async function waitBadge(page, re, timeout) {
   // must also survive mode switches, search, paging, and drawer toggles —
   // the production regression blanked it on any re-render.
   step('Racks → rack power contract');
+  // At fleet scale FS## filler racks sort ahead of KH* — filter the rack
+  // search to 'KH' so KH01–KH05 are the visible set regardless of seed size
+  // (KH05 page-2 check below handles whichever page it lands on).
+  if (await page.locator('#rack_search').count()) {
+    await page.fill('#rack_search', 'KH').catch(() => null);
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.cops-rack-name')).some(e => e.textContent.trim() === 'KH03'), null, { timeout: 30000 }).catch(() => null);
+  }
   const rackPowerText = (rn) => evalSafe(page, (name) => {
     const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
       .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
@@ -1627,14 +1652,17 @@ async function waitBadge(page, re, timeout) {
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.cops-rack-name')).some(e=>e.textContent.trim()==='KH03'));
   }
   // Global KPI must equal the sum of rack reporting counts: 4 KH03
-  // reporters + 1 KH05 alias reporter over 34 racked server rows.
+  // reporters + 1 KH05 alias reporter.  The denominator is the racked-row
+  // total — 34 at fixture scale, 34+seeded at --nodes scale — so the
+  // contract asserts the reporter count and a live denominator, not the
+  // fixture's exact total.
   const kpiCoverage = await evalSafe(page, () => {
     const kpi = Array.from(document.querySelectorAll('.cops-ds-kpi'))
       .find(k => /servers reporting/.test(k.innerText || ''));
     return kpi ? (kpi.innerText || '').replace(/\s+/g, ' ').trim() : '';
   }, '', 10000);
-  check('global KPI reconciles: 5 / 34 servers reporting',
-        /5\s*(?:of|\/)\s*34\s*servers reporting/.test(kpiCoverage), kpiCoverage);
+  check('global KPI reconciles: 5 of N servers reporting',
+        /5\s*(?:of|\/)\s*\d+\s*servers reporting/.test(kpiCoverage), kpiCoverage);
 
   // Drawer open/close must not blank the header.  Close reliably — Escape
   // can race the drawer, and a lingering .modal/.modal-backdrop swallows

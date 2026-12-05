@@ -19,6 +19,8 @@ Harness: `bin/cops-ui-verify` mock mode — dedicated fixture Shiny on 127.0.0.1
 | ~22:0x–22:1x | `verify.js` `--nodes 2000` | **8 FAIL + early abort** | 0 | driver scale-assumption gaps (F-010): rack-power contract/slot checks expect small-fixture ordering; FS## filler racks list first → run died at rack-power `waitForFunction` |
 | ~22:2x | `workspace-perf.js` `--nodes 2000` | **9/12** | 0 | **P1 measured**: topology 11.3s, hardware_issues 5.8s vs 4s budget (F-008/F-009); re-run after micro-opts 11.15s — DOM-mass bound |
 | ~22:3x | `workspace-perf.js` `--nodes 2000` (after micro-opts) | **9/12** | 0 | topology 11.15s — O(n²)→O(n) + batched layout reads landed, impact ~nil → virtualization required |
+| ~23:0x | `workspace-perf.js` `--nodes 2000` (after lazy-mount) | **9/12** | 0 | topology 11.36s / 2500 DOM — no delta (expand-all driver flow = worst case; per-subnet server lazy-load already exists → F-008 reclassified) |
+| ~22:5x–23:3x | `mission-control-network-vms.js` | **166/166 PASS** (final run) | 0 | previously unrun driver; iterate: 16→106→140→166 as F-012 reveal + F-013 capability/merged-schema fixes landed; exercises Network/VM companion workflow, user drawer, agents-fleet tables × light/dark |
 
 ## Performance measurements (fixture, warm navigation)
 
