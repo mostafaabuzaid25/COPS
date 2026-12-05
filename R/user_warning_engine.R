@@ -17,6 +17,7 @@ cops_uwarn_defaults <- list(
   require_verified_recipient = TRUE,
   deduplicate_by_incident = TRUE,
   cc_recipients = list(),
+  email_fallback_domain = "",
   base_url_path = "#workloads")
 
 cops_uwarn_cfg <- function() {
@@ -43,7 +44,27 @@ cops_uwarn_cfg <- function() {
   cfg$cc_recipients <- cfg$cc_recipients[
     nzchar(cfg$cc_recipients) &
       vapply(cfg$cc_recipients, cops_email_valid, logical(1))]
+  cfg$email_fallback_domain <- tolower(trimws(
+    cops_or_dash(cfg$email_fallback_domain, "")))
   cfg
+}
+
+#' Resolve the deliverable address: the stored (LDAP-enriched) email wins;
+#' when it is missing or invalid and email_fallback_domain is configured,
+#' synthesize <network_id>@<domain>.  The synthesized address is the
+#' deployment's canonical mailbox — it satisfies require_verified_recipient
+#' by construction but never marks the stored record verified.
+cops_uwarn_resolve_email <- function(user, cfg = cops_uwarn_cfg()) {
+  email <- trimws(cops_or_dash(user$email, ""))
+  if (nzchar(email) && cops_email_valid(email))
+    return(list(email = email, fallback = FALSE))
+  dom <- cfg$email_fallback_domain
+  nid <- trimws(cops_or_dash(user$network_id, ""))
+  if (nzchar(dom) && grepl("^[A-Za-z0-9._%+-]+$", nid)) {
+    cand <- paste0(nid, "@", dom)
+    if (cops_email_valid(cand)) return(list(email = cand, fallback = TRUE))
+  }
+  list(email = "", fallback = FALSE)
 }
 
 #' Authenticated review links — built from the configured public FND like
@@ -268,7 +289,7 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
       "unclassified process"),
     display_name = cops_uwarn_friendly_name(
       user$display_name, user$network_id %||% "there"),
-    recipient_email = cops_or_dash(user$email, ""),
+    recipient_email = cops_uwarn_resolve_email(user)$email,
     cluster = cops_uwarn_cluster(inc$cluster, inc$node,
                                  slurm_info$cluster_name),
     hostname = cops_or_dash(inc$node, "your HPC login session"),
@@ -381,10 +402,12 @@ cops_uwarn_idem_key <- function(incident_id, credit_txn_id, notice_type,
 cops_uwarn_gate <- function(user, origin = "manual", bypass_cooldown = FALSE) {
   cfg <- cops_uwarn_cfg()
   if (!isTRUE(cfg$enabled)) return(list(ok = FALSE, reason = "disabled"))
-  email <- cops_or_dash(user$email, "")
-  if (!nzchar(email) || !cops_email_valid(email))
+  resolved <- cops_uwarn_resolve_email(user, cfg)
+  if (!nzchar(resolved$email))
     return(list(ok = FALSE, reason = "missing_email"))
-  if (isTRUE(cfg$require_verified_recipient) &&
+  # A domain-fallback address is the canonical mailbox by construction —
+  # the verified-recipient requirement only gates foreign/stored addresses.
+  if (isTRUE(cfg$require_verified_recipient) && !isTRUE(resolved$fallback) &&
       !isTRUE(as.integer(user$email_verified) == 1L))
     return(list(ok = FALSE, reason = "unverified_recipient"))
   # Manual sends/resends are deliberate admin actions — never gated by
@@ -518,9 +541,11 @@ cops_user_warning_preview <- function(user, template_id, incident = NULL,
   rendered <- cops_user_warning_render(template_id, data)
   if (is.null(rendered)) return(list(ok = FALSE, reason = "render_failed"))
   gate <- cops_uwarn_gate(user)
+  resolved <- cops_uwarn_resolve_email(user)
   list(ok = TRUE, rendered = rendered, data = data,
-       recipient = cops_or_dash(user$email, ""),
+       recipient = resolved$email,
        recipient_verified = isTRUE(as.integer(user$email_verified) == 1L),
+       recipient_fallback = isTRUE(resolved$fallback),
        sendable = isTRUE(gate$ok), gate_reason = gate$reason)
 }
 

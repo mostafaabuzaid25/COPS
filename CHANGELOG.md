@@ -78,6 +78,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sentinel silently skipped all later migrations on existing stores.
 - `cops_uwarn_cfg` refreshes routing config on mtime like other readers,
   so yml changes apply without restart.
+- **Email fallback domain** (`email_fallback_domain` under
+  `user_warning_email`): when LDAP/stored data has no valid email, mail
+  goes to `<network_id>@<domain>` instead of being suppressed —
+  synthesized addresses satisfy `require_verified_recipient` by
+  construction without marking the record verified; unsafe localparts
+  still fail closed.
 
 ### Agent 1.3.11 — staged-binary staleness check hashes content
 

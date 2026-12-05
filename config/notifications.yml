@@ -122,3 +122,6 @@ user_warning_email:
   deduplicate_by_incident: yes
   # Every queued user warning also Cc:s these addresses (oversight copy).
   cc_recipients: []
+  # When LDAP/stored data has no email for a user, mail goes to
+  # <network_id>@<this domain> instead of being suppressed.  Empty = off.
+  email_fallback_domain: ''

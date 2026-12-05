@@ -66,7 +66,8 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     max_per_user_per_day = 2,
     require_verified_recipient = TRUE,
     deduplicate_by_incident = TRUE,
-    cc_recipients = list()
+    cc_recipients = list(),
+    email_fallback_domain = ""
   ),
   # Slurm state-classification policy used by R/notification_slurm.R.
   slurm = list(

@@ -3329,3 +3329,20 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   `48fece27`, user_warning_engine `96bbac94`, auth_email `bf178406`,
   notification_delivery, notification_config).  `bin/cops-deploy-audit`
   → IN SYNC.
+
+## 2026-12-04 — User-warning email fallback domain (uid@case.edu)
+
+- Request: when LDAP has no email, send to <user>@case.edu.
+- `user_warning_email.email_fallback_domain` (notifications.yml) —
+  `cops_uwarn_resolve_email()` returns stored/LDAP email when valid,
+  else `<network_id>@<domain>`; unsafe localparts and unconfigured
+  deployments fail closed (empty = off).  Fallback satisfies
+  `require_verified_recipient` without persisting `email_verified`;
+  preview exposes `recipient_fallback` for honesty.
+- Prod yml: `email_fallback_domain: case.edu` (with the earlier
+  `cc_recipients: [hpc-admin@case.edu]`).
+- Live-verified in CT100: user `yxs1432` (NULL email) → resolved
+  `yxs1432@case.edu`, `cops_uwarn_gate` origin=automatic → ok:TRUE.
+  5+ prod users currently lack stored emails — all now reachable.
+- Deployed `user_warning_engine.R` `2eb41346`, `notification_config.R`
+  `5c8eea72` == working tree; `cops-app` active; audit IN SYNC.
