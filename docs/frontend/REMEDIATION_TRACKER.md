@@ -11,24 +11,54 @@ Baseline: `efda2b61`. Status: discovered / in progress / fixed / verified / bloc
 | F-003 | P2 | `Include` inside a `Match` block counted as drop-in coverage → `HostCertificate` match-scoped, `sshd -t` rollback fleet-wide | `_include_covers_dropin` only counts Include before first Match | `test_agent_ssh_access.py::test_apply_match_scoped_include_uses_marked_block`; fleet rollout 1.3.15: 266 applied |
 | F-004 | P2 | Converged beats never drained → record kept stale `apply_result` (config_invalid) forever | `_ssh_apply_note` fast-path patch on serial-match beats | `test_cops_api.py::test_ssh_access_reply_updates_apply_note_on_converged`; live record flipped `applied` |
 
-## Discovered — driver/tooling gaps (P3)
+## Discovered — driver/tooling gaps (P3) — FIXED this cycle
 
-| ID | Issue | Note |
-|---|---|---|
-| F-005 | `mission-control-pro.js` nested-section click: `data-admin-section="assets"` inside collapsed `<details>` — driver doesn't call `reveal()` before click (element exists, not visible) | Driver-flow gap; the product accordion is correct behavior. Could scrollIntoView/reveal in driver. |
+| ID | Issue | Fix | Verification |
+|---|---|---|---|
+| F-005 | `mission-control-pro.js`: admin-section click inside collapsed `<details>` timed out (element resolved, not visible) | added `reveal()` helper (opens ancestor details) + applied before section click | baseline re-capture: 707/707, 183 captures (was 43 — all admin sections + drawers now covered) |
+| F-006 | `mission-control-pro.js` normalizations missed `rendered in <ms>`, `uptime <s>`, 12-h `updated` clocks, offset ISO timestamps, byte sizes, `age <s>`, `3 min ago` (`min`/`secs`/`hrs` variants) | extended `stableText` patterns | after-phase: the normalized families no longer diff |
+| F-007 | `stableLines`/`stableCells` normalized at capture only — every normalization addition invalidated stored baselines | compare-time normalization on BOTH sides (`before.map(stableText)` vs `dom.map(stableText)`) | baselines survive future normalization changes |
+
+## Parity-contract result (mission-control-pro, after phase)
+
+**2177/2184 PASS** across 183 captures (9 surfaces × 4 widths × 2 themes + drawers). All structural keys preserved exactly: `controls`, `headings`, `outputIds`, `tabs`, `visibleLabels`, `rackMetadata`.
+
+Residual 7 FAILs — documented inherent dynamics, not data loss:
+- `Config-api-health` request-stat cells (avg/min/max ms per route) — live per-run values; route labels + structure preserved.
+- `Config-agents-enrollment` `3 min ago` — relative-age variant now normalized (fix landed after that run).
+- `Config-collection` status block — async settle flake (section mounts; populated block arrives post-capture at that width).
+
+## Verified this cycle (additional drivers)
+
+| Area | Result |
+|---|---|
+| Role-dependent views | `mission-control-roles.js` **163/163 PASS** — viewer/operator/root × light/dark; workload identity contract (API↔DOM parity), reveal/masking permission flags, overflow checks. Harness exit 4 = immutability trip on `config/site.yml` + `/etc/cops-agent/agent.yml` mid-run operator/agent drift — not app output |
+| Login + landing fast path | `--login` **12/12 PASS** — restored-session shell 3.6s/10s budget, first rack paint 4.0s/15s, 0 console errors |
+| Setup wizard | `--setup` **39/39 PASS** — full wizard walkthrough: admin bootstrap, site save, `setup.json` READY, token burned, SETUP_REQUIRED removed |
+
+## Discovered — scale performance (measured, `--nodes 2000`)
+
+| ID | Sev | Issue | Evidence | State |
+|---|---|---|---|---|
+| F-008 | **P1** | `network_topology` ~11.3 s vs 4 s budget (2.8×) at 2k. Landed: lazy row mount on first cluster open, O(n²)→O(n) focus lookup, batched connector layout — **no measured delta** (still 2500 DOM/11.36s); driver settle or server payload dominates | 3× `workspace-perf` 2k runs — PERFORMANCE_REPORT | **in progress** — needs phase instrumentation (payload vs mount) |
+| F-009 | **P1** | `hardware_issues` ~6 s vs 4 s at 2k — root cause: `issues_ui.R` eager full-table HTML blob, **no pagination** | 2k runs + `issues_ui.R:327-357` | in progress — wire existing keyset/paged-table path |
+| F-010 | P3 | `verify.js` suite is not scale-safe: rack-power contract, slot `node341`, KH03-wrap and inventory-filter checks assume small-fixture ordering (rack view lists FS## filler racks first) → 8 FAILs + early `waitForFunction` timeout killed the run partway | `/tmp/ui-scale2k.log` | in progress — driver should target fixture racks by name, not first-listed |
+| F-011 | P3 | `clusters` 4011 ms at 2k — marginal +11 ms over budget | same run | monitor |
+| F-012 | P3 | `mission-control-network-vms.js` (previously unrun): agents-fleet nav click inside collapsed `<details>` — same class as F-005; reveal fix landed, syntax-verified, re-run progressed workflow deeper | `/tmp/ui-netvms3.log` — 140 PASS | in progress |
+| F-013 | P3 (driver) | Drawer `.nav a[data-value=history]` timeout — **classified**: tab is capability-gated (`user:warning:history:view`, `user_ui.R:35`); fixture session lacks the grant → element correctly absent. Driver must grant capability or skip. Phone column-retention FAIL — **classified**: driver expects pre-merge `Agent`/`Installed`/`Release` trio; actual table uses merged `Version` column per AGENTS.md density-budget rule → stale `expectedHeaders` list at driver line 254 | `/tmp/ui-netvms3.log`; `user_ui.R:35`; `mission-control-network-vms.js:254` | in progress — update expectedHeaders to merged schema + grant history capability |
 
 ## Open audit items (not yet verified — honest status)
 
 | Area | State |
 |---|---|
-| Login + first-run setup wizard | `--login`/`--setup` driver modes exist; not run this cycle |
-| Role-dependent views (viewer/operator) | `mission-control-roles.js` driver exists; not run this cycle |
-| Scale fixture renders (500/2k/10k nodes) | `--nodes` seeding exists; not run |
-| axe-core scan | no driver; candidate |
+| Scale fixture renders | 2k measured (findings above); 500 and 10k pending |
+| axe-core scan | blocked: axe-core not in `ui-harness/node_modules` — needs dep add or pa11y equivalent |
 | Screen-reader pass | manual; not done |
 | styles.css (5155 ln) → token migration completeness | design system exists alongside; per-rule migration audit not done |
-| `mission-control-pro` after-phase diff | baseline captured (43 captures/45 JSONs); after-phase runs on change |
+| `Config-collection` capture-timing flake | P3 — settle-wait candidate in driver |
 
 ## Blocked
 
-None.
+| Item | Blocker |
+|---|---|
+| axe-core automated scan | dependency absent in UI harness; add `@axe-core/playwright` to `ui-harness` or install pa11y |

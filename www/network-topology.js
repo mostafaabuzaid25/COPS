@@ -586,16 +586,32 @@
         var clusterKey = hardwareKey + '\n' + cluster;
         var clusterDetails = element('details', 'cops-net-flow-cluster-group');
         clusterDetails.dataset.cluster = cluster;
+        clusterDetails._copsCidr = cidr;
+        clusterDetails._copsNodes = grouped[hardware][cluster].sort(function(a, b) { return a.hostname.localeCompare(b.hostname); });
         clusterDetails.open = state.expandedClusters[clusterKey] === true;
         var clusterSummary = element('summary', 'cops-net-flow-branch-summary cops-net-flow-cluster-summary');
         clusterSummary.appendChild(element('span', 'cops-net-flow-branch-icon', 'CL'));
         clusterSummary.appendChild(element('span', 'cops-net-flow-branch-name', cluster));
         clusterSummary.appendChild(element('span', 'cops-net-flow-branch-count', grouped[hardware][cluster].length));
         clusterDetails.appendChild(clusterSummary);
-        clusterDetails.addEventListener('toggle', function() { state.expandedClusters[clusterKey] = clusterDetails.open; scheduleConnectors(); });
+        clusterDetails.addEventListener('toggle', function() { mountClusterRows(clusterDetails); state.expandedClusters[clusterKey] = clusterDetails.open; scheduleConnectors(); });
+        hardwareDetails.appendChild(clusterDetails);
+        mountClusterRows(clusterDetails);
+      });
+      fragment.appendChild(hardwareDetails);
+    });
+    holder.appendChild(fragment);
+    applyFocus();
+    scheduleConnectors();
+  }
 
-        grouped[hardware][cluster].sort(function(a, b) { return a.hostname.localeCompare(b.hostname); }).forEach(function(node) {
-          var row = element('button', 'cops-net-flow-node');
+  function mountClusterRows(clusterDetails) {
+    if (!clusterDetails._copsNodes) return;
+    var nodes = clusterDetails._copsNodes;
+    var cidr = clusterDetails._copsCidr;
+    clusterDetails._copsNodes = null;
+    nodes.forEach(function(node) {
+      var row = element('button', 'cops-net-flow-node');
           row.type = 'button';
           row.dataset.nodeId = node.id;
           row.dataset.hostname = node.hostname;
@@ -603,7 +619,7 @@
           row.setAttribute('aria-label', 'Open ' + node.hostname + ' topology interface details');
           var main = element('span', 'cops-net-flow-node-main');
           main.appendChild(element('span', 'cops-net-flow-node-name', node.hostname));
-          main.appendChild(element('span', 'cops-net-flow-node-cluster', 'Cluster: ' + cluster));
+          main.appendChild(element('span', 'cops-net-flow-node-cluster', 'Cluster: ' + clusterDetails.dataset.cluster));
           main.appendChild(element('span', 'cops-net-flow-node-meta', [node.interfaces, node.addresses].filter(Boolean).join(' · ')));
           row.appendChild(main);
           row.appendChild(element('span', 'cops-net-flow-node-count', node.interface_count + (node.interface_count === 1 ? ' iface' : ' ifaces')));
@@ -637,15 +653,8 @@
               Shiny.setInputValue('node_click', node.hostname, {priority: 'event'});
             }, 0);
           });
-          clusterDetails.appendChild(row);
-        });
-        hardwareDetails.appendChild(clusterDetails);
-      });
-      fragment.appendChild(hardwareDetails);
+      clusterDetails.appendChild(row);
     });
-    holder.appendChild(fragment);
-    applyFocus();
-    scheduleConnectors();
   }
 
   function requestNodes(cidr) {
@@ -819,17 +828,24 @@
     var rootX = (rootRect.left - stageRect.left) / state.scale + rootRect.width / state.scale / 2;
     var rootY = (rootRect.bottom - stageRect.top) / state.scale;
     var cards = stage.querySelectorAll('.cops-net-flow-domain');
+    var specs = [];
     Array.prototype.forEach.call(cards, function(card) {
       var rect = card.getBoundingClientRect();
-      var x = (rect.left - stageRect.left) / state.scale + rect.width / state.scale / 2;
-      var y = (rect.top - stageRect.top) / state.scale;
-      var middle = rootY + Math.max(28, (y - rootY) * 0.48);
-      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', 'M ' + rootX + ' ' + rootY + ' V ' + middle + ' H ' + x + ' V ' + y);
-      var color = getComputedStyle(card).getPropertyValue('--cops-net-domain-color').trim() || '#8b949e';
-      path.setAttribute('stroke', color);
-      svg.appendChild(path);
+      specs.push({
+        x: (rect.left - stageRect.left) / state.scale + rect.width / state.scale / 2,
+        y: (rect.top - stageRect.top) / state.scale,
+        color: getComputedStyle(card).getPropertyValue('--cops-net-domain-color').trim() || '#8b949e'
+      });
     });
+    var fragment = document.createDocumentFragment();
+    specs.forEach(function(spec) {
+      var middle = rootY + Math.max(28, (spec.y - rootY) * 0.48);
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M ' + rootX + ' ' + rootY + ' V ' + middle + ' H ' + spec.x + ' V ' + spec.y);
+      path.setAttribute('stroke', spec.color);
+      fragment.appendChild(path);
+    });
+    svg.appendChild(fragment);
   }
 
   function scheduleConnectors() {
@@ -854,10 +870,25 @@
     Object.keys(nodeMap).forEach(function(cidr) {
       toggleSubnet(cidr, true);
     });
-    var nodeIds = [];
-    Object.keys(nodeMap).forEach(function(cidr) { nodeIds = nodeIds.concat(nodeMap[cidr] || []); });
+    var nodeIdSet = {};
+    Object.keys(nodeMap).forEach(function(cidr) {
+      (nodeMap[cidr] || []).forEach(function(id) { nodeIdSet[id] = true; });
+    });
+    // Lazy clusters mount their node rows on first open — open matching
+    // clusters (and their hardware groups) before marking rows below.
+    Array.prototype.forEach.call(frame.querySelectorAll('.cops-net-flow-cluster-group'), function(cluster) {
+      var pending = cluster._copsNodes || [];
+      var hit = false;
+      for (var i = 0; i < pending.length; i++) { if (nodeIdSet[pending[i].id] === true) { hit = true; break; } }
+      if (hit) {
+        cluster.open = true;
+        mountClusterRows(cluster);
+        var hardware = cluster.closest('.cops-net-flow-hardware-group');
+        if (hardware) hardware.open = true;
+      }
+    });
     Array.prototype.forEach.call(frame.querySelectorAll('.cops-net-flow-node'), function(row) {
-      var matches = nodeIds.indexOf(row.dataset.nodeId) >= 0;
+      var matches = nodeIdSet[row.dataset.nodeId] === true;
       row.classList.toggle('cops-net-flow-node-match', matches);
       if (matches) {
         var cluster = row.closest('.cops-net-flow-cluster-group');

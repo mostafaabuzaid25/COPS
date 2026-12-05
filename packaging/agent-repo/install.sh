@@ -627,7 +627,8 @@ else
     if [ -n "$_FK" ]; then
       export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
       [ -s /etc/cops-agent/ca.crt ] && \
-        export REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
+        export PIP_CERT=/etc/cops-agent/ca.crt \
+               REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
     fi
   fi
   # The wheel path exists only when a keyed edge index is known — a bare
@@ -1170,9 +1171,13 @@ fi
 # non-443 edge pip still verifies the cert against public CAs and dies
 # on the self-signed COPS CA (seen live on the :3836 frontend edge).
 # Verify against the staged COPS CA instead — the begin reply embedded
-# it and the CA block above wrote it before this point.
+# it and the CA block above wrote it before this point.  PIP_CERT is the
+# env pip itself honors (--cert = alternate CA bundle);
+# REQUESTS_CA_BUNDLE only reaches `requests`-based callers — pip ignores
+# it (CERTIFICATE_VERIFY_FAILED on compt360, 2026-12).
 if [ "$SCHEME" = "https" ] && [ -s /etc/cops-agent/ca.crt ]; then
-    export REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
+    export PIP_CERT=/etc/cops-agent/ca.crt \
+           REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
 fi
 
 # The venv must have a pip that can both run on this interpreter and
@@ -1184,12 +1189,17 @@ fi
 #   pip 21.3.1 — last py3.6/3.7/3.8-compatible release
 #   pip 25.1.1 — py3.9+ target (py3.12 removed pkgutil.ImpImporter,
 #                which crashes pip <= 23's vendored pkg_resources)
-# The wheel is fetched by curl and installed either via the existing
-# pip (local file, no index needed) or — when the venv has no pip at
-# all — by running pip straight off the wheel zip via PYTHONPATH.
+# The wheel is fetched by curl, sha256-verified against the pinned
+# digests below (the -k transport must never decide integrity — a
+# tampered wheel would install straight into the venv), and installed
+# either via the existing pip (local file, no index needed) or — when
+# the venv has no pip at all — by running pip off the wheel zip via
+# PYTHONPATH.
 _VPIP_MIN="21.3.1"; _VPIP_WHL="pip-21.3.1-py3-none-any.whl"
+_VPIP_SHA=deaf32dcd9ab821e359cd8330786bcd077604b5c5730c0b096eda46f95c24a2d
 "$VPY" -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3, 9) else 1)' \
-    2>/dev/null && { _VPIP_MIN="25.1.1"; _VPIP_WHL="pip-25.1.1-py3-none-any.whl"; }
+    2>/dev/null && { _VPIP_MIN="25.1.1"; _VPIP_WHL="pip-25.1.1-py3-none-any.whl"
+        _VPIP_SHA=2913a38a2abf4ea6b64ab507bd9e967f3b53dc1ede74b01b0931e1ce548751af; }
 _VPIP_VER="$("$VPY" -m pip --version 2>/dev/null | awk '{print $2}')"
 _VPIP_OK=1
 if [ -n "$_VPIP_VER" ] && "$VPY" -c \
@@ -1207,7 +1217,9 @@ if [ "$_VPIP_OK" = "1" ]; then
     _PIPWHL="$_PIPWHL_D/$_VPIP_WHL"
     _PKG_BASE="${PIP_INDEX_URL%/simple*}/packages"
     if curl -fsSk --max-time 60 "${CURL_NET[@]}" \
-            "$_PKG_BASE/$_VPIP_WHL" -o "$_PIPWHL"; then
+            "$_PKG_BASE/$_VPIP_WHL" -o "$_PIPWHL" \
+            && printf '%s  %s\n' "$_VPIP_SHA" "$_PIPWHL" \
+                | sha256sum -c --status - 2>/dev/null; then
         if [ -n "$_VPIP_VER" ]; then
             "$VPY" -m pip install --no-index --upgrade \
                 "$_PIPWHL" >/dev/null 2>&1

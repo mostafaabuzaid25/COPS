@@ -29,10 +29,17 @@ const normalizations = [
   {name:'ISO timestamp', pattern:/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, replace:'<timestamp>'},
   {name:'display timestamp', pattern:/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?(?:Z| UTC| EDT| EST)?\b/g, replace:'<timestamp>'},
   {name:'source time-only clock', pattern:/\b\d{2}:\d{2}:\d{2} [AP]M\b/g, replace:'<source-clock>'},
-  {name:'relative age', pattern:/\b\d+(?:\.\d+)?\s*(?:seconds?|minutes?|hours?|days?|[smhd])(?:\s+\d+\s*[smhd])?\s+ago\b/gi, replace:'<age> ago'},
+  {name:'relative age', pattern:/\b\d+(?:\.\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|[smhd])(?:\s+\d+\s*[smhd])?\s+ago\b/gi, replace:'<age> ago'},
   {name:'fixture sandbox', pattern:/\/tmp\/cops-ui-verify\.[A-Za-z0-9]+/g, replace:'<fixture>'},
   {name:'render duration', pattern:/rendered in \d+(?:\.\d+)?\s*m?s/g, replace:'rendered in <ms>'},
-  {name:'uptime', pattern:/uptime \d+(?:\.\d+)?s/g, replace:'uptime <s>'}
+  {name:'uptime', pattern:/uptime \d+(?:\.\d+)?s/g, replace:'uptime <s>'},
+  // Live-value families that legitimately change between two fixture
+  // runs (clocks, offset timestamps, byte sizes, ages) — normalizing
+  // them keeps the contract pointed at real data loss, not entropy.
+  {name:'offset ISO timestamp', pattern:/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{4}\b/g, replace:'<timestamp>'},
+  {name:'updated clock', pattern:/updated \d{1,2}:\d{2}:\d{2} [AP]M/g, replace:'updated <clock>'},
+  {name:'age seconds', pattern:/\bage \d+(?:\.\d+)?s\b/g, replace:'age <s>'},
+  {name:'byte size', pattern:/\b\d+(?:\.\d+)?\s?[KMGT]?B\b/g, replace:'<size>'}
 ];
 function stableText(text) {
   for (const item of normalizations) text = text.replace(item.pattern,item.replace);
@@ -151,7 +158,11 @@ async function capture(page, value, width, name) {
       }
       for(const key of ['stableLines','stableCells']) {
         if (!before[key]) { check(filename + ': baseline has ' + key,false); continue; }
-        const missing = before[key].filter(item => !dom[key].includes(item));
+        // Normalize BOTH sides at compare time — a baseline captured
+        // before a normalization was added stays comparable.
+        const afterSet = new Set(dom[key].map(stableText));
+        const missing = before[key].map(stableText)
+          .filter(item => !afterSet.has(item));
         check(filename + ': preserves ' + key, !missing.length, JSON.stringify(missing));
       }
       const metadata = rows => (rows || []).map(row => ({...row,title:stableText(row.title || '')}));

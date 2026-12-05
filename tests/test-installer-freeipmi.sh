@@ -50,7 +50,8 @@ make_run() {
     # venv python: records the pip env the block would hand pip, honors PIP_RC.
     cat > "$bin/venv/python" <<'PY'
 #!/usr/bin/env bash
-printf '%s|%s\n' "${PIP_INDEX_URL:-}" "${REQUESTS_CA_BUNDLE:-}" >> "$MARKER_PIP"
+printf '%s|%s|%s\n' "${PIP_INDEX_URL:-}" "${PIP_CERT:-}" \
+    "${REQUESTS_CA_BUNDLE:-}" >> "$MARKER_PIP"
 exit "${PIP_RC:-0}"
 PY
     # ipmi-sel in the venv bin dir — the block copies it to sbin on wheel success.
@@ -105,7 +106,7 @@ check "enrolled node: no unbound-variable crash" \
 check "enrolled node: pip wheel path used" \
       'grep -q "freeipmi: pip wheel freeipmi-tools" <<<"$OUT"'
 check "enrolled node: index reconstructed from repo.key" \
-      'grep -q "^https://cops:edgeKEYabc@cops-mgmt:3836/pypi/simple|$TMP/etc.enrolled/ca.crt$" "$TMP/pip.enrolled"'
+      'grep -q "^https://cops:edgeKEYabc@cops-mgmt:3836/pypi/simple|$TMP/etc.enrolled/ca.crt|$TMP/etc.enrolled/ca.crt$" "$TMP/pip.enrolled"'
 check "enrolled node: wheel binaries staged to sbin" \
       '[ -x "$TMP/sbin.enrolled/ipmi-sel" ]'
 
@@ -121,7 +122,20 @@ ETC_KEY="" ETC_CA="" HAVE_DNF=1 make_run preset
 OUT="$(PIP_INDEX_URL="https://cops:preSet@edge:3836/pypi/simple" \
        bash -u "$TMP/run.preset.sh" 2>&1)" && RC=0 || RC=$?
 check "preset index: wheel path used with given index" \
-      'grep -q "freeipmi: pip wheel freeipmi-tools" <<<"$OUT" && grep -q "^https://cops:preSet@edge:3836/pypi/simple|$" "$TMP/pip.preset"'
+      'grep -q "freeipmi: pip wheel freeipmi-tools" <<<"$OUT" && grep -q "^https://cops:preSet@edge:3836/pypi/simple||$" "$TMP/pip.preset"'
+
+# === static contracts =========================================================
+# pip ignores REQUESTS_CA_BUNDLE (requests-lib var) — every CA export site
+# must ALSO export PIP_CERT, the env pip itself honors (compt360
+# CERTIFICATE_VERIFY_FAILED, 2026-12).
+check "every CA export site exports PIP_CERT for pip" \
+      '[ "$(grep -c "PIP_CERT=/etc/cops-agent/ca.crt" "$INSTALL")" -ge 2 ]'
+# The pinned venv-pip wheel is fetched over -k transport — a pinned sha256
+# must gate the install or a tampered wheel lands in the venv.
+check "venv pip wheel carries a pinned sha256" \
+      'grep -q "^_VPIP_SHA=" "$INSTALL"'
+check "fetched wheel is sha256-verified before install" \
+      'grep -q "sha256sum -c --status" "$INSTALL"'
 
 echo "installer freeipmi tests: $pass passed, $fail failed"
 [ "$fail" = 0 ] && echo "installer freeipmi tests: OK" || exit 1

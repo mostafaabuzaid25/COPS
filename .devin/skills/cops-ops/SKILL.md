@@ -23,13 +23,30 @@ description: Operational runbook for the COPS agent platform — ports, edges, f
 | Updater HTTPS API (mTLS) | node `:3837` — `/api/update-agent`, `/api/job-status`, `/api/health` |
 | Management edge | `:3836` — install.sh, enroll, heartbeat, key-gated `/pypi/simple` |
 
-**Two edge fabrics exist.** `hpcmgmt1` = `192.168.207.215`, `hpcmgmt1t` =
-`192.168.223.215`. `compt*`/`gput*`/`rds*`/`aisc*`/`sdle*` nodes reach
-**only `hpcmgmt1t:3836`** — a `curl (7)/(28)` to `.207` means wrong edge,
-not a dead node. Always read the node's `/etc/cops-agent/agent.yml`
-`server:` before assuming reachability — `.223`-fabric nodes need the
-`hpcmgmt1t:3836` edge for `cops-agent.sh` fetches (plain `http://` for the
-fresh-install line; `https://` only once a CA is already staged).
+**The advertised management edge is direct, no proxy:** the `cops-core`
+LXC (VMID 100, on `cops-mgm1`) owns a fabric-overlay interface `eth3` =
+`192.168.212.100/20` (labfab SDN, same L2 as node fabric NICs) where
+`cops-api` listens natively on `:3836`.  `site.yml` carries
+`mgmt_ip: 192.168.212.100` and `mgmt_edge: https://192.168.212.100:3836`
+— this is the IP the UI install command, bootstrap-begin `mgmt.ip`,
+netselect, and the `/etc/hosts` pin advertise.  Per HANDOVER: **do not
+add new forwarders/proxies for agent traffic** — a reachability failure
+is a real network fault and must surface as one.
+Frontend topology: `hpcmgmt1`/`hpcmgmt1t` are ONLY TCP edge proxies
+(`systemd-socket-proxyd` → `196.100:3836`); the real COPS stack lives in
+the cops-core container on cops-mgm1 — SSH to `cops-mgm1`, then
+`pct exec 100 -- …`.  Root SSH into compute nodes is denied — node
+installs are operator-run bootstrap lines, never push SSH.
+
+**Legacy-transition forwarders still exist** (`hpcmgmt1` =
+`192.168.207.215`, `hpcmgmt1t` = `192.168.223.215`, socket-proxied to
+the same app) — they remain in `agent_edge_ips` as failover candidates
+for pre-migration agents until the last one re-pins, then must be
+removed; no new install depends on them.  A `curl (7)/(28)` to `.207`
+means wrong edge, not a dead node.  Always read the node's
+`/etc/cops-agent/agent.yml` `server:` before assuming reachability —
+nodes pin to whichever proven edge measured best (plain `http://` for
+the fresh-install line; `https://` only once a CA is already staged).
 
 ## Node naming
 

@@ -137,6 +137,115 @@ class TestPublishStamp(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_installer_only_succeeds_with_wheel_staging(self):
+        """--installer-only runs pinned-wheel staging on the same path —
+        a missing/unreachable wheel warns+skips, it must never break the
+        installer republish."""
+        d = tempfile.mkdtemp(prefix="pub-whl-")
+        try:
+            p = subprocess.run(
+                [sys.executable, PUBLISH, "--installer-only", "--dir", d],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                universal_newlines=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn('"ok":true', p.stdout)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class TestPinnedWheelStaging(unittest.TestCase):
+    """install.sh provisions the venv pip from
+    <index>/packages/pip-<ver>-py3-none-any.whl before a working pip
+    exists — the pinned wheels must stage on every publish path
+    (404 seen live on compt360, 2026-12).  In-process, fixture wheels +
+    file:// URLs: deterministic, no network."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader(
+            "cops_repo_publish", PUBLISH)
+        spec = importlib.util.spec_from_loader(
+            "cops_repo_publish", loader)
+        cls.pub = importlib.util.module_from_spec(spec)
+        loader.exec_module(cls.pub)
+
+    def _stage(self, wheels, repo_dir, cache_dir):
+        saved = (self.pub.PINNED_WHEELS, self.pub.PINNED_WHEELS_DIR)
+        self.pub.PINNED_WHEELS = wheels
+        self.pub.PINNED_WHEELS_DIR = cache_dir
+        try:
+            return self.pub.stage_pinned_wheels(repo_dir)
+        finally:
+            self.pub.PINNED_WHEELS, self.pub.PINNED_WHEELS_DIR = saved
+
+    def _fixture(self, content=b"fake wheel bytes"):
+        digest = hashlib.sha256(content).hexdigest()
+        return content, digest
+
+    def test_fetch_and_verify(self):
+        content, digest = self._fixture()
+        d = tempfile.mkdtemp(prefix="pin-")
+        try:
+            wheel = os.path.join(d, "src.whl")
+            with open(wheel, "wb") as f:
+                f.write(content)
+            staged = self._stage(
+                {"x-1.0-py3-none-any.whl": (digest,
+                                          "file://" + wheel)}, d, d)
+            self.assertEqual(staged, ["x-1.0-py3-none-any.whl"])
+            dst = os.path.join(d, "pypi", "packages",
+                               "x-1.0-py3-none-any.whl")
+            with open(dst, "rb") as f:
+                self.assertEqual(f.read(), content)
+            # Idempotent: second stage keeps the verified file.
+            self.assertEqual(self._stage(
+                {"x-1.0-py3-none-any.whl": (digest, "file://" + wheel)},
+                d, d), staged)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_local_cache_preferred(self):
+        content, digest = self._fixture()
+        d = tempfile.mkdtemp(prefix="pin-cache-")
+        cache = tempfile.mkdtemp(prefix="pin-cache-src-")
+        try:
+            with open(os.path.join(cache, "x-1.0-py3-none-any.whl"),
+                      "wb") as f:
+                f.write(content)
+            staged = self._stage(
+                {"x-1.0-py3-none-any.whl": (
+                    digest, "https://unreachable.invalid/x.whl")},
+                d, cache)
+            self.assertEqual(staged, ["x-1.0-py3-none-any.whl"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(cache, ignore_errors=True)
+
+    def test_corrupt_existing_fails_closed(self):
+        d = tempfile.mkdtemp(prefix="pin-bad-")
+        try:
+            pkg = os.path.join(d, "pypi", "packages")
+            os.makedirs(pkg)
+            with open(os.path.join(pkg, "x-1.0-py3-none-any.whl"),
+                      "wb") as f:
+                f.write(b"corrupted")
+            with self.assertRaises(RuntimeError):
+                self._stage({"x-1.0-py3-none-any.whl": (
+                    "0" * 64, "file:///nonexistent")}, d, d)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_fetch_failure_warns_and_skips(self):
+        d = tempfile.mkdtemp(prefix="pin-offline-")
+        try:
+            staged = self._stage({"x-1.0-py3-none-any.whl": (
+                "0" * 64, "file:///nonexistent-path/x.whl")}, d, d)
+            self.assertEqual(staged, [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
 
 class TestServedInstaller(unittest.TestCase):
     """GET /cops-agent.sh through a real edge — the served artifact."""

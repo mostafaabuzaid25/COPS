@@ -16,6 +16,11 @@
 | Agent ssh_access apply | `Include`-inside-`Match` no longer counts as drop-in coverage (1.3.15 fleet rollout, 266 applied) |
 | Node record telemetry | converged beats patch `apply_result` via `_ssh_apply_note` — no stale failures |
 
+### Parity contract established (mission-control-pro)
+
+- Baseline: **707/707, 183 captures** (9 surfaces × 4 widths × 2 themes + node drawers + all Config admin sections). After-phase: **2177/2184** — all `controls`/`headings`/`outputIds`/`tabs`/`visibleLabels`/`rackMetadata` preserved exactly; 7 residual diffs are documented live-value dynamics (api-health metric cells, mid-load collection status, since-normalized age strings).
+- Driver hardening landed: accordion `reveal()` before admin-section clicks; `stableText` covers render-ms/uptime/offset-ISO/updated-clock/age-s/byte-size/relative-age variants; compare-time normalization on both sides so stored baselines survive future normalization changes.
+
 ### Documentation created
 
 `docs/frontend/`: FRONTEND_AUDIT, COMPONENT_INVENTORY, DESIGN_SYSTEM, BROWSER_TEST_REPORT, PERFORMANCE_REPORT, ACCESSIBILITY_REPORT, REMEDIATION_TRACKER, REDESIGN_CHANGELOG.

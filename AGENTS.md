@@ -549,6 +549,13 @@ fleet rollout — that requires separate approval.
 - The installer is Bash (arrays for every `curl` arg list) — invoke it with
   `bash`, never `sh`.  Deployments publish through the `release-publish`
   API action; `tests/test-fresh-node-e2e.sh` exercises the served artifact.
+- pip verifies the edge CA via `PIP_CERT=/etc/cops-agent/ca.crt` —
+  `REQUESTS_CA_BUNDLE` is a `requests`-library var that pip ignores;
+  every CA export site carries both (compt360 `CERTIFICATE_VERIFY_FAILED`,
+  2026-12).  The pinned venv-pip wheels live vendored in
+  `packaging/agent-repo/wheels/` (sha256-pinned in `VENDORED_WHEEL_SHA`);
+  `cops-repo-publish` stages them into `pypi/packages/` on every publish
+  path and install.sh sha256-verifies the fetched wheel before install.
 
 ## Multi-fabric edge path selection (measured, pinned)
 

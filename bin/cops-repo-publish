@@ -51,6 +51,29 @@ import zipfile
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO_DIR = os.environ.get("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo")
 
+# Third-party wheels staged into pypi/packages/ at publish time, pinned
+# by sha256 against the upstream PyPI artifacts (binaries are fetched,
+# never committed — same convention as packaging/iso deps).  install.sh
+# fetches these by direct URL (<index>/packages/<file>) to provision the
+# venv pip BEFORE any working pip exists — they must be on the index or
+# the provisioning fetch 404s (seen live on compt360, 2026-12).
+# Local cache dir is consulted before the network so offline publish
+# hosts keep working; *.whl is gitignored — the cache is never source.
+PINNED_WHEELS_DIR = os.path.join(
+    REPO_ROOT, "packaging", "agent-repo", "wheels")
+PINNED_WHEELS = {
+    "pip-21.3.1-py3-none-any.whl": (
+        "deaf32dcd9ab821e359cd8330786bcd077604b5c5730c0b096eda46f95c24a2d",
+        "https://files.pythonhosted.org/packages/a4/6d/"
+        "6463d49a933f547439d6b5b98b46af8742cc03ae83543e4d7688c2420f8b/"
+        "pip-21.3.1-py3-none-any.whl"),
+    "pip-25.1.1-py3-none-any.whl": (
+        "2913a38a2abf4ea6b64ab507bd9e967f3b53dc1ede74b01b0931e1ce548751af",
+        "https://files.pythonhosted.org/packages/29/a2/"
+        "d40fb2460e883eca5199c62cfc2463fd261f760556ae6290f88488c362c0/"
+        "pip-25.1.1-py3-none-any.whl"),
+}
+
 # dist name -> (source package dir, console scripts, summary)
 DISTRIBUTIONS = {
     "cops-agent": {
@@ -327,6 +350,57 @@ def write_index(repo_dir):
     return sorted(projects)
 
 
+def stage_pinned_wheels(repo_dir):
+    """Ensure every PINNED_WHEELS wheel exists in <repo>/pypi/packages/
+    with its pinned sha256 — fetch from PyPI when absent.
+
+    An existing file with a wrong digest is a repository integrity fault
+    and aborts the publish (fail closed).  A fetch failure when the file
+    is absent warns and skips — the installer degrades to its existing
+    pip (same as before this staging existed), and a broken network must
+    never break the cops-api startup self-heal republish.  Returns the
+    staged filenames."""
+    import urllib.request
+    pkg_dir = os.path.join(repo_dir, "pypi", "packages")
+    os.makedirs(pkg_dir, exist_ok=True)
+    staged = []
+    for fn, (want, url) in sorted(PINNED_WHEELS.items()):
+        dst = os.path.join(pkg_dir, fn)
+        if os.path.exists(dst):
+            digest = _sha256(dst)
+            if digest == want:
+                staged.append(fn)
+                continue
+            raise RuntimeError(
+                "pinned wheel %s exists with wrong sha256 (%s != %s) — "
+                "refusing to republish over a corrupt artifact"
+                % (fn, digest, want))
+        cache = os.path.join(PINNED_WHEELS_DIR, fn)
+        data = None
+        if os.path.isfile(cache) and _sha256(cache) == want:
+            with open(cache, "rb") as f:
+                data = f.read()
+        else:
+            try:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    data = r.read()
+            except Exception as e:
+                sys.stderr.write(
+                    "WARN: pinned wheel %s fetch failed (%s) — skipped; "
+                    "venv-pip provisioning stays unavailable\n" % (fn, e))
+                continue
+        if hashlib.sha256(data).hexdigest() != want:
+            raise RuntimeError(
+                "pinned wheel %s fetched sha256 mismatch — refusing "
+                "unverified upstream content" % fn)
+        tmp = dst + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dst)
+        staged.append(fn)
+    return staged
+
+
 def _pkg_integrity():
     """Import the shared wheel/integrity checker from agent/."""
     sys.path.insert(0, os.path.join(REPO_ROOT, "agent"))
@@ -435,6 +509,14 @@ def main(argv):
     os.makedirs(pkg_dir, exist_ok=True)
     added = []
 
+    # Pinned third-party wheels (the pip builds install.sh provisions
+    # from) ride every publish path — direct-URL fetches need the files
+    # present even when the index itself is untouched.
+    try:
+        staged_wheels = stage_pinned_wheels(repo)
+    except (OSError, RuntimeError) as e:
+        return _err("pinned wheel staging failed", str(e))
+
     if args.installer_only:
         # Startup/self-heal path — republish only the installer so a
         # code update can never leave /cops-agent.sh serving a stale
@@ -446,6 +528,7 @@ def main(argv):
         manifest = write_manifest(repo)
         print(json.dumps({"ok": True, "data": {
             "repo": repo, "installer": os.path.basename(dst),
+            "wheels_staged": staged_wheels,
             "manifest": os.path.basename(manifest)}},
             separators=(",", ":")))
         return 0
@@ -523,6 +606,7 @@ def main(argv):
     manifest = write_manifest(repo)
     print(json.dumps({"ok": True, "data": {
         "repo": repo, "added": added, "projects": projects,
+        "wheels_staged": staged_wheels,
         "packages": sorted(os.listdir(pkg_dir)),
         "manifest": os.path.basename(manifest),
         "release_manifest": os.path.relpath(rel_manifest, repo)}},

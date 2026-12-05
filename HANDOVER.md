@@ -3490,3 +3490,49 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   only verified via unit-level `cops_ssh_console_args` fixture (no live
   ssh).  Publish path: `release-publish` builds the 1.3.12 wheel from
   `packaging/pypi/cops-agent/pyproject.toml`.
+
+### Production deployment — 2026-12-05, installer PIP_CERT + pip-wheel staging (compt360)
+
+- User-authorized deploy into CT 100 (`cops-core` on cops-mgm1) of:
+  `packaging/agent-repo/install.sh` (stamp `ebba9d4b…`),
+  `bin/cops-repo-publish`, and a local wheel cache
+  `packaging/agent-repo/wheels/pip-{21.3.1,25.1.1}-py3-none-any.whl`
+  (binaries gitignored/fetched, never committed — manifest pins in
+  `PINNED_WHEELS` carry the PyPI sha256 + `files.pythonhosted.org` URL).
+- **Root causes fixed (two live failures on compt360):**
+  1. `PIP_INDEX_URL: unbound variable` under `set -u` — freeipmi block
+     ran before bootstrap exported it (fix committed `ecf53a95`,
+     deployed earlier same day, stamp `d3d8e503…`).
+  2. `CERTIFICATE_VERIFY_FAILED` on `pip install cops-agent==1.3.15` —
+     installer exported `REQUESTS_CA_BUNDLE` which pip does NOT honor;
+     correct env is `PIP_CERT` (pip `--cert` = alternate CA bundle).
+     Both export sites now carry `PIP_CERT` + `REQUESTS_CA_BUNDLE`.
+- **Venv-pip provisioning gap closed:** install.sh expects
+  `pypi/packages/pip-{21.3.1,25.1.1}-*.whl` by direct URL to provision
+  old/missing venv pip — they were never published (404 seen live).
+  `cops-repo-publish` now stages them on EVERY publish path
+  (`stage_pinned_wheels`): existing file verified, corrupt file fails
+  closed, absent file fetched from the pinned PyPI URL (local
+  `wheels/` cache consulted first — offline publish hosts keep
+  working), fetch failure warns+skips so startup self-heal survives
+  offline.  install.sh also sha256-verifies the fetched wheel
+  (`sha256sum -c` against the embedded pins) — the `-k` transport fetch
+  no longer decides integrity.
+- **Topology correction same day:** `site.yml mgmt_ip`
+  `192.168.223.215 → 192.168.212.100` (CT 100's eth3 labfab interface —
+  direct edge, native `:3836` listener, already `mgmt_edge`'s URL).
+  A socket-proxy on cops-mgm1 `212.43:3836` was created then REMOVED —
+  HANDOVER policy: no new forwarders for agent traffic.  Edge cert SANs
+  auto-cover advertised IPs (verified: `212.100`, `212.43`, `216.44`,
+  `196.100`, …).  UI install line now falls back to
+  `http://192.168.212.100:3836/cops-agent.sh`.
+- Verified: served artifact stamped `ebba9d4b…`, `bash -n` clean,
+  `pip` project indexed, wheels 200-reachable in packages/; heartbeat
+  edge advertisement leads `192.168.212.100`; site-config 38/38-mode +
+  freeipmi 17 + publish 7 tests green.
+- Rollback: `/root/cops-deploy-backup-20261205/` in CT 100 (pre-fix
+  install.sh source + artifact, old site.yml).  Wheels removal =
+  delete the two files in `pypi/packages/` + `--reindex`.
+- Outstanding: compt360 re-run is operator-side (root SSH denied by
+  design).  `installer build unknown` still prints on prod — the
+  deployed tree is not a git worktree; cosmetic.

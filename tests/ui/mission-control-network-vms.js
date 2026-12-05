@@ -243,7 +243,11 @@ async function verifyPolicyRoundtrip(page,context,theme){
       }
       await nav(page,'Config');await page.waitForSelector('.cops-admin-root');
       for(const [key,selector] of [['agents-fleet','[id$="fleet_api_table"]'],['assets','#cfg_inventory_api_table']]){
-        await page.setViewportSize({width:1440,height:900});await page.locator('.cops-admin-nav a[data-admin-section='+JSON.stringify(key)+']').click();
+        await page.setViewportSize({width:1440,height:900});
+        // Admin nav groups collapse into <details> accordions — open ancestors
+        // before clicking or Playwright refuses the hidden element (F-005).
+        await page.evaluate(k=>{const a=document.querySelector('.cops-admin-nav a[data-admin-section='+JSON.stringify(k)+']');let d=a&&a.closest('details');while(d){d.open=true;d=d.parentElement?d.parentElement.closest('details'):null;}},key);
+        await page.locator('.cops-admin-nav a[data-admin-section='+JSON.stringify(key)+']').click();
         await page.waitForFunction(sel=>{const root=document.querySelector(sel),mount=root?.querySelector('.cops-admin-table-mount'),ctl=mount&&window.CopsPagedTable?.lookup(mount);return ctl&&!ctl.loading&&root.querySelector('.cops-table-view');},selector,{timeout:45000});
         await page.setViewportSize({width:390,height:844});const root=page.locator(selector);
         const fullTable=await root.locator('.cops-paged-table thead th').evaluateAll(cells=>cells.map(cell=>({label:cell.textContent.replace(/[↑↓↕]/g,'').trim(),visible:getComputedStyle(cell).display!=='none'})));
