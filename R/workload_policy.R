@@ -943,7 +943,7 @@ cops_workload_notify <- function(transitions, cfg, con = NULL,
     cfg$notifications$max_events_per_cycle %||% 20L))
   if (!is.finite(max_events) || max_events < 1L) max_events <- 20L
 
-  DBI::dbExecute(con, "BEGIN IMMEDIATE")
+  cops_db_begin_immediate(con)
   committed <- FALSE
   on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE),
           add = TRUE, after = FALSE)

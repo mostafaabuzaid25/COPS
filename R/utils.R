@@ -352,6 +352,35 @@ cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
   con
 }
 
+#' BEGIN IMMEDIATE with lock-window tolerance.  The connection's
+#' busy_timeout (default 15s) covers short writer overlaps; heavy
+#' writers (the notify worker's multi-pass evaluation transaction) can
+#' hold the writer lock past that window — the BEGIN then surfaces
+#' "database is locked" instead of the write ever starting.  Retrying
+#' the BEGIN is sufficient: under WAL+IMMEDIATE the writer lock, once
+#' acquired, is held until COMMIT, so mid-transaction lock errors
+#' cannot occur.  `timeout_ms` bounds total wait; anything still locked
+#' past it is a genuinely stuck writer and the error re-raises.
+cops_db_begin_immediate <- function(con, timeout_ms = 60000L,
+                                    sleep_s = 0.5) {
+  deadline <- Sys.time() + as.numeric(timeout_ms) / 1000
+  repeat {
+    locked <- tryCatch({
+      DBI::dbExecute(con, "BEGIN IMMEDIATE")
+      FALSE
+    }, error = function(e) {
+      msg <- conditionMessage(e)
+      if (grepl("locked|busy", msg, ignore.case = TRUE)) {
+        if (Sys.time() >= deadline) stop(e)
+        return(TRUE)
+      }
+      stop(e)
+    })
+    if (!isTRUE(locked)) return(invisible(TRUE))
+    Sys.sleep(sleep_s)
+  }
+}
+
 #' Secret-key names redacted by cops_redact_secrets() — any map entry whose
 #' name matches (case-insensitive) is replaced with "[REDACTED]" before the
 #' object reaches logs, Jobs, alerts, API responses, or UI diagnostics.

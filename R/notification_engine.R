@@ -16,7 +16,7 @@ cops_notify_process_snapshot <- function(current, previous = NULL, con = NULL,
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
   cops_notify_init_db(con)
 
-  DBI::dbExecute(con, "BEGIN IMMEDIATE")
+  cops_db_begin_immediate(con)
   committed <- FALSE
   on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE, after = FALSE)
   reach_prev <- if (is.null(previous$reachability)) list() else previous$reachability

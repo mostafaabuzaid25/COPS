@@ -156,7 +156,7 @@ status <- tryCatch({
         snapshot$meta$service_status <- cops_service_monitor_refresh(snapshot, con)
         rules <- cops_rules_list(con)
         rules <- rules[rules$enabled == 1L, , drop = FALSE]
-        DBI::dbExecute(con, "BEGIN IMMEDIATE")
+        cops_db_begin_immediate(con)
         tryCatch({
           eval_errors <- cops_rules_evaluate(snapshot, con)
           DBI::dbCommit(con)
