@@ -379,8 +379,11 @@ def _commit_kcs(slot, password):
     ch = int(LAN_CHANNEL)
     try:
         with ipmi_kcs.Kcs(_kcs_dev()) as k:
-            ipmi_kcs.set_user_password(k, slot, password)
+            # Name BEFORE password — a slot the BMC treats as "not
+            # present" (empty name) rejects Set User Password cc=0xcc
+            # until it holds a name (fleet-verified on cradle3215t).
             ipmi_kcs.set_user_name(k, slot, ACCOUNT_NAME)
+            ipmi_kcs.set_user_password(k, slot, password)
             ipmi_kcs.set_user_access(k, ch, slot)
             ipmi_kcs.sol_payload_enable(k, ch, slot)  # best-effort
             ipmi_kcs.user_enable(k, ch, slot)
@@ -613,7 +616,7 @@ def _provision_locked(cfg):
             if ok:
                 committed = True
             else:
-                why = "kcs: %s" % kwhy
+                why = kwhy
     if slot is not None and not committed:
         # A slot was chosen but the account could not be committed —
         # report the real failure, never no_user_slot (the table was
