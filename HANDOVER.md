@@ -3779,3 +3779,23 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   config-reject→ipmitool fallback, both-tools-absent reason).
   30/30 pass.
 - Shipping requires a fleet rollout — operator authorization pending.
+
+## 2026-12-06T18:3xZ — agent 1.3.23: in-band BMC-IP detection reinstated
+
+- Symptom: rds* node drawers show POWER/THERMAL "not collected" —
+  6/8 rds assets have no binding BMC IP.  `bmc_detect.py` was a
+  cache-only stub since the in-band purge (`320ebd0a`), so agents never
+  reported `bmc_ip` and `.cops_inventory_record` had nothing to promote
+  into `inventory_rows.bmc_ip` (the `cops_oob_endpoint` "inventory"
+  binding).  Only 2 rds nodes retained pre-purge detected values.
+- Fix: restored the pre-purge detector (from `4ea5cf1e`) —
+  `ipmitool -I open lan print` default channel then 1/8, hourly cache,
+  60s fail-retry — as the identity/credential-discovery lane ONLY.
+  Power/SEL/thermal remain OOB-FreeIPMI-exclusive; no in-band device
+  still reports empty honestly.  Server side needed nothing: heartbeat
+  writes `agent_bmc_ip`, projection promotes it, `cops_oob_endpoint`
+  binds it — verified intact end-to-end.
+- Commit `06ee831b` (agent 1.3.22 -> 1.3.23); tests rewritten for the
+  reinstated contract, 442/442 pass.
+- Shipped: wheel published, release registered, rollout dispatched
+  (group `job-agent-update-all-af2ec2a14c`).
