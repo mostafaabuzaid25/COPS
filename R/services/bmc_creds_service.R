@@ -296,7 +296,8 @@ cops_bmc_creds_store_agent <- function(hostname, account,
 #'   is secret-free by construction and the keys written here are a
 #' fixed allowlist.  `state` is provisioned|failed; `reason` is the
 #' agent's machine-readable failure code (no_inband_device,
-#' ipmi_config_missing, no_user_slot, commit_failed, provision_error).
+#' ipmi_config_missing, enumerate_failed, no_user_slot, commit_failed,
+#' provision_error).
 #' Deduped: identical re-reports don't touch the file.  A later
 #' successful credential store clears the entry.
 cops_bmc_creds_store_agent_status <- function(hostname, status,

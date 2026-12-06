@@ -613,6 +613,92 @@ class BmcProvisionTest(unittest.TestCase):
         self.assertEqual(self._failure_record()["reason"],
                          "ipmi_config_missing")
 
+    def test_ipmitool_commit_failure_is_commit_failed(self):
+        # Regression for the sdle* fleet mislabel: ipmi-config absent,
+        # user list enumerates EMPTY slots, the password write is
+        # rejected by firmware — the failure is commit_failed, never
+        # no_user_slot (the table was not full).
+        bmc_provision.have.side_effect = lambda t: t == "ipmitool"
+        rows = ("2    root            true    true       true      "
+                " ADMINISTRATOR\n"
+                "3                    true    false      false     "
+                " NO ACCESS\n")
+        def run_it(argv, timeout=0, **kw):
+            if argv[:3] == ["ipmitool", "user", "list"]:
+                return 0, self._IPMI_LIST_HEADER + rows, ""
+            if argv[:4] == ["ipmitool", "user", "set", "password"]:
+                return 1, "", "IPMI command failed: Unspecified error"
+            if argv[:1] == ["ipmitool"]:
+                return 0, "", ""
+            return 0, "", ""
+        bmc_provision.run.side_effect = run_it
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "commit_failed")
+        self.assertIn("ipmitool", rec.get("detail", ""))
+
+    def test_enumerate_failed_when_no_table_readable(self):
+        # classt02 class: BMC rejects every in-band command — neither
+        # lane can read a user table, so "no free slot" would be a lie.
+        def run_dead(argv, timeout=0, **kw):
+            if "--checkout" in argv:
+                return 1, "", "Invalid data field in request"
+            if argv[:3] == ["ipmitool", "user", "list"]:
+                return 1, "", "Unable to send IPMI presence request"
+            return 0, "", ""
+        bmc_provision.run.side_effect = run_dead
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "enumerate_failed")
+
+    def test_disabled_noaccess_stub_reclaimed_config(self):
+        # A named slot that is disabled AND carries NO ACCESS cannot
+        # authenticate over LAN — provisioning reclaims it.
+        self.checkout = {"User2": _checkout("dormant", "No",
+                                            priv="NO ACCESS")}
+        real = self._fake_run
+        def run_echo(argv, timeout=0, **kw):
+            rc, out, err = real(argv, timeout, **kw)
+            if "--commit" in argv:
+                pw = self._extracted_pw()
+                self.checkout["User2"] = _checkout(
+                    "cops", "Yes", pw, priv="Administrator")
+            return rc, out, err
+        bmc_provision.run.side_effect = run_echo
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["slot"], 2)
+
+    def test_privileged_disabled_slot_never_reclaimed(self):
+        # A disabled account that still holds a privilege is operator
+        # property — the full table reports honestly with occupants.
+        self.checkout = {"User%d" % s: _checkout(
+            "op%d" % s, "No", priv="ADMINISTRATOR")
+            for s in bmc_provision.USER_SLOTS}
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "no_user_slot")
+        self.assertIn("2:op2", rec.get("detail", ""))
+
+    def test_named_noaccess_stub_reclaimed_ipmitool(self):
+        # Same stub contract through the ipmitool lane: named +
+        # NO ACCESS + ipmi-msg off is reclaimed; empty table rows
+        # would mask the point, so every slot carries the stub.
+        bmc_provision.have.side_effect = lambda t: t == "ipmitool"
+        rows = ("2    root      \ttrue    true       true       "
+                " ADMINISTRATOR\n" +
+                "".join("%d   dormant%d  \ttrue    false      false      "
+                        " NO ACCESS\n" % (s, s)
+                        for s in range(3, 17)))
+        calls, pw_seen = [], {}
+        stateful = (3, "3    cops      \ttrue    true       true       "
+                    "ADMINISTRATOR\n")
+        bmc_provision.run.side_effect = self._ipmitool_run(
+            rows, calls, pw_seen, stateful=stateful)
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["slot"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

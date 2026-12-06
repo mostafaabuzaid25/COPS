@@ -2,9 +2,9 @@
 
 Runs once per agent install/update (best-effort, never fatal): creates or
 refreshes a dedicated ``cops`` BMC user with administrator privilege on
-the node's LAN channel, using ONLY the local in-band FreeIPMI driver
-(``ipmi-config`` over ``/dev/ipmi*``) — no network IPMI, no ipmitool, no
-shared credential profile.
+the node's LAN channel, using ONLY the local in-band IPMI driver
+(``ipmi-config`` or ``ipmitool`` over ``/dev/ipmi*``) — no network IPMI,
+no shared credential profile.
 
 The generated per-node password is reported to management inside the
 agent's mTLS-bound heartbeat as ``bmc_account`` (send-until-acked — the
@@ -19,15 +19,22 @@ re-provision (install or update).
 Honest degrade: a node without a usable local IPMI driver or FreeIPMI
 provisioning tools still reports — the state file records the failure
 with a machine-readable reason (``no_inband_device``,
-``ipmi_config_missing``, ``no_user_slot``, ``commit_failed``) and the
-heartbeat carries it as ``bmc_provision`` status, so management can
-distinguish "unsupported/failed — fix this" from "not yet attempted".
+``ipmi_config_missing``, ``enumerate_failed``, ``no_user_slot``,
+``commit_failed``) and the heartbeat carries it as ``bmc_provision``
+status, so management can distinguish "unsupported/failed — fix this"
+from "not yet attempted".  ``no_user_slot`` fires only when a user
+table was actually enumerated and every slot holds a live account —
+a rejected commit reports ``commit_failed``, a table that cannot be
+read at all reports ``enumerate_failed``.  Reusable slots include the
+existing ``cops`` account, empty/placeholder-named slots, and named
+stubs that are disabled with NO ACCESS privilege (cannot authenticate
+over LAN — reclaiming one takes nothing from the operator).
 
 Fallback ladder: the kernel modules are modprobed before declaring
 ``no_inband_device``; when ``ipmi-config`` is absent or its commit is
 rejected (non-Dell firmwares refuse the bundled User<slot>:Password
 key as "Invalid/Unsupported Config"), the same account is committed
-via ``ipmitool`` (password via stdin — never argv).
+via ``ipmitool`` (password on argv with the ``16`` byte selector).
 Failure records carry no credential, so a later service restart retries
 transient causes (e.g. the IPMI driver loading late); the OOB lane
 stays ``credential_missing`` for that node until a commit lands.
@@ -86,23 +93,43 @@ def _checkout_user(slot):
     return rec
 
 
+def _slot_reusable(rec):
+    """A slot is reusable when its name is empty or a firmware
+    placeholder (``(Empty User)`` etc.) — or when it is a named stub
+    that cannot authenticate anything: disabled AND carrying NO ACCESS
+    channel privilege.  Repurposing an inert stub takes nothing from the
+    operator; a disabled account that still holds a privilege stays
+    operator property."""
+    name = (rec.get("Username") or "").strip()
+    if not name or name.startswith("("):
+        return True
+    priv = (rec.get("Lan_Privilege_Limit") or "").strip().lower()
+    enabled = (rec.get("Enable_User") or "").strip().lower()
+    return enabled in ("no", "false", "0") and priv == "no access"
+
+
 def _find_slot():
-    """First reusable slot: the existing ``cops`` account, else the first
-    slot with an EMPTY Username.  A disabled-but-named slot is an
-    operator's account — never repurposed.  User1 is the factory/root
-    slot — never touched."""
+    """(slot, rec, table) — the existing ``cops`` account, else the
+    first reusable slot (see ``_slot_reusable``).  ``table`` maps
+    slot→checkout (None when a section could not be read) so callers
+    can distinguish "enumerated and genuinely full" from "could not
+    enumerate at all".  User1 is the factory/root slot — never
+    touched."""
+    table = {}
     for slot in USER_SLOTS:
-        rec = _checkout_user(slot)
+        table[slot] = _checkout_user(slot)
+    for slot in USER_SLOTS:
+        rec = table.get(slot)
         # Case-fold: firmware echoes vary (cops/COPS) — a case-sensitive
         # match would mint a duplicate account in a second slot.
         if rec is not None and \
                 rec.get("Username", "").lower() == ACCOUNT_NAME:
-            return slot, rec
+            return slot, rec, table
     for slot in USER_SLOTS:
-        rec = _checkout_user(slot)
-        if rec is not None and not rec.get("Username", ""):
-            return slot, rec
-    return None, None
+        rec = table.get(slot)
+        if rec is not None and _slot_reusable(rec):
+            return slot, rec, table
+    return None, None, table
 
 
 def _commit_file(lines):
@@ -175,8 +202,8 @@ def _verify(slot, password):
 # -- ipmitool fallback lane -------------------------------------------------
 # Some firmwares (Supermicro/AMI observed on rds*/sdle* nodes) reject
 # ipmi-config's bundled Password commit as "Invalid/Unsupported Config";
-# ipmitool's per-key sequence commits on them.  The password rides stdin
-# (ipmitool prompts when the password arg is omitted) — never argv.
+# ipmitool's per-key sequence commits on them.  The password rides argv
+# with the explicit ``16`` byte-size selector — see _commit_ipmitool.
 
 
 def _ipmitool_users():
@@ -208,18 +235,29 @@ def _ipmitool_users():
     return users
 
 
+def _slot_reusable_ipmitool(rec):
+    """ipmitool-lane equivalent of ``_slot_reusable``: empty or
+    placeholder name, or a named stub that cannot authenticate — NO
+    ACCESS channel privilege with IPMI messaging off.  The user list
+    exposes no enabled flag; ``ipmi`` is the closest read."""
+    name = (rec.get("name") or "").strip()
+    if not name or name.startswith("("):
+        return True
+    priv = (rec.get("priv") or "").strip().lower()
+    return priv == "no access" and not rec.get("ipmi")
+
+
 def _find_slot_ipmitool(users):
-    """Existing cops account, else first empty-named slot in 2-16.
-    User1 (factory/root) and disabled-but-named slots are never
-    repurposed — same contract as the ipmi-config path."""
+    """Existing cops account, else first reusable slot in 2-16 —
+    same contract as the ipmi-config path.  User1 (factory/root) and
+    accounts holding any privilege are never repurposed."""
     for slot in USER_SLOTS:
         rec = users.get(slot)
         if rec and rec["name"].lower() == ACCOUNT_NAME:
             return slot
     for slot in USER_SLOTS:
         rec = users.get(slot)
-        if rec is None or not rec["name"] or \
-                rec["name"].startswith("("):
+        if rec is None or _slot_reusable_ipmitool(rec):
             return slot
     return None
 
@@ -342,6 +380,20 @@ def _commit(slot, password):
     return False, "%s; post-enable %s" % (detail, vdetail)
 
 
+def _occupant_detail(table, users):
+    """slot:name listing for a genuinely-full user table — the operator
+    needs to see WHAT occupies User2-16 before freeing one.  Prefers
+    the ipmitool listing when both lanes ran (its names match what
+    `ipmitool user list` shows the operator)."""
+    if users is not None:
+        src = {s: (u.get("name") or "") for s, u in users.items()}
+    else:
+        src = {s: ((r or {}).get("Username") or "")
+               for s, r in (table or {}).items()}
+    return ",".join("%d:%s" % (s, (src.get(s) or "").strip() or "?")
+                    for s in USER_SLOTS)
+
+
 def provision(cfg):
     """Provision the dedicated BMC account.  Returns the account record
     (with the password) or None when in-band provisioning is impossible.
@@ -430,29 +482,46 @@ def _provision_locked(cfg):
     password = secrets.token_hex(8)
     committed, why = False, ""
     slot = None
+    table, users = {}, None
     if use_config:
-        slot, _ = _find_slot()
+        slot, _rec, table = _find_slot()
         if slot is not None:
             committed, why = _commit(slot, password)
+    full_table = slot is None and table and all(
+        table.get(s) is not None for s in USER_SLOTS)
     # ipmitool takes over when ipmi-config was absent, or retries when
-    # its commit was rejected — but never when ipmi-config already
-    # enumerated a FULL user table (both tools see the same slots).
-    if not committed and use_ipmitool and \
-            not (use_config and slot is None):
+    # its commit was rejected — but never when ipmi-config already read
+    # every slot and found the table genuinely full (both tools see the
+    # same BMC user list; a partially-read table still leaves ipmitool
+    # slots worth probing).
+    if not committed and use_ipmitool and not full_table:
         users = _ipmitool_users()
         if users is not None:
             islot = _find_slot_ipmitool(users)
             if islot is not None:
+                slot = islot
                 ok, itwhy = _commit_ipmitool(islot, password)
                 if ok:
-                    slot, committed, why = islot, True, ""
+                    committed = True
                 else:
                     why = "%s; ipmitool: %s" % (why, itwhy) if why \
                         else "ipmitool: %s" % itwhy
-    if slot is None:
-        return _fail(cfg, "no_user_slot")
-    if not committed:
+    if slot is not None and not committed:
+        # A slot was chosen but the account could not be committed —
+        # report the real failure, never no_user_slot (the table was
+        # NOT full; the commit itself was rejected).
         return _fail(cfg, "commit_failed", why)
+    if slot is None:
+        enumerated = users is not None or \
+            any(r is not None for r in table.values())
+        if not enumerated:
+            # Both lanes failed to read the user table at all —
+            # "no free slot" would be a lie: nothing was enumerated.
+            return _fail(cfg, "enumerate_failed",
+                         "in-band tools present but no BMC user table "
+                         "could be enumerated")
+        return _fail(cfg, "no_user_slot",
+                     "user table full: " + _occupant_detail(table, users))
     rec = {
         "username": ACCOUNT_NAME,
         "password": password,

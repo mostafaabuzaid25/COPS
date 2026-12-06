@@ -121,6 +121,7 @@ cops_bmc_creds_server <- function(input, output, session,
     .reason_label <- function(code) {
       lbl <- c(no_inband_device = "no in-band IPMI device (/dev/ipmi*)",
                ipmi_config_missing = "ipmi-config not installed",
+               enumerate_failed = "BMC user table unreadable in-band",
                no_user_slot = "no free BMC user slot (User2-16)",
                commit_failed = "commit rejected / post-commit verify failed",
                provision_error = "unexpected provisioning error")
