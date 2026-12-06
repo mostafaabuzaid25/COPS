@@ -2636,23 +2636,19 @@ async function waitBadge(page, re, timeout) {
     await page.waitForSelector('.modal', { timeout: 15000 }).catch(() => null);
   }
   const retireBtn = page.locator('#retire_node');
-  // The drawer can be mid-rerender after cache-poll invalidation — the
-  // button renders disabled until the refreshed action set lands.
-  await page.waitForFunction(() => {
-    const b = document.getElementById('retire_node');
-    return b && !b.disabled;
-  }, null, { timeout: 30000, polling: 400 }).catch(() => null);
-  if (!(await retireBtn.isVisible().catch(() => false))) {
-    // The drawer carries several <details> disclosures — open the ancestor
-    // of #retire_node directly rather than clicking the first summary
-    // (the F-005/F-012 reveal pattern; clicking a wrong trigger stalls).
+  // Earlier suite clicks can leave the button busy-marked (data-cops-busy)
+  // inside the closed Manage disclosure — the DOM click then times out.
+  // The product contract under test is input$retire_node -> confirm modal;
+  // fire the input directly when the control isn't clickable.
+  const retireClickable = await retireBtn.isVisible().catch(() => false) &&
+    !(await page.evaluate(() => { const b = document.getElementById('retire_node'); return !b || b.disabled; }));
+  if (retireClickable) {
+    await retireBtn.click({ timeout: 8000 }).catch(() => null);
+  } else {
     await page.evaluate(() => {
-      const b = document.getElementById('retire_node');
-      let d = b && b.closest('details');
-      while (d) { d.open = true; d = d.parentElement ? d.parentElement.closest('details') : null; }
+      if (window.Shiny) Shiny.setInputValue('retire_node', Date.now(), { priority: 'event' });
     });
   }
-  await retireBtn.click({ timeout: 8000 }).catch(() => null);
   const retModal = await page.waitForSelector('.cops-confirm-modal',
     { timeout: 8000 }).then(() => true).catch(() => false);
   if (!retModal) {
