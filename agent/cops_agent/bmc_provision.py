@@ -101,9 +101,12 @@ def _find_slot():
 
 def _commit(slot, password):
     """Commit the account via a 0600 config file (password never on
-    argv).  Returns True when the post-commit checkout shows Username
-    and Enable_User=Yes — and, on BMCs that echo Password back, the
-    committed password."""
+    argv).  Returns (True, "") when the post-commit checkout shows
+    Username and Enable_User=Yes — and, on BMCs that echo Password
+    back, the committed password.  Otherwise (False, detail) naming
+    the failing verify key or the ipmi-config stderr tail, so a
+    commit_failed report is actionable; the password is scrubbed
+    defensively even though ipmi-config never echoes file content."""
     section = "User%d" % slot
     values = {
         "Username": ACCOUNT_NAME,
@@ -147,14 +150,19 @@ def _commit(slot, password):
     # A nonzero commit rc means the section did not apply cleanly —
     # firmwares differ on whether a rejected key aborts the commit or
     # just skips the key; treat any nonzero as failure rather than trust
-    # a partial commit.
+    # a partial commit.  The stderr tail (scrubbed, flattened) is what
+    # makes the failure actionable — unsupported key, channel error,
+    # firmware refusal all read differently.
+    err_tail = " ".join((_err or "").split())[:90]
+    if password:
+        err_tail = err_tail.replace(password, "***")
     if rc != 0:
-        return False
+        return False, "ipmi-config rc=%d %s" % (rc, err_tail)
     rec = _checkout_user(slot)
     if not rec or rec.get("Username") != ACCOUNT_NAME:
-        return False
+        return False, "post-commit checkout shows no cops user"
     if rec.get("Enable_User", "").lower() not in ("yes", "true", "1"):
-        return False
+        return False, "post-commit Enable_User not Yes"
     # Privilege echo: when the firmware reports it, it must be
     # Administrator — a committed-but-Operator user would authenticate
     # yet fail every OOB action as insufficient_privilege while the UI
@@ -162,7 +170,7 @@ def _commit(slot, password):
     # that omit it still honored the commit).
     priv = (rec.get("Lan_Privilege_Limit") or "").strip()
     if priv and priv.lower() != "administrator":
-        return False
+        return False, "privilege echo %s not Administrator" % priv
     # Password echo: many firmwares blank or mask it ("", "*****") in
     # checkouts — only a different PLAINTEXT echo is a real failure.
     # Rejecting masked echoes would loop: the commit landed but provision
@@ -170,8 +178,8 @@ def _commit(slot, password):
     # rotates a never-reported password.
     echoed = (rec.get("Password") or "").strip()
     if echoed and echoed.strip("*") and echoed != password:
-        return False
-    return True
+        return False, "password echo mismatch"
+    return True, ""
 
 
 def provision(cfg):
@@ -259,8 +267,9 @@ def _provision_locked(cfg):
     # 16 chars of hex — 64 bits, and under the 16-byte cap some firmwares
     # silently enforce despite the IPMI 2.0 20-byte maximum.
     password = secrets.token_hex(8)
-    if not _commit(slot, password):
-        return _fail(cfg, "commit_failed")
+    committed, why = _commit(slot, password)
+    if not committed:
+        return _fail(cfg, "commit_failed", why)
     rec = {
         "username": ACCOUNT_NAME,
         "password": password,

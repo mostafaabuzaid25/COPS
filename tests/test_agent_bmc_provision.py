@@ -175,6 +175,47 @@ class BmcProvisionTest(unittest.TestCase):
         self.assertIsNotNone(rec, "EROFS on /run must not fail provisioning")
         self.assertEqual(rec["username"], "cops")
 
+    def test_commit_failure_detail_names_stderr(self):
+        # Production-driven: compt360 failed commit_failed with no way
+        # to tell firmware refusal from an unsupported key.  The stderr
+        # tail + rc now rides the record.
+        self._good_world()
+
+        def failing(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                return 2, "", "ipmi-config: unable to write user config"
+            return self._fake_run(argv, timeout, **kw)
+        bmc_provision.run.side_effect = failing
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "commit_failed")
+        self.assertIn("rc=2", rec["detail"])
+        self.assertIn("unable to write", rec["detail"])
+
+    def test_commit_detail_never_carries_password(self):
+        # Defensive scrub: even if stderr echoed the commit content the
+        # password is masked before it can ride a heartbeat.
+        self._good_world()
+        seen = {}
+
+        def leaking(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                fname = [a for a in argv
+                         if a.startswith("--filename=")][0]
+                with open(fname[len("--filename="):], "r",
+                          encoding="utf-8") as fh:
+                    body = fh.read()
+                pw = [ln.split()[-1] for ln in body.splitlines()
+                      if "Password" in ln][0]
+                seen["pw"] = pw
+                return 2, "", "boom %s boom" % pw
+            return self._fake_run(argv, timeout, **kw)
+        bmc_provision.run.side_effect = leaking
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertIn("***", rec["detail"])
+        self.assertNotIn(seen["pw"], rec["detail"])
+
     def test_weird_failures_record_provision_error(self):
         bmc_provision.run.side_effect = RuntimeError("boom")
         self.assertIsNone(bmc_provision.provision(self.cfg))

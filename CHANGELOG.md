@@ -160,6 +160,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `required_modules.py` declares `ssh_access.py` startup-required
   (heartbeat imports it at module level).
 
+### Agent 1.3.19 — commit_failed names its cause
+
+- **Commit stderr capture** (production-verified on compt360 — after
+  the 1.3.18 staging fallback, provisioning advanced to a clean-gate
+  `commit_failed` with no way to tell firmware refusal from an
+  unsupported key from a channel error): `_commit` now returns the
+  failing verify key or the flattened `ipmi-config` stderr tail +
+  rc as the failure detail.  The plaintext password is scrubbed
+  defensively before anything rides the record (ipmi-config never
+  echoes file content, but the mask is cheap insurance), and `_fail`'s
+  printable-ASCII/120-char sanitization applies unchanged.  Verify-key
+  mismatches read as plain causes: `privilege echo X not
+  Administrator`, `post-commit Enable_User not Yes`, `password echo
+  mismatch`.
+
 ### Agent 1.3.18 — commit staging survives a read-only /run
 
 - **Staging fallback** (production-verified on compt360 — the first
