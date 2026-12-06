@@ -335,6 +335,21 @@ expect(length(hit2) == 1L && identical(hit2[[1]]$reason, "commit_failed"),
 expect(isTRUE(cops_bmc_creds_store_agent_status("node343",
   list(state = "provisioned", provisioned_at = "2026-12-06T01:31:00Z"))),
   "provisioned status accepted")
+# The catch-all reason carries a sanitized exception signature — printable
+# ASCII, capped, never secret material. NUL bytes are built at runtime: R
+# source strings cannot carry them literally.
+nul <- rawToChar(as.raw(0)); hi <- rawToChar(as.raw(255))
+expect(isTRUE(cops_bmc_creds_store_agent_status("node344",
+  list(state = "failed", reason = "provision_error",
+       detail = paste0("FileNotFoundError: ipmi-config", nul, hi, " missing")))))
+raw344 <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)$node_provision$node344
+expect(grepl("FileNotFoundError", raw344$detail) &&
+       grepl("^[\x20-\x7e]+$", raw344$detail) && nchar(raw344$detail) <= 140L,
+       "detail is stored printable + capped")
+expect(identical(cops_bmc_creds_list(ADMIN)$data$provision_status[
+  vapply(cops_bmc_creds_list(ADMIN)$data$provision_status,
+         function(s) identical(s$host, "node344"), logical(1))
+][[1]]$detail, raw344$detail), "detail surfaces in list output")
 # A landed credential supersedes the recorded failure.
 expect(isTRUE(cops_bmc_creds_store_agent("node342",
   list(username = "cops", password = "gen-secret-healed",

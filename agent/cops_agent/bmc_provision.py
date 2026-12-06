@@ -118,8 +118,19 @@ def _commit(slot, password):
     for key in COMMIT_KEYS:
         lines.append("\t%s\t\t%s" % (key, values[key]))
     lines.append("EndSection")
-    fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir="/run" if
-                                os.path.isdir("/run") else None)
+    # Stage in /run (volatile tmpfs — the plaintext commit file never
+    # touches a persistent disk).  Nodes do ship with /run read-only or
+    # unwritable (production-verified: EROFS on compt360); fall back to
+    # the system temp — the file is 0600 root-only, exists only for the
+    # commit duration, and the account password already persists in the
+    # root-only state file, so the fallback exposes nothing new.  When
+    # both fail the OSError propagates into the provision_error detail,
+    # which is the honest outcome.
+    try:
+        fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir="/run" if
+                                    os.path.isdir("/run") else None)
+    except OSError:
+        fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir=None)
     rc = -1
     try:
         os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
@@ -177,11 +188,14 @@ def provision(cfg):
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
                 return _provision_locked(cfg)
-            except Exception:
+            except Exception as e:
                 # Unexpected mid-flow failure — record it rather than
                 # leave the state file absent, which the panel would
-                # misread as "never attempted".
-                return _fail(cfg, "provision_error")
+                # misread as "never attempted".  The exception signature
+                # is the actionable part (missing binary, broken library,
+                # driver ioctl error) — sanitized, length-capped.
+                return _fail(cfg, "provision_error",
+                             "%s: %s" % (type(e).__name__, e))
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
     except Exception:
@@ -213,16 +227,22 @@ def _write_state(path, rec):
     os.replace(tmp, path)
 
 
-def _fail(cfg, reason):
+def _fail(cfg, reason, detail=""):
     """Record a reason-coded provisioning failure and return None (no
     credential).  The record carries no username/password, so
     has_account() stays False and a later service start retries —
     transient causes (driver loaded late, tools installed after first
-    boot) heal without a reinstall.  Never raises."""
+    boot) heal without a reinstall.  ``detail`` is the sanitized
+    exception signature for the catch-all reason (class + short message —
+    never secret material: the password travels in a 0600 file, so no
+    exception text can contain it).  Never raises."""
     try:
-        _write_state(_state_path(cfg),
-                     {"provisioned": False, "reason": reason,
-                      "attempted_at": now_iso()})
+        rec = {"provisioned": False, "reason": reason,
+               "attempted_at": now_iso()}
+        detail = re.sub(r"[^ -~]", " ", str(detail))[:120].strip()
+        if detail:
+            rec["detail"] = detail
+        _write_state(_state_path(cfg), rec)
     except Exception:
         pass
     return None
@@ -322,8 +342,12 @@ def provision_status(cfg):
                 "provisioned_at": rec.get("provisioned_at") or ""}
     reason = str(rec.get("reason") or "")
     if reason:
-        return {"state": "failed", "reason": reason,
-                "attempted_at": rec.get("attempted_at") or ""}
+        out = {"state": "failed", "reason": reason,
+               "attempted_at": rec.get("attempted_at") or ""}
+        detail = str(rec.get("detail") or "")
+        if detail:
+            out["detail"] = detail
+        return out
     return None
 
 

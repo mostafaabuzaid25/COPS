@@ -159,11 +159,41 @@ class BmcProvisionTest(unittest.TestCase):
         bmc_provision.sync_reported(self.cfg, True)
         self.assertEqual(open(self.state).read(), before)
 
+    def test_readonly_run_staging_falls_back(self):
+        # Production-verified (compt360): /run present but read-only —
+        # EROFS must not kill provisioning; the commit file falls back
+        # to the system temp.
+        real_mkstemp = tempfile.mkstemp
+
+        def ro_run(prefix=None, dir=None, **kw):
+            if dir == "/run":
+                raise OSError(30, "Read-only file system")
+            return real_mkstemp(prefix=prefix, dir=dir)
+
+        with patch("cops_agent.bmc_provision.tempfile.mkstemp", ro_run):
+            rec = self._provision_success()
+        self.assertIsNotNone(rec, "EROFS on /run must not fail provisioning")
+        self.assertEqual(rec["username"], "cops")
+
     def test_weird_failures_record_provision_error(self):
         bmc_provision.run.side_effect = RuntimeError("boom")
         self.assertIsNone(bmc_provision.provision(self.cfg))
-        self.assertEqual(self._failure_record()["reason"],
-                         "provision_error")
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "provision_error")
+        # The exception signature rides along — sanitized, capped,
+        # secret-free — so the panel can tell a missing binary from a
+        # broken library from a driver ioctl error.
+        self.assertIn("RuntimeError", rec["detail"])
+        self.assertIn("boom", rec["detail"])
+        self.assertLessEqual(len(rec["detail"]), 120)
+        st = bmc_provision.provision_status(self.cfg)
+        self.assertEqual(st["detail"], rec["detail"])
+        # Non-printable bytes never reach the record.
+        bmc_provision.run.side_effect = RuntimeError("bad\x00\xff\x07bytes")
+        bmc_provision.provision(self.cfg)
+        st = bmc_provision.provision_status(self.cfg)
+        self.assertNotIn("\x00", st["detail"])
+        self.assertNotIn("\xff", st["detail"])
 
     def test_provisions_first_empty_slot_and_stores_record(self):
         self.checkout = {"User%d" % s: _checkout("named%d" % s)

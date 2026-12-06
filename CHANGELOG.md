@@ -160,6 +160,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `required_modules.py` declares `ssh_access.py` startup-required
   (heartbeat imports it at module level).
 
+### Agent 1.3.18 — commit staging survives a read-only /run
+
+- **Staging fallback** (production-verified on compt360 — the first
+  1.3.17 `provision_error` detail: `OSError: [Errno 30] Read-only file
+  system: '/run/cops-bmcconf-*'`): nodes do ship with `/run` read-only,
+  and hard-failing there left the node unprovisioned forever despite a
+  writable system temp.  The plaintext commit file still prefers `/run`
+  (volatile tmpfs) but falls back to the system temp on `OSError` —
+  0600 root-only either way, present only for the commit duration, and
+  the account password already persists in the root-only state file,
+  so the fallback exposes nothing new.  When both targets fail, the
+  error surfaces honestly in the `provision_error` detail.
+
+### Agent 1.3.17 — provision_error names its exception
+
+- **Actionable catch-all** (production-verified gap: compt360's first
+  1.3.16 beat reported `provision_error` with no way to tell a missing
+  binary from a broken driver ioctl): failure records now carry a
+  `detail` field — the sanitized exception signature
+  (`TypeError: msg`, printable ASCII, byte-safe, capped at 120 chars,
+  never secret material — the password never leaves the node's 0600
+  commit file).  The heartbeat mirrors it inside `bmc_provision`, the
+  drain stores it, and Config → BMC Credentials renders it under the
+  human cause so the operator sees *why* a node failed, not just
+  *that* it did.
+- **Drain errors are no longer silent**: `cops_identity_refresh`
+  swallowed heartbeat-drain failures behind `tryCatch(..., 0L)` —
+  production-verified when beats queued for minutes with zero journal
+  evidence.  Failures now log through `cops_swallow_log` so lock
+  contention and merge defects surface in the cops-refresh journal.
+- **Byte-safe status sanitization**: the management-side `detail`
+  filter matches bytes (`useBytes`), so non-UTF-8 signatures from the
+  wire sanitize instead of erroring the write.
+
 ### Agent 1.3.16 — BMC provisioning failures are reported, never silent
 
 - **Honest-negative provisioning lane** (fleet-verified gap: 266 agents

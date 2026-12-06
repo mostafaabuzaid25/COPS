@@ -179,6 +179,7 @@ cops_bmc_creds_list <- function(actor = "", setup_token = NULL) {
       list(host = nm,
            state = as.character(v$state %||% ""),
            reason = as.character(v$reason %||% ""),
+           detail = as.character(v$detail %||% ""),
            attempted_at = as.character(v$attempted_at %||% ""),
            updated_at = as.character(v$updated_at %||% ""))
     })
@@ -302,6 +303,14 @@ cops_bmc_creds_store_agent_status <- function(hostname, status,
   reason <- as.character(status$reason %||% "")[1L]
   if (is.na(reason)) reason <- ""
   if (nzchar(reason) && !grepl("^[a-z0-9_]{1,64}$", reason)) return(FALSE)
+  # Sanitized exception signature for the catch-all reason — printable
+  # ASCII, length-capped; never secret material (the password never
+  # leaves the node's 0600 commit file).
+  detail <- as.character(status$detail %||% "")[1L]
+  detail <- iconv(detail, to = "UTF-8", sub = "?") # invalid bytes -> "?"
+  detail <- if (is.na(detail)) "" else
+    gsub("[^ -~]", " ", detail, useBytes = TRUE)
+  detail <- substr(trimws(detail), 1L, 140L)
   want <- list(state = state,
                reason = reason,
                attempted_at = substr(as.character(
@@ -309,6 +318,7 @@ cops_bmc_creds_store_agent_status <- function(hostname, status,
                  1L, 32L),
                updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
                                    tz = "UTC"))
+  if (nzchar(detail)) want$detail <- detail
   store <- .cops_bmc_creds_read(path)
   if (!is.null(store$.error)) return(FALSE)
   cur <- (store$node_provision %||% list())[[host]]

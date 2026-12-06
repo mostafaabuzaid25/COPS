@@ -192,9 +192,16 @@ cops_identity_refresh_slurm_maps <- function(port = 3835L, token = "",
 #' cops_svc_identity_refresh (permission-gated API path).
 cops_identity_refresh <- function(port = 3835L, token = "", actor = "") {
   # Deep-process queued heartbeat payloads first — the edge applies
-  # liveness natively and only queues beats whose identity changed.
+  # liveness natively and only queues beats whose identity changed.  A
+  # drain failure must be LOUD in the service journal — swallowed-empty
+  # here once hid a starving queue (beats re-queue every cycle and the
+  # only symptom was stale identity merges).
   queued <- if (exists("cops_agent_heartbeat_drain")) {
-    tryCatch(cops_agent_heartbeat_drain(), error = function(e) 0L)
+    tryCatch(cops_agent_heartbeat_drain(),
+             error = function(e) {
+               cops_swallow_log("heartbeat drain pass", e)
+               0L
+             })
   } else 0L
   # Opt-in telemetry push spool — pushed raw node records land through the
   # same splitter as the pull sweep; the drain publishes under the merge

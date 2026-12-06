@@ -127,9 +127,13 @@ cops_bmc_creds_server <- function(input, output, session,
       cops_or_dash(lbl[[code]], code)
     }
     fail_rows <- lapply(failed, function(s) {
+      det <- cops_or_dash(s$detail, "")
       tags$tr(
         tags$td(.fmt_cell(s$host)),
-        tags$td(.fmt_cell(.reason_label(s$reason))),
+        tags$td(.fmt_cell(.reason_label(s$reason)),
+                if (nzchar(det)) tags$div(class = "cops-muted",
+                                          style = "font-size:0.85em",
+                                          .fmt_cell(det))),
         tags$td(code(.fmt_cell(s$reason))),
         tags$td(.fmt_cell(s$attempted_at)),
         tags$td(.fmt_cell(s$updated_at)))
