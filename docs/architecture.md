@@ -30,9 +30,15 @@ mapping before release. Bare-host loopback Shiny is one configuration pattern,
 not a universal topology.
 
 The gateway provides browser access, not a compute collection jump host.
-An optional reverse SSH tunnel connects deployments to a separate frontend;
-a private gateway-to-Core route is another path. Preserve forwarded scheme,
-host/path, redirects, cookies and WebSocket upgrades behind a reverse proxy.
+In the current production deployment, the reverse SSH tunnel originates in
+Core CT 100 and connects directly to `COPS_FND=192.168.216.44`; it uses the
+container's `192.168.212.100` fabric address and no `ProxyJump`. Frontend
+loopback forwards reach Shiny/API/Websockify at `192.168.196.100` and the
+Proxmox admin UI at `192.168.196.43:8006`. The former host-side tunnel through
+`192.168.207.215` is stopped. Agent-edge transition proxies are separate and
+remain only for pre-migration agents until they re-pin. Preserve forwarded
+scheme, host/path, redirects, cookies and WebSocket upgrades behind a reverse
+proxy.
 
 ## Evidence providers
 

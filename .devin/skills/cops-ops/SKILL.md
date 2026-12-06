@@ -38,6 +38,15 @@ the cops-core container on cops-mgm1 — SSH to `cops-mgm1`, then
 `pct exec 100 -- …`.  Root SSH into compute nodes is denied — node
 installs are operator-run bootstrap lines, never push SSH.
 
+The browser reverse tunnel is separate from the agent edge: the active
+`cops-hpc-ops-tunnel` runs inside CT 100 and connects directly to
+`COPS_FND=192.168.216.44` from `192.168.212.100` on `eth3`, without
+`COPS_FND_JUMP`/ProxyJump. Frontend loopback forwards reach
+`192.168.196.100:3838` (Shiny), `192.168.196.100:3836` (API),
+`192.168.196.100:6080` (websockify), and `192.168.196.43:8006`
+(Proxmox UI). The former host-side tunnel on `cops-mgm1` is stopped and
+disabled; its SSH jump workaround is removed from the host environment.
+
 **Legacy-transition forwarders still exist** (`hpcmgmt1` =
 `192.168.207.215`, `hpcmgmt1t` = `192.168.223.215`, socket-proxied to
 the same app) — they remain in `agent_edge_ips` as failover candidates
