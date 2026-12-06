@@ -3819,3 +3819,29 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
 - Commit `bd78a3d3` (agent 1.3.23 -> 1.3.24); 442/442 tests pass.
 - Shipped: wheel published, release registered, rollout dispatched
   (group `job-agent-update-all-83f34d41fb`).
+
+## 2026-12-06T19:4xZ — agent 1.3.25: CPU utilization self-samples (no warmup)
+
+- Symptom: node drawers flash "WARMUP" for CPU usage after every agent
+  restart — the entire fleet lit up warming_up simultaneously during
+  rollouts.  `_collect_utilization` held its /proc/stat baseline in
+  module-global `_PREV_PROC_STAT`, so the first collect_node() per
+  process always reported `cpu_status=warming_up` with no value.
+- Fix: switched to `_cpu_util_sample()` — the self-contained 0.2s
+  /proc/stat delta `api_cpu`/`api_utilization` already serve — so every
+  call carries a real reading and there is no baseline to warm up.
+  `warmup` stays in the payload (always false) for schema compat;
+  `cpu_status` is now ok/error from this path.  R merge and
+  `cops_metric_display` still tolerate warming_up from older agents.
+- Deleted `_PREV_PROC_STAT` entirely; also removes a benign
+  first-read race under threaded requests.
+- Commit `0120933b` (agent 1.3.24 -> 1.3.25); 15/15 util tests + all
+  12 agent test files pass; R-side telemetry tests untouched (they
+  exercise the merge's warming_up path, still required for old agents).
+- Shipped: wheel published, release registered, rollout dispatched
+  (group `job-agent-update-all-aaf01d5324`).  Note: a stray earlier
+  dispatch to 1.3.24 (`job-agent-update-all-3aaf944d2d`) also ran —
+  operator CLI quirk: `bin/cops-collect` payloads are FILE PATHS, not
+  inline JSON; a `--data`-style arg silently parsed empty and resolved
+  desired_version to "latest"=1.3.24.  Harmless no-op on already-1.3.24
+  nodes; empty release row deleted.
