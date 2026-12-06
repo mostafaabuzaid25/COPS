@@ -3933,3 +3933,29 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   agent like lldpd (`lldpd_ensure` precedent — /var/lib/cops-agent/bin)
   — repo feature, unbuilt.
 - Fleet uniform 270/270 on 1.3.26 (agent-registry assets table).
+
+## 2026-12-06T20:5xZ — agent 1.3.27: raw KCS device lane (ipmi_config_missing retired)
+
+- agent/cops_agent/ipmi_kcs.py: pure-Python in-band IPMI client over the
+  /dev/ipmi* uapi ioctls (IPMICTL_SEND_COMMAND 0xC028690D /
+  IPMICTL_RECEIVE_MSG_TRUNC 0xC030690B on x86_64).  Sends the same
+  command bytes ipmitool does: Get/Set User Name, Get/Set User Access
+  (all-apply 4-byte form + 2-byte enable form), Set User Password
+  (PWD_OP_SET 16-byte + PWD_OP_TEST), Set User Payload Access (SOL,
+  best-effort).  Response filter: recv_type==1 && netfn==rq|1 && cmd.
+- bmc_provision._provision_locked: when BOTH tools absent the KCS lane
+  enumerates the user table (same {slot:{name,ipmi,priv,callin}} shape
+  → same _find_slot_ipmitool/_occupant_detail contract), commits via
+  the identical verb sequence, verifies (name + priv + ipmi flag +
+  password test).  Transport dead → enumerate_failed; table full →
+  no_user_slot+occupants; write rejected → commit_failed (BMC-side
+  verdicts are transport-independent — coverage, not retries).
+- ipmi_config_missing no longer emitted (kept in R label map for older
+  agents' reports).  Expected effect: cradle3215-17t self-heal at their
+  own rollout restart — the dispatch IS the live validation.
+- Tests: tests/test_agent_ipmi_kcs.py (13 — FakeBmc behind mocked
+  ioctl/select verifies request packing + cc handling + full commit
+  sequence); 7 lane tests in test_agent_bmc_provision.py.  13 files OK.
+- Rollout: release-register + agent-update-all via payload FILES
+  (/tmp/rel1327.json, /tmp/upd1327.json on CT100) — group
+  job-agent-update-all-3b10dfb6bf.
