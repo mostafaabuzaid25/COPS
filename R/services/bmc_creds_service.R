@@ -48,10 +48,17 @@ cops_bmc_creds_path <- function() {
   }
   # Unrecognized top-level keys (e.g. a file-level `vnc` default block)
   # pass through untouched — a read-modify-write must never erase them.
-  c(cfg, list(profiles = cfg$profiles %||% list(),
-              node_credentials = cfg$node_credentials %||% list(),
-              username = cfg$username %||% "",
-              password = cfg$password %||% ""))
+  # c(cfg, list(...)) is NOT used to fill defaults: duplicated names
+  # re-serialize as `name.N` under toJSON (make.unique), growing the
+  # file by one full generation per write.  Strip any `.N` duplicate
+  # keys produced by that older pattern and fill only missing keys.
+  cfg[grepl("^(profiles|node_credentials|username|password)\\.[0-9]+$",
+            names(cfg))] <- NULL
+  cfg$profiles <- cfg$profiles %||% list()
+  cfg$node_credentials <- cfg$node_credentials %||% list()
+  cfg$username <- cfg$username %||% ""
+  cfg$password <- cfg$password %||% ""
+  cfg
 }
 
 #' Atomic write of the store — tempfile in the same directory, mode 0600,

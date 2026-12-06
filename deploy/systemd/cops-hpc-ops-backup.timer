@@ -1,5 +1,5 @@
 [Unit]
-Description=Run COPS verified deployment backup + DR mirror daily
+Description=Run COPS verified deployment backup daily
 
 [Timer]
 OnCalendar=*-*-* 02:30:00

@@ -3700,3 +3700,57 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   02:33Z (timer-triggered, ~3.5h before this deploy — unrelated).
 - Authenticated browser smoke of the deployed URL: NOT RUN (no
   authorized session in this session; fixture E2E 278/278 covers UI).
+
+## 2026-12-06 (cont.) — 10.77.0.0/16 fabric decommissioned
+
+- Symptom: `cops-hpc-ops-backup.service` failed at 02:33Z —
+  `ssh: connect to host 10.77.10.1: Network is unreachable`. First
+  failure in ≥14d of journal.
+- Root cause: a Proxmox web-UI networking apply at ~00:07Z
+  (`srvreload:networking` by root@pam) rewrote CT100's container
+  config, dropping its fabric legs `net0` (eth0, 10.77.10.100/24 on
+  vmbr1) and `net1` (eth1, 10.77.20.100/24 on vmbr2). The 10.77.x
+  bridges were host-local (bridge-ports none) — only CT100 used them.
+- Operator directive: decommission the fabric, do not restore.
+- Removed (prod): `ExecStartPost` mirror step via systemd drop-in
+  `/etc/systemd/system/cops-hpc-ops-backup.service.d/no-dr-mirror.conf`
+  (keeps local verified backup, drops the DR leg); `COPS_DR_HOST` from
+  CT100 `/etc/cops/cops.env`; dead eth0/eth1 stanzas from CT100
+  `/etc/network/interfaces`; vmbr1/2/3 kernel bridges on cops-mgm1;
+  `/etc/network/interfaces.d/cops-lab` (bridge stanzas); all
+  `-s 10.77.0.0/16` SNAT post-up rules from `interfaces.d/cops-oob`
+  (host OOB `ip addr add` aliases retained — not fabric-dependent) and
+  the copshbw stanza in `interfaces`; six 10.77.x `/etc/hosts` entries
+  (bind-mounted into CT100).
+- Removed (repo): `ExecStartPost` + DR wording from
+  `deploy/systemd/cops-hpc-ops-backup.{service,timer}` so the mirror
+  step cannot resurrect on redeploy. `bin/cops-backup-mirror` remains
+  as a generic tool (DR_HOST-configurable) but is no longer invoked.
+- Note: `bin/cops-backup-mirror`'s DR default target (10.77.20.110)
+  and any doc references to "off-CT DR mirror" are now historical —
+  there is no DR target until a new fabric/host is designated.
+
+### BUG-008 (S2) — credential store self-duplication (found via backup wedge)
+
+- Symptom: post-teardown backup run wedged 18min+ at 100% CPU on
+  `openssl x509 -in /etc/cops-hpc/bmc_creds.json`; the file was 39.4MB
+  (2,925 top-level keys — 730 `key.N` generations appended since ~00:11).
+- Root cause: `.cops_bmc_creds_read` filled defaults via
+  `c(cfg, list(profiles=…, node_credentials=…, username=…, password=…))`
+  — duplicated names, and `jsonlite::toJSON` applies `make.unique()`,
+  so EVERY read-modify-write appended `profiles.N`/`node_credentials.N`/
+  `username.N`/`password.N` copies of the whole store (~54KB/write,
+  heartbeat cadence).  In-process consumers read the first match, so
+  only the file grew — invisible until the trust-scan probe choked.
+- Fix (repo): read now strips `^(profiles|node_credentials|username|
+  password)\.[0-9]+$` keys and fills only missing keys — the store
+  self-heals on the next write.  Regression block added to
+  `tests/test-bmc-creds.R` (no `.N` keys on disk; second cycle
+  byte-stable; corrupted file repaired, unrecognized keys preserved).
+- Prod remediation: fixed file deployed; creds file surgically deduped
+  (snapshot `bmc_creds.json.pre-dedup-1796580184`, 0600 preserved,
+  39.4MB → 152KB); `cops-app`/`cops-refresh` restarted; backup unit
+  re-ran green in <4min.
+- Also noted: the pre-existing `bmc_creds.json.pre-purge-1796533845`
+  (11MB) shows the corruption predates the deploy — an operator purge
+  at 05:10 snapshotted the already-corrupted file.

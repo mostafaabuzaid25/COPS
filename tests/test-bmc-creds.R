@@ -360,4 +360,31 @@ expect(!any(vapply(lst3, function(s) identical(s$host, "node342"),
                    logical(1))),
        "stored credential clears the stale failure status")
 
+# --- store cannot self-duplicate (BUG-008) ----------------------------------
+# toJSON applies make.unique() to duplicated names, so the old read's
+# c(cfg, list(profiles, node_credentials, username, password)) appended a
+# `key.N` generation to the file on EVERY write.  Assert a write leaves
+# exactly one copy of each canonical key on disk and that a second
+# read->write cycle is a byte-stable no-op for the key set.
+isTRUE(cops_bmc_creds_store_agent("node999",
+  list(username = "cops", password = "gen-secret-999")))
+disk <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(!any(grepl("\\.[0-9]+$", names(disk))),
+       "store must not write `.N`-suffixed duplicate keys")
+base_names <- names(disk)
+env <- new.env(); env$read <- NULL
+eval(quote(read <- .cops_bmc_creds_read(creds_path)), envir = env)
+eval(quote(.cops_bmc_creds_write(read, creds_path)), envir = env)
+disk2 <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(names(disk2), base_names),
+       "second read->write cycle must not grow the key set")
+# Recovery: a pre-corrupted file is repaired on the next read->write.
+jsonlite::write_json(list(profiles.3 = list(), `username.9` = "x",
+                          `password.9` = "y", extra = "keep"),
+                     creds_path, auto_unbox = TRUE)
+fixed <- .cops_bmc_creds_read(creds_path)
+expect(!any(grepl("^(profiles|node_credentials|username|password)\\.[0-9]+$",
+                  names(fixed))) && identical(fixed$extra, "keep"),
+       "read strips `.N` duplicates but preserves unrecognized keys")
+
 cat("BMC credential service tests: OK\n")
