@@ -3845,3 +3845,40 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   inline JSON; a `--data`-style arg silently parsed empty and resolved
   desired_version to "latest"=1.3.24.  Harmless no-op on already-1.3.24
   nodes; empty release row deleted.
+
+## 2026-12-06T20:1xZ — agent 1.3.26: honest slot failures + inert-stub reclaim
+
+- Driver: the `no_user_slot` failure cohort (classt02, hpc-ww1,
+  sdle3101-3t) turned out to be ALL misclassification — live probes
+  showed empty user tables on sdle and an unenumerable BMC on
+  classt02.  Three root causes in `_provision_locked`:
+  (1) ipmitool-lane commit rejection left `slot=None` → reported
+  no_user_slot instead of commit_failed;
+  (2) a user table that could not be READ at all (classt02's BMC
+  rejects every in-band command incl. device id, 0xd5) also reported
+  no_user_slot → new reason `enumerate_failed`;
+  (3) a genuinely full table reported no detail → now carries the
+  slot:name occupant map.
+- Reclaim ("let provisioning clean up slots"): reusable now includes
+  named stubs that are DISABLED + NO ACCESS priv — cannot authenticate
+  over LAN, so reclaiming takes nothing from the operator.  Disabled
+  accounts holding a privilege stay operator property; User1
+  untouchable.  `(name)` placeholders count as empty on both lanes.
+- UI: `enumerate_failed` label added (bmc_creds_ui.R); service comment
+  updated.  Reason fallback covers any unknown code.
+- Commit `275c8874` (1.3.25 -> 1.3.26); 35/35 provision tests.
+- Shipped: group `job-agent-update-all-a783f1422a`, 269/269 COMPLETED
+  (compt365 skipped at dispatch — still settling from 1.3.25).
+- VERIFIED LIVE post-rollout: sdle3101t provisioned slot 3 `cops` at
+  19:48Z — the earlier "Unspecified error" rejections were a ~20-min
+  transient window, retry-on-restart healed it.  sdle3102t/3103t and
+  hpc-ww1 now honestly `commit_failed`; classt02 `enumerate_failed`.
+  All 8 rds nodes honestly `commit_failed` (persistent firmware wall —
+  NOT the sdle transient; the onboarded-creds/mc-reset decision is
+  still open).
+- Note: creds/provision status land via the heartbeat_queue →
+  `cops_agent_heartbeat_drain` inside the node cycle (~30 min; beat
+  dedupes per-agent so the newest payload carries the truth).
+- CPU warmup verification: post-1.3.25 sweep shows warmup=0 fleet-wide
+  (268 fresh ok samples; 132 older-path records carry no utilization
+  block — separate lane, not the warmup defect).
