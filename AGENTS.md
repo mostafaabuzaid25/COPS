@@ -327,6 +327,7 @@ Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> U
 Rscript --vanilla tests/test-workload-policy.R    # login-node workload engine: config, classify, findings, notify, masking, prune
 Rscript --vanilla tests/test-workload-api.R       # in-process /api/v1/workloads permission matrix + masked/reveal readers
 Rscript --vanilla tests/test-workload-api-actions.R # finding ack/suppress/unsuppress REST body contract + 400/404 paths
+Rscript --vanilla tests/test-workload-live-refresh.R # workload console self-refresh contract (reactivePoll + paged fan-out)
 Rscript --vanilla tests/test-userdir-card.R       # user card refresh edge + bound warn-preview/send contract
 Rscript --vanilla tests/test-api-hardening.R      # /api/v1 body cap 413, content-type 415, mutation 429, metrics probe
 Rscript --vanilla tests/test-api-auth-policy.R    # /api/v1 auth-mode 503, access-state 403, invalid_query 400, bounded metrics

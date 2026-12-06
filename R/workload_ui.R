@@ -116,15 +116,36 @@ cops_workload_server <- function(id, authenticated, session_user,
 
     # Cached reactive — assigning a reactiveVal inside a render context
     # self-invalidates the output and races Shiny's progress protocol.
-    nodes_react <- shiny::reactive({
-      res <- tryCatch(cops_svc_workload_nodes(who()),
-                      error = function(e) NULL)
-      df <- if (isTRUE(res$ok)) res$data$nodes else data.frame()
-      # Belt: the service already dedupes tied latest samples — repeat the
-      # collapse so chips/KPIs count each host once no matter the caller.
-      cops_workload_latest_dedupe(df)
-    })
+    # reactivePoll re-reads the node strip whenever the workload DB's
+    # mtime moves (each poller sweep), so parked sessions stop showing
+    # render-time-frozen freshness/KPIs; the check is a bare stat.
+    workload_db_mtime <- function() {
+      p <- tryCatch(cops_workload_db_path(), error = function(e) "")
+      if (!nzchar(cops_or_dash(p, ""))) return(Sys.time())
+      mt <- file.info(p)$mtime
+      if (is.na(mt)) Sys.time() else mt
+    }
+    nodes_react <- shiny::reactivePoll(
+      30000, session,
+      checkFunc = workload_db_mtime,
+      valueFunc = function() {
+        res <- tryCatch(cops_svc_workload_nodes(who()),
+                        error = function(e) NULL)
+        df <- if (isTRUE(res$ok)) res$data$nodes else data.frame()
+        # Belt: the service already dedupes tied latest samples — repeat the
+        # collapse so chips/KPIs count each host once no matter the caller.
+        cops_workload_latest_dedupe(df)
+      })
     nodes_for <- function() nodes_react()
+
+    # Live tables: each sweep invalidates nodes_react; re-read the current
+    # cursor of every paged table so users/processes/findings track the
+    # poller without a manual retry.  No-op for tables not yet created.
+    shiny::observeEvent(nodes_react(), {
+      cops_paged_refresh(session, c(ns("workload_users_table"),
+                                    ns("workload_proc_table"),
+                                    ns("workload_findings_table")))
+    }, ignoreInit = TRUE)
     node_choices <- function() {
       n <- nodes_for()
       hosts <- if (is.data.frame(n) && nrow(n))
