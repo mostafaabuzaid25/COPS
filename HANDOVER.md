@@ -4019,3 +4019,12 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   255 provisioned | enumerate_failed x1 (classt02 dead BMC) |
   no_inband_device x6 | commit_failed x8 (rds 0xC8 privilege gate).
   All seven healed creds verified in store (source=agent_provisioned).
+- compt254 straggler resolved: 21:20 dispatch hit a transient
+  updater-reachability failure (all endpoint candidates incl. bare-IP
+  failed within the budget; both IPs answer :3837 again).  Retried via
+  agent-update-retry -> upd-20261206-213618-0086 -> fleet 270/270
+  on 1.3.31.
+- no_inband_device x6 verified honest: compt297, cops (mgmt VM),
+  class11t/12t/14t, gput075 — ipmi_si probes report no BMC silicon
+  ("Unable to find any System Interface(s)" / "no BMC at this
+  location").  Nothing to fix agent-side.
