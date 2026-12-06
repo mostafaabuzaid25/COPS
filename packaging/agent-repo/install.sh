@@ -665,6 +665,60 @@ if [ "$MODE" = "one_command" ]; then
 # same channel carries it).  OS package manager is the fallback.  Strictly
 # best-effort: never blocks enrollment.  Binaries land in the agent venv —
 # copy them into /usr/local/sbin so operators and the OOB plane find them.
+# Rebuild the keyed edge-index env from the persisted repo key.  Always
+# re-reads the key: bootstrap refreshes it mid-run, and a stale key is a
+# concrete failure mode — an expired/revoked key makes the index answer
+# 403, which pip reports as "No matching distribution found"
+# (compt254, 2026-12).  DNS-less nodes cannot resolve cops-mgmt, so the
+# URL rides the proven edge IP (PIN_IP) exactly like the package-install
+# path below — trusted-host + the staged CA are the TLS contract there;
+# the edge cert carries the edge IPs in its SANs.  The name is the
+# fallback only when no proven IP exists.
+cops_freeipmi_pip_env() {
+    [ -s /etc/cops-agent/repo.key ] || return 1
+    _FK=$(tr -d "[:space:]" < /etc/cops-agent/repo.key 2>/dev/null)
+    [ -n "$_FK" ] || return 1
+    if [ -n "${PIN_IP:-}" ]; then
+        export PIP_INDEX_URL="https://cops:${_FK}@${PIN_IP}:3836/pypi/simple"
+        export PIP_TRUSTED_HOST="$PIN_IP"
+    else
+        export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
+        export PIP_TRUSTED_HOST="cops-mgmt"
+    fi
+    [ -s /etc/cops-agent/ca.crt ] && \
+        export PIP_CERT=/etc/cops-agent/ca.crt \
+               REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
+    return 0
+}
+
+# One wheel-install attempt: pip install + stage the binaries into
+# /usr/local/sbin.  Never swallows the failure silently — "unavailable"
+# without a cause is undebuggable from the paste an operator sends; the
+# "Could not find a version" line (with the versions list) and the final
+# error both matter, so log both.
+cops_freeipmi_wheel_install() {
+    [ -n "${PIP_INDEX_URL:-}" ] || cops_freeipmi_pip_env || return 1
+    [ -n "$VPY" ] && [ -x "$VPY" ] || return 1
+    _FIP_OUT="$("$VPY" -m pip install --quiet --no-input freeipmi-tools 2>&1)" \
+        && _FIP_RC=0 || _FIP_RC=$?
+    if [ "$_FIP_RC" != 0 ]; then
+        _FIP_V="$(printf '%s\n' "$_FIP_OUT" | grep -m1 "Could not find a version")"
+        log "freeipmi pip wheel failed: ${_FIP_V:-$(printf '%s\n' "$_FIP_OUT" | tail -1)}"
+        return 1
+    fi
+    VBIN=$(dirname "$VPY")
+    mkdir -p /usr/local/sbin 2>/dev/null
+    for fb in "$VBIN"/ipmi* "$VBIN"/bmc-*; do
+      [ -f "$fb" ] && cp -f "$fb" /usr/local/sbin/ 2>/dev/null
+    done
+    chmod +x /usr/local/sbin/ipmi* /usr/local/sbin/bmc-* 2>/dev/null
+    if command -v ipmi-sel >/dev/null 2>&1 || [ -x /usr/local/sbin/ipmi-sel ]; then
+        FREEIPMI_STATE="pip wheel freeipmi-tools"
+        return 0
+    fi
+    return 1
+}
+
 log "installing freeipmi toolset (pip wheel primary, os-package fallback)"
 FREEIPMI_STATE="unavailable"
 if command -v ipmipower >/dev/null 2>&1 || command -v ipmi-power >/dev/null 2>&1; then
@@ -673,53 +727,11 @@ else
   if [ -z "$VPY" ] || [ ! -x "$VPY" ]; then VPY=$(command -v python3 2>/dev/null); fi
   # Enrolled-node re-runs reach this step before the bootstrap session
   # exports PIP_INDEX_URL — reconstruct it from the persisted repo key so
-  # the pip wheel stays the primary path (edge index, never PyPI).  The
-  # edge cert is the self-signed COPS CA: pip needs the staged anchor to
-  # verify it (same export the package-install path makes below).
-  if [ -z "${PIP_INDEX_URL:-}" ] && [ -s /etc/cops-agent/repo.key ]; then
-    _FK=$(tr -d "[:space:]" < /etc/cops-agent/repo.key 2>/dev/null)
-    if [ -n "$_FK" ]; then
-      # DNS-less nodes cannot resolve cops-mgmt — the re-run reaches here
-      # before any bootstrap export, so rebuild the index URL on the
-      # proven edge IP (PIN_IP) exactly like the package-install path
-      # below; trusted-host + the staged CA are the TLS contract there.
-      # Fall back to the name only when no proven IP exists.
-      if [ -n "$PIN_IP" ]; then
-        export PIP_INDEX_URL="https://cops:${_FK}@${PIN_IP}:3836/pypi/simple"
-        export PIP_TRUSTED_HOST="$PIN_IP"
-      else
-        export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
-        export PIP_TRUSTED_HOST="cops-mgmt"
-      fi
-      [ -s /etc/cops-agent/ca.crt ] && \
-        export PIP_CERT=/etc/cops-agent/ca.crt \
-               REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
-    fi
-  fi
-  # The wheel path exists only when a keyed edge index is known — a bare
-  # pip would resolve public PyPI, which is never a COPS package source.
-  # Fresh installs land here before bootstrap stages the index (no
-  # repo.key yet) and take the os-package fallback below.
-  if [ -n "${PIP_INDEX_URL:-}" ] && [ -n "$VPY" ] && [ -x "$VPY" ]; then
-    # Never swallow the failure silently — "unavailable" without a cause
-    # is undebuggable from the paste an operator sends.  Capture output,
-    # log the last error line when the wheel install fails.
-    _FIP_OUT="$("$VPY" -m pip install --quiet --no-input freeipmi-tools 2>&1)" \
-        && _FIP_RC=0 || _FIP_RC=$?
-    if [ "$_FIP_RC" = 0 ]; then
-      VBIN=$(dirname "$VPY")
-      mkdir -p /usr/local/sbin 2>/dev/null
-      for fb in "$VBIN"/ipmi* "$VBIN"/bmc-*; do
-        [ -f "$fb" ] && cp -f "$fb" /usr/local/sbin/ 2>/dev/null
-      done
-      chmod +x /usr/local/sbin/ipmi* /usr/local/sbin/bmc-* 2>/dev/null
-      if command -v ipmi-sel >/dev/null 2>&1 || [ -x /usr/local/sbin/ipmi-sel ]; then
-        FREEIPMI_STATE="pip wheel freeipmi-tools"
-      fi
-    else
-      log "freeipmi pip wheel failed: $(printf '%s\n' "$_FIP_OUT" | tail -1)"
-    fi
-  fi
+  # the pip wheel stays the primary path (edge index, never PyPI).  Fresh
+  # installs land here before bootstrap stages the index (no repo.key
+  # yet) — the attempt no-ops and the post-bootstrap retry below or the
+  # os-package fallback carries them.
+  cops_freeipmi_wheel_install || :
   if [ "$FREEIPMI_STATE" = "unavailable" ]; then
     if command -v dnf >/dev/null 2>&1; then
       dnf install -y freeipmi >/dev/null 2>&1 && FREEIPMI_STATE="os-package dnf"
@@ -1131,6 +1143,17 @@ fi
 printf '%s\n' "$KEY" > /etc/cops-agent/repo.key
 chmod 600 /etc/cops-agent/repo.key
 
+# freeipmi retry with the FRESH key: a re-run's pre-bootstrap attempt can
+# fail on an expired/revoked persisted key (index 403 -> pip reports "No
+# matching distribution found" — compt254, 2026-12).  Bootstrap just
+# replaced the key; rebuild the index env and retry once.  Fresh installs
+# get their first real attempt here.  Never blocks enrollment.
+if [ "${FREEIPMI_STATE:-unavailable}" = "unavailable" ] && \
+        [ "${MODE:-}" = "one_command" ]; then
+    unset PIP_INDEX_URL PIP_TRUSTED_HOST
+    cops_freeipmi_wheel_install && log "freeipmi: $FREEIPMI_STATE" || :
+fi
+
 # 0b. --migrate: retire the RPM install while preserving identity.
 #    Enrollment material lives in /etc/cops-agent + /var/lib/cops-agent —
 #    kept across the removal so the node re-enrolls onto the same
@@ -1160,11 +1183,28 @@ fi
 #    the system interpreter's own pip is the fallback seed.
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
     || bst_die PREFLIGHT "python3 >= 3.6 required"
-if [ ! -x "$VPY" ]; then
+# An executable bin/python is not enough: corrupt installs (compt254,
+# 2026-12) leave it running as the SYSTEM interpreter — missing pyvenv.cfg
+# means sys.prefix == sys.base_prefix, pip then installs into system
+# site-packages, console scripts land outside the venv, and enrollment
+# dies on the missing cops-agent entry point.  Rebuild any venv whose
+# python does not behave as a venv; park the broken tree aside for audit
+# rather than deleting it.
+_VENV_OK=0
+if [ -x "$VPY" ] && [ -s "$VENV_DIR/pyvenv.cfg" ] && \
+        "$VPY" -c 'import sys; sys.exit(0 if sys.prefix != sys.base_prefix else 1)' \
+        >/dev/null 2>&1; then
+    _VENV_OK=1
+fi
+if [ "$_VENV_OK" != 1 ]; then
     rm -rf "${VENV_DIR}.tmp.$$"
     python3 -m venv "${VENV_DIR}.tmp.$$" >/dev/null 2>&1 \
         || python3 -m venv --without-pip "${VENV_DIR}.tmp.$$" \
         || bst_die PREFLIGHT "python3 venv support missing (install python3-venv)"
+    if [ -d "$VENV_DIR" ]; then
+        mv "$VENV_DIR" "${VENV_DIR}.broken.$(date +%s)" 2>/dev/null \
+            || rm -rf "$VENV_DIR"
+    fi
     mv "${VENV_DIR}.tmp.$$" "$VENV_DIR" || \
         bst_die PREFLIGHT "cannot create $VENV_DIR"
     log "created agent venv $VENV_DIR"

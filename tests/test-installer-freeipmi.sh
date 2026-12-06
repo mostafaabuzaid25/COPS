@@ -117,6 +117,16 @@ check "already-present: exits 0" '[ "$RC" = 0 ]'
 check "already-present: reported, no package work" \
       'grep -q "freeipmi: already present" <<<"$OUT" && [ ! -f "$TMP/pip.present" ] && [ ! -f "$TMP/os.present" ]'
 
+# === scenario 4b: enrolled re-run on a DNS-less node — PIN_IP branch =========
+# compt254 (2026-12): cops-mgmt unresolvable, installer fetched via edge IP —
+# the reconstruction must ride PIN_IP, not a name pip cannot resolve.
+ETC_KEY="edgeKEYabc" ETC_CA=1 HAVE_DNF=1 make_run dnsless
+OUT="$(HAVE_IPMI=0 PIP_RC=0 PIN_IP=10.9.9.9 bash -u "$TMP/run.dnsless.sh" 2>&1)" && RC=0 || RC=$?
+check "dnsless re-run: pip wheel path used" \
+      'grep -q "freeipmi: pip wheel freeipmi-tools" <<<"$OUT"'
+check "dnsless re-run: index rides the proven edge IP, never the dead name" \
+      'grep -q "^https://cops:edgeKEYabc@10\.9\.9\.9:3836/pypi/simple|" "$TMP/pip.dnsless"'
+
 # === scenario 4: index env already exported, no repo.key ======================
 ETC_KEY="" ETC_CA="" HAVE_DNF=1 make_run preset
 OUT="$(PIP_INDEX_URL="https://cops:preSet@edge:3836/pypi/simple" \
