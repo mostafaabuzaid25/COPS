@@ -22,6 +22,12 @@ with a machine-readable reason (``no_inband_device``,
 ``ipmi_config_missing``, ``no_user_slot``, ``commit_failed``) and the
 heartbeat carries it as ``bmc_provision`` status, so management can
 distinguish "unsupported/failed — fix this" from "not yet attempted".
+
+Fallback ladder: the kernel modules are modprobed before declaring
+``no_inband_device``; when ``ipmi-config`` is absent or its commit is
+rejected (non-Dell firmwares refuse the bundled User<slot>:Password
+key as "Invalid/Unsupported Config"), the same account is committed
+via ``ipmitool`` (password via stdin — never argv).
 Failure records carry no credential, so a later service restart retries
 transient causes (e.g. the IPMI driver loading late); the OOB lane
 stays ``credential_missing`` for that node until a commit lands.
@@ -166,6 +172,110 @@ def _verify(slot, password):
     return True, ""
 
 
+# -- ipmitool fallback lane -------------------------------------------------
+# Some firmwares (Supermicro/AMI observed on rds*/sdle* nodes) reject
+# ipmi-config's bundled Password commit as "Invalid/Unsupported Config";
+# ipmitool's per-key sequence commits on them.  The password rides stdin
+# (ipmitool prompts when the password arg is omitted) — never argv.
+
+
+def _ipmitool_users():
+    """Parse `ipmitool user list` — {slot: {name, ipmi, priv, enabled}}.
+    Rows run `ID  Name  Callin  Link Auth  IPMI Msg  Channel Priv Limit`
+    split on 2+ spaces; an empty name leaves 5 columns (name elided)."""
+    rc, out, _err = run(["ipmitool", "user", "list", LAN_CHANNEL],
+                        timeout=15)
+    if rc != 0:
+        return None
+    users = {}
+    for line in out.splitlines():
+        parts = re.split(r"\s{2,}", line.strip())
+        if not parts or not re.match(r"^\d+$", parts[0]):
+            continue
+        slot = int(parts[0])
+        if len(parts) >= 6:
+            _id, name, callin, link, ipmi, priv = parts[:6]
+        elif len(parts) == 5:
+            name, callin, link, ipmi, priv = "", *parts[1:5]
+        else:
+            continue
+        users[slot] = {
+            "name": name.strip(),
+            "ipmi": ipmi.strip().lower() == "true",
+            "priv": priv.strip(),
+            "callin": callin.strip().lower() == "true",
+        }
+    return users
+
+
+def _find_slot_ipmitool(users):
+    """Existing cops account, else first empty-named slot in 2-16.
+    User1 (factory/root) and disabled-but-named slots are never
+    repurposed — same contract as the ipmi-config path."""
+    for slot in USER_SLOTS:
+        rec = users.get(slot)
+        if rec and rec["name"].lower() == ACCOUNT_NAME:
+            return slot
+    for slot in USER_SLOTS:
+        rec = users.get(slot)
+        if rec is None or not rec["name"] or \
+                rec["name"].startswith("("):
+            return slot
+    return None
+
+
+def _ipmitool_cmds(cmds):
+    """Run an ipmitool command sequence; return (rc, stderr) of the
+    first failure or (0, "") when all succeed."""
+    for cmd in cmds:
+        rc, _out, err = run(cmd, timeout=15)
+        if rc != 0:
+            return rc, err or ""
+    return 0, ""
+
+
+def _commit_ipmitool(slot, password):
+    """Commit + verify via ipmitool.  Password goes on stdin — the
+    no-arg form of `user set password` reads it from the prompt (two
+    lines cover both confirm-echo and single-read ipmitool builds)."""
+    setpw = run(["ipmitool", "user", "set", "password", str(slot)],
+                timeout=15,
+                input_text="%s\n%s\n" % (password, password))
+    if setpw[0] != 0:
+        return False, "ipmitool set password rc=%d %s" % (
+            setpw[0], _scrub(setpw[2], password, cap=60))
+    rc, err = _ipmitool_cmds([
+        ["ipmitool", "user", "set", "name", str(slot), ACCOUNT_NAME],
+        ["ipmitool", "channel", "setaccess", LAN_CHANNEL, str(slot),
+         "callin=on", "ipmi=on", "link=on", "privilege=4"],
+        ["ipmitool", "sol", "payload", "enable", LAN_CHANNEL, str(slot)],
+        ["ipmitool", "user", "enable", str(slot)],
+    ])
+    if rc != 0:
+        return False, "ipmitool rc=%d %s" % (
+            rc, _scrub(err, password, cap=60))
+    rec = (_ipmitool_users() or {}).get(slot)
+    if not rec or rec["name"].lower() != ACCOUNT_NAME:
+        return False, "ipmitool verify: cops user absent"
+    if not rec["ipmi"]:
+        return False, "ipmitool verify: ipmi msg off"
+    if "admin" not in rec["priv"].lower():
+        return False, "ipmitool verify: priv %s" % (rec["priv"] or "?")
+    return True, ""
+
+
+def _ensure_ipmi_device():
+    """Best-effort load of the in-band IPMI modules before declaring
+    no_inband_device — the driver is present-but-unloaded on many fleet
+    images (modules ship in kernel-modules-extra; nothing loads them at
+    boot until something asks)."""
+    if not have("modprobe"):
+        return
+    run(["modprobe", "ipmi_devintf"], timeout=10)
+    run(["modprobe", "ipmi_si"], timeout=10)
+    run(["modprobe", "ipmi_msghandler"], timeout=10)
+
+
 def _commit(slot, password):
     """Commit the account.  Returns (True, "") on verified success,
     otherwise (False, detail) naming the failing key or the ipmi-config
@@ -303,16 +413,39 @@ def _fail(cfg, reason, detail=""):
 
 def _provision_locked(cfg):
     if not glob.glob("/dev/ipmi*"):
-        return _fail(cfg, "no_inband_device")
-    if not have("ipmi-config"):
+        _ensure_ipmi_device()
+        if not glob.glob("/dev/ipmi*"):
+            return _fail(cfg, "no_inband_device")
+    use_config = have("ipmi-config")
+    use_ipmitool = have("ipmitool")
+    if not use_config and not use_ipmitool:
         return _fail(cfg, "ipmi_config_missing")
-    slot, _ = _find_slot()
-    if slot is None:
-        return _fail(cfg, "no_user_slot")
     # 16 chars of hex — 64 bits, and under the 16-byte cap some firmwares
     # silently enforce despite the IPMI 2.0 20-byte maximum.
     password = secrets.token_hex(8)
-    committed, why = _commit(slot, password)
+    committed, why = False, ""
+    slot = None
+    if use_config:
+        slot, _ = _find_slot()
+        if slot is not None:
+            committed, why = _commit(slot, password)
+    # ipmitool takes over when ipmi-config was absent, or retries when
+    # its commit was rejected — but never when ipmi-config already
+    # enumerated a FULL user table (both tools see the same slots).
+    if not committed and use_ipmitool and \
+            not (use_config and slot is None):
+        users = _ipmitool_users()
+        if users is not None:
+            islot = _find_slot_ipmitool(users)
+            if islot is not None:
+                ok, itwhy = _commit_ipmitool(islot, password)
+                if ok:
+                    slot, committed, why = islot, True, ""
+                else:
+                    why = "%s; ipmitool: %s" % (why, itwhy) if why \
+                        else "ipmitool: %s" % itwhy
+    if slot is None:
+        return _fail(cfg, "no_user_slot")
     if not committed:
         return _fail(cfg, "commit_failed", why)
     rec = {

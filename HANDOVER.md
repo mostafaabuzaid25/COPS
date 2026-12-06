@@ -3754,3 +3754,28 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Also noted: the pre-existing `bmc_creds.json.pre-purge-1796533845`
   (11MB) shows the corruption predates the deploy — an operator purge
   at 05:10 snapshotted the already-corrupted file.
+
+### Agent 1.3.22 — BMC provision fallback ladder (uncommitted→committed)
+
+Fleet `node_provision` failure table (22 nodes) → repo fixes in
+`agent/cops_agent/bmc_provision.py`:
+
+- `ipmi_config_missing` (7: cradle*/sdle*/hpc-ww1) and
+  `commit_failed` (8: rds*/sdle* — "Invalid/Unsupported Config" on the
+  bundled Password key): new **ipmitool fallback lane** — runs when
+  ipmi-config is absent OR its commit is rejected; own slot scan
+  (`user list` parse), `user set password` via **stdin** (never argv),
+  `setaccess`/`sol payload`/`user enable`/`user priv=4` sequence, and
+  post-commit re-list verify.  ipmitool never overrides ipmi-config's
+  "table full" verdict — both tools see the same slots.
+- `no_inband_device` (6): `modprobe ipmi_devintf/ipmi_si/ipmi_msghandler`
+  attempted before declaring failure — driver is present-but-unloaded
+  on many fleet images.
+- `no_user_slot` (classt02): NOT repo-fixable — all named slots are
+  operators' (never repurposed by design).  Needs an operator to free
+  a BMC user slot; the honest-negative record stays correct.
+- Tests: 4 new cases in `tests/test_agent_bmc_provision.py`
+  (modprobe-then-glob, ipmitool-only path with argv-clean password,
+  config-reject→ipmitool fallback, both-tools-absent reason).
+  30/30 pass.
+- Shipping requires a fleet rollout — operator authorization pending.

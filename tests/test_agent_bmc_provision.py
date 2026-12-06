@@ -499,6 +499,117 @@ class BmcProvisionTest(unittest.TestCase):
         bmc_provision.run.side_effect = RuntimeError("boom")
         self.assertIsNone(bmc_provision.provision(self.cfg))
 
+    # -- ipmitool fallback lane ------------------------------------------
+
+    _IPMI_LIST_HEADER = ("ID  Name\t\tCallin  Link Auth\tIPMI Msg  "
+                         "Channel Priv Limit\n")
+    _IPMI_LIST_COPS = ("2    cops\t\tfalse   true    \ttrue       "
+                       "ADMINISTRATOR\n")
+
+    def _ipmitool_run(self, users_rows, calls, pw_seen, stateful=None):
+        """run() double for the ipmitool lane: `user list` emits the
+        given rows; `user set password` captures stdin (never argv);
+        every other subcommand succeeds.  With ``stateful`` a named
+        (slot, name) row replaces the emitted row for that slot after
+        `user set name`/`user enable` — mirroring the post-commit
+        re-list a real BMC shows."""
+        real = self._fake_run
+        committed = {}
+        def run_it(argv, timeout=0, input_text=None, **kw):
+            calls.append(list(argv))
+            if argv[:3] == ["ipmitool", "user", "list"]:
+                if stateful and stateful[0] in committed:
+                    return 0, self._IPMI_LIST_HEADER + \
+                        stateful[1], ""
+                return 0, self._IPMI_LIST_HEADER + users_rows, ""
+            if argv[:4] == ["ipmitool", "user", "set", "password"]:
+                pw_seen["text"] = input_text
+                return 0, "", ""
+            if argv[:4] == ["ipmitool", "user", "set", "name"] or \
+                    argv[:3] == ["ipmitool", "user", "enable"]:
+                if stateful:
+                    committed[stateful[0]] = True
+                return 0, "", ""
+            if argv[:1] == ["ipmitool"]:
+                return 0, "", ""
+            return real(argv, timeout, **kw)
+        return run_it
+
+    def test_no_inband_device_modprobes_first(self):
+        # Driver present-but-unloaded: glob empty, modprobe runs, then
+        # the retry glob sees /dev/ipmi0 and provisioning proceeds.
+        self.checkout = {}
+        seen = {"n": 0}
+        def glob_then_present(_pat):
+            seen["n"] += 1
+            return [] if seen["n"] == 1 else ["/dev/ipmi0"]
+        bmc_provision.glob.glob.side_effect = glob_then_present
+        mods = []
+        real = self._fake_run
+        def run_mod(argv, timeout=0, **kw):
+            if argv[:1] == ["modprobe"]:
+                mods.append(argv[1])
+                return 0, "", ""
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_mod
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertIn("ipmi_devintf", mods)
+        # After modprobe the in-band device appeared — the failure is
+        # downstream (commit), not no_inband_device.
+        self.assertNotEqual(self._failure_record()["reason"],
+                            "no_inband_device")
+
+    def test_ipmi_config_missing_uses_ipmitool(self):
+        # freeipmi absent, ipmitool present: the fallback lane must
+        # provision end-to-end — covers the ipmi_config_missing nodes.
+        def have_which(cmd):
+            return cmd == "ipmitool"
+        bmc_provision.have.side_effect = have_which
+        calls, pw_seen = [], {}
+        bmc_provision.run.side_effect = self._ipmitool_run(
+            "2    \t\tfalse   true    \ttrue       NO ACCESS\n",
+            calls, pw_seen,
+            stateful=(2, self._IPMI_LIST_COPS))
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["username"], "cops")
+        self.assertEqual(rec["slot"], 2)
+        # Password rode stdin — never argv.
+        self.assertIsNotNone(pw_seen.get("text"))
+        self.assertIn(rec["password"], pw_seen["text"])
+        for argv in calls:
+            self.assertNotIn(rec["password"], argv)
+
+    def test_ipmitool_commit_falls_back_on_config_reject(self):
+        # Firmware rejects ipmi-config's Password key ("Invalid/
+        # Unsupported Config" — the rds*/sdle* commit_failed class);
+        # ipmitool then commits and verifies.
+        self.checkout = {}
+        real = self._fake_run
+        calls, pw_seen = [], {}
+        ipmitool_run = self._ipmitool_run(self._IPMI_LIST_COPS,
+                                          calls, pw_seen)
+        def run_both(argv, timeout=0, input_text=None, **kw):
+            if "--commit" in argv:
+                real(argv, timeout, **kw)
+                return 1, "", ("ERROR: Failed to commit `User2:Password'"
+                               ": Invalid/Unsupported Config")
+            if argv[:1] == ["ipmitool"]:
+                return ipmitool_run(argv, timeout,
+                                    input_text=input_text, **kw)
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_both
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["slot"], 2)
+
+    def test_ipmitool_absent_keeps_missing_reason(self):
+        # Neither tool installed -> ipmi_config_missing (unchanged).
+        bmc_provision.have.return_value = False
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertEqual(self._failure_record()["reason"],
+                         "ipmi_config_missing")
+
 
 if __name__ == "__main__":
     unittest.main()
