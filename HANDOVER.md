@@ -4001,7 +4001,7 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
 
 - Fleet 269/270 on 1.3.31 (compt254 straggler — "updater name does
   not resolve", name-resolution fault not a rollout failure).
-- PROVISIONED at rollout (slot 3, channel 1, creds pending heartbeat
+- PROVISIONED at rollout (slot 3, channel 1, creds LANDED in
   drain): cradle3215t/3216t/3217t (former ipmi_config_missing — KCS
   lane), sdle3102t/3103t + hpc-ww1 (former persistent commit_failed —
   KCS fallback around the ipmitool-specific write wall).
@@ -4015,3 +4015,7 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   guarantee no test opens real /dev/ipmi0 (this host HAS a live BMC
   — an unpatched fallback path issued real writes: uid3 got disabled,
   immediately re-enabled and verified).
+- Final fleet provision census (node_provision, 270 entries):
+  255 provisioned | enumerate_failed x1 (classt02 dead BMC) |
+  no_inband_device x6 | commit_failed x8 (rds 0xC8 privilege gate).
+  All seven healed creds verified in store (source=agent_provisioned).
