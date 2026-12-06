@@ -96,10 +96,17 @@ class BmcProvisionTest(unittest.TestCase):
                          "no_inband_device")
 
     def test_no_ipmi_config_records_reason(self):
+        # Tools absent → the raw KCS device lane takes over; a host
+        # whose /dev/ipmi* cannot be enumerated reports enumerate_failed
+        # (ipmi_config_missing is retired — tools-absent is no longer
+        # terminal when the kernel device is present).
         bmc_provision.have.return_value = False
-        self.assertIsNone(bmc_provision.provision(self.cfg))
-        self.assertEqual(self._failure_record()["reason"],
-                         "ipmi_config_missing")
+        with patch.object(bmc_provision, "_kcs_users",
+                          return_value=(None, "kcs open /dev/ipmi0: x")):
+            self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "enumerate_failed")
+        self.assertIn("kcs", rec["detail"])
 
     def test_full_slots_records_reason(self):
         self.checkout = {"User%d" % s: _checkout("operator%d" % s, "Yes")
@@ -607,11 +614,17 @@ class BmcProvisionTest(unittest.TestCase):
         self.assertEqual(rec["slot"], 2)
 
     def test_ipmitool_absent_keeps_missing_reason(self):
-        # Neither tool installed -> ipmi_config_missing (unchanged).
+        # Neither tool installed → the raw KCS lane now runs; a device
+        # that cannot be enumerated reports enumerate_failed (the
+        # ipmi_config_missing reason is retired — tools-absent is only
+        # terminal when the kernel device itself fails).
         bmc_provision.have.return_value = False
-        self.assertIsNone(bmc_provision.provision(self.cfg))
-        self.assertEqual(self._failure_record()["reason"],
-                         "ipmi_config_missing")
+        with patch.object(bmc_provision, "_kcs_users",
+                          return_value=(None, "kcs enumerate: x")):
+            self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "enumerate_failed")
+        self.assertIn("kcs", rec["detail"])
 
     def test_ipmitool_commit_failure_is_commit_failed(self):
         # Regression for the sdle* fleet mislabel: ipmi-config absent,
@@ -698,6 +711,84 @@ class BmcProvisionTest(unittest.TestCase):
         rec = bmc_provision.provision(self.cfg)
         self.assertIsNotNone(rec)
         self.assertEqual(rec["slot"], 3)
+
+    # -- raw KCS device lane (tools absent) ----------------------------------
+
+    def _kcs_world(self, users, commit=(True, "")):
+        """Tools absent, KCS answers: users dict (or (None, err)) +
+        _commit_kcs outcome."""
+        bmc_provision.have.return_value = False
+        return (patch.object(bmc_provision, "_kcs_users",
+                             return_value=(users, "")),
+                patch.object(bmc_provision, "_commit_kcs",
+                             return_value=commit))
+
+    def test_kcs_lane_provisions_when_tools_absent(self):
+        users = {s: {"name": "", "ipmi": False, "priv": "NO ACCESS",
+                     "callin": False} for s in bmc_provision.USER_SLOTS}
+        pu, pc = self._kcs_world(users)
+        with pu, pc as commit:
+            rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["username"], "cops")
+        self.assertEqual(rec["slot"], 2)
+        commit.assert_called_once()
+
+    def test_kcs_lane_reuses_existing_cops_slot(self):
+        users = {5: {"name": "cops", "ipmi": True,
+                     "priv": "ADMINISTRATOR", "callin": True}}
+        pu, pc = self._kcs_world(users)
+        with pu, pc as commit:
+            rec = bmc_provision.provision(self.cfg)
+        self.assertEqual(rec["slot"], 5)
+        self.assertEqual(commit.call_args[0][0], 5)
+
+    def test_kcs_lane_reclaims_no_access_stub(self):
+        users = {s: {"name": "dormant%d" % s, "ipmi": False,
+                     "priv": "NO ACCESS", "callin": False}
+                 for s in bmc_provision.USER_SLOTS}
+        pu, pc = self._kcs_world(users)
+        with pu, pc:
+            rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["slot"], 2)
+
+    def test_kcs_lane_full_table_reports_occupants(self):
+        users = {s: {"name": "ops%d" % s, "ipmi": True,
+                     "priv": "ADMINISTRATOR", "callin": True}
+                 for s in bmc_provision.USER_SLOTS}
+        pu, pc = self._kcs_world(users)
+        with pu, pc as commit:
+            self.assertIsNone(bmc_provision.provision(self.cfg))
+        commit.assert_not_called()
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "no_user_slot")
+        self.assertIn("ops2", rec["detail"])
+
+    def test_kcs_lane_commit_failure_is_honest(self):
+        users = {2: {"name": "", "ipmi": False, "priv": "NO ACCESS",
+                     "callin": False}}
+        pu, pc = self._kcs_world(
+            users, commit=(False, "kcs: set user password: cc=0xcc"))
+        with pu, pc:
+            self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "commit_failed")
+        self.assertIn("cc=0xcc", rec["detail"])
+
+    def test_kcs_lane_only_runs_when_tools_absent(self):
+        # ipmitool present → the KCS lane must stay off (coverage, not
+        # retries — a BMC-side rejection is transport-independent).
+        self.checkout = {}
+        real = self._fake_run
+        def run_fail(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                return 2, "", "rejected"
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_fail
+        with patch.object(bmc_provision, "_kcs_users") as ku:
+            self.assertIsNone(bmc_provision.provision(self.cfg))
+        ku.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,241 @@
+"""Minimal in-band IPMI client over the kernel ``/dev/ipmi*`` device.
+
+Last-resort provisioning lane for nodes whose BMC driver is loaded
+(``/dev/ipmi0`` present, ``ipmi_devintf``/``ipmi_si`` modules bound) but
+no userspace tool exists — the ``ipmi_config_missing`` class.  Speaks
+the documented uapi ioctl contract (``linux/ipmi.h`` —
+``IPMICTL_SEND_COMMAND`` / ``IPMICTL_RECEIVE_MSG_TRUNC``) that
+``ipmitool -I open`` uses; command payloads mirror ipmitool's own byte
+layouts for the user-management verbs provisioning needs.
+
+Scope is deliberately narrow: READ (Get User Name / Get User Access) and
+the four WRITES the ipmitool lane emits (Set User Password 16-byte form,
+Set User Name, Set User Access, User Enable, plus a best-effort SOL
+payload-enable).  No network, no channel probing — channel 1 only, same
+as the tool lanes.
+"""
+
+import ctypes
+import fcntl
+import os
+import select
+import time
+
+
+# uapi ioctl numbers (x86_64): _IOC(dir=3 R|W, type='i', nr, size).
+# struct ipmi_req  = 40 bytes, struct ipmi_recv = 48 bytes.
+IPMICTL_SEND_COMMAND = (3 << 30) | (ord("i") << 8) | 13 | (40 << 16)
+IPMICTL_RECEIVE_MSG_TRUNC = (3 << 30) | (ord("i") << 8) | 11 | (48 << 16)
+
+IPMI_RESPONSE_RECV_TYPE = 1
+
+NETFN_APP = 0x06
+NETFN_TRANSPORT = 0x0C
+
+CMD_SET_USER_ACCESS = 0x43
+CMD_GET_USER_ACCESS = 0x44
+CMD_SET_USER_NAME = 0x45
+CMD_GET_USER_NAME = 0x46
+CMD_SET_USER_PASSWORD = 0x47
+CMD_SET_USER_PAYLOAD_ACCESS = 0x4C
+
+# Set User Password rqData1[7:6] operations.
+PWD_OP_DISABLE = 0x00
+PWD_OP_ENABLE = 0x40
+PWD_OP_SET = 0x80
+PWD_OP_TEST = 0xC0
+
+PRIV_ADMIN = 0x04
+PRIV_NO_ACCESS = 0x0F
+
+
+class KcsError(Exception):
+    """Transport or BMC-side failure — carries the completion code
+    when the BMC answered (``cc=0xNN``) so failure detail stays
+    actionable."""
+
+
+class _IpmiMsg(ctypes.Structure):
+    _fields_ = [("netfn", ctypes.c_ubyte),
+                ("cmd", ctypes.c_ubyte),
+                ("data_len", ctypes.c_ushort),
+                ("_pad", ctypes.c_uint),
+                ("data", ctypes.c_void_p)]
+
+
+class _IpmiReq(ctypes.Structure):
+    _fields_ = [("addr", ctypes.c_void_p),
+                ("addr_len", ctypes.c_uint),
+                ("_pad", ctypes.c_uint),
+                ("msgid", ctypes.c_long),
+                ("msg", _IpmiMsg)]
+
+
+class _IpmiRecv(ctypes.Structure):
+    _fields_ = [("recv_type", ctypes.c_int),
+                ("_p0", ctypes.c_uint),
+                ("addr", ctypes.c_void_p),
+                ("addr_len", ctypes.c_uint),
+                ("_p1", ctypes.c_uint),
+                ("msgid", ctypes.c_long),
+                ("msg", _IpmiMsg)]
+
+
+class Kcs(object):
+    """One ``/dev/ipmi*`` handle — request/response pairs only.
+
+    ``command(netfn, cmd, data)`` returns the raw response data bytes
+    INCLUDING the completion code at offset 0; callers decide what a
+    nonzero cc means (Test User Password legitimately answers 0x80).
+    """
+
+    def __init__(self, dev="/dev/ipmi0", timeout=5.0):
+        self.dev = dev
+        self.timeout = timeout
+        self.fd = os.open(dev, os.O_RDWR)
+
+    def close(self):
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+    def command(self, netfn, cmd, data=b""):
+        data = bytes(data)
+        wbuf = ctypes.create_string_buffer(data, max(len(data), 1))
+        req = _IpmiReq()
+        req.msg.netfn = netfn
+        req.msg.cmd = cmd
+        req.msg.data_len = len(data)
+        req.msg.data = ctypes.cast(wbuf, ctypes.c_void_p).value or 0
+        try:
+            fcntl.ioctl(self.fd, IPMICTL_SEND_COMMAND, req)
+        except OSError as e:
+            raise KcsError("kcs send nf=0x%02x cmd=0x%02x: %s"
+                           % (netfn, cmd, e))
+        rbuf = ctypes.create_string_buffer(1024)
+        recv = _IpmiRecv()
+        recv.msg.data = ctypes.cast(rbuf, ctypes.c_void_p).value
+        recv.msg.data_len = 1024
+        deadline = time.monotonic() + self.timeout
+        while True:
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                raise KcsError("kcs recv nf=0x%02x cmd=0x%02x: timeout"
+                               % (netfn, cmd))
+            try:
+                r, _w, _x = select.select([self.fd], [], [], wait)
+            except OSError as e:
+                raise KcsError("kcs poll: %s" % e)
+            if not r:
+                continue
+            try:
+                fcntl.ioctl(self.fd, IPMICTL_RECEIVE_MSG_TRUNC, recv)
+            except OSError as e:
+                raise KcsError("kcs recv nf=0x%02x cmd=0x%02x: %s"
+                               % (netfn, cmd, e))
+            if recv.recv_type != IPMI_RESPONSE_RECV_TYPE:
+                continue  # async event / other traffic — keep waiting
+            if recv.msg.netfn != (netfn | 1) or recv.msg.cmd != cmd:
+                continue  # not our response
+            n = min(recv.msg.data_len, 1024)
+            return rbuf.raw[:n]
+
+
+def _want_cc(k, netfn, cmd, data, what):
+    rsp = k.command(netfn, cmd, data)
+    if not rsp:
+        raise KcsError("%s: empty response" % what)
+    if rsp[0] != 0x00:
+        raise KcsError("%s: cc=0x%02x" % (what, rsp[0]))
+    return rsp
+
+
+# -- user-table primitives ---------------------------------------------------
+
+
+def get_user_name(k, uid):
+    """None when the slot reports no user (cc 0xcc), else the decoded
+    name (may be empty)."""
+    rsp = k.command(NETFN_APP, CMD_GET_USER_NAME, bytes([uid]))
+    if not rsp:
+        raise KcsError("get user name: empty response")
+    if rsp[0] != 0x00:
+        return None
+    return bytes(rsp[1:17]).split(b"\x00", 1)[0].decode(
+        "ascii", errors="replace")
+
+
+def get_user_access(k, channel, uid):
+    """{priv, ipmi, link, callin} from Get User Access rsp byte 5, or
+    None on a nonzero completion code."""
+    rsp = k.command(NETFN_APP, CMD_GET_USER_ACCESS,
+                    bytes([channel, uid]))
+    if not rsp or rsp[0] != 0x00 or len(rsp) < 5:
+        return None
+    access = rsp[4]
+    return {
+        "priv": access & 0x0F,
+        "ipmi": bool(access & 0x10),
+        "link": bool(access & 0x20),
+        "callin": not bool(access & 0x40),
+    }
+
+
+def set_user_name(k, uid, name):
+    nb = name.encode("ascii", errors="replace")[:16]
+    _want_cc(k, NETFN_APP, CMD_SET_USER_NAME,
+             bytes([uid]) + nb.ljust(16, b"\x00"), "set user name")
+
+
+def set_user_password(k, uid, password, size=16):
+    """16-byte (IPMI 1.5) password field — the form ipmitool emits with
+    the explicit ``16`` selector; the only form some firmwares accept."""
+    pb = password.encode("ascii")[:size]
+    _want_cc(k, NETFN_APP, CMD_SET_USER_PASSWORD,
+             bytes([uid | PWD_OP_SET]) + pb.ljust(size, b"\x00"),
+             "set user password")
+
+
+def test_user_password(k, uid, password):
+    """True when the BMC confirms the password (test op cc semantics:
+    0x00 correct, 0x80 wrong)."""
+    pb = password.encode("ascii")[:16]
+    rsp = k.command(NETFN_APP, CMD_SET_USER_PASSWORD,
+                    bytes([uid | PWD_OP_TEST]) + pb.ljust(16, b"\x00"))
+    return bool(rsp) and rsp[0] == 0x00
+
+
+def set_user_access(k, channel, uid, priv=PRIV_ADMIN,
+                    callin=True, link=True, ipmi=True):
+    """Mirror of `ipmitool channel setaccess <ch> <uid> callin=on ipmi=on
+    link=on privilege=<n>` — the all-apply 4-byte request: byte1 =
+    channel (bit7 clear → every byte applies), byte2 = priv<<4|uid,
+    byte3 session limit (0 = use channel limit), byte4 =
+    messaging/link/callin flags."""
+    flags = (0x40 if not callin else 0) | (0x20 if link else 0) \
+        | (0x10 if ipmi else 0)
+    _want_cc(k, NETFN_APP, CMD_SET_USER_ACCESS,
+             bytes([channel & 0x0F, ((priv & 0x0F) << 4) | uid,
+                    0, flags]), "set user access")
+
+
+def user_enable(k, channel, uid):
+    """Mirror of `ipmitool user enable <uid>` — 2-byte Set User Access
+    request with the per-channel enable bit."""
+    _want_cc(k, NETFN_APP, CMD_SET_USER_ACCESS,
+             bytes([(channel & 0x0F) | 0x20, uid]), "user enable")
+
+
+def sol_payload_enable(k, channel, uid):
+    """Best-effort mirror of `ipmitool sol payload enable` — returns the
+    completion code so callers can warn without failing the commit."""
+    rsp = k.command(NETFN_APP, CMD_SET_USER_PAYLOAD_ACCESS,
+                    bytes([(channel & 0x0F) | 0x80, uid, 0x01, 0x01]))
+    return rsp[0] if rsp else 0xFF

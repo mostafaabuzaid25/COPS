@@ -16,11 +16,13 @@ root-only BMC credential store and the OOB FreeIPMI lane
 the node's own account.  Password rotation happens on every
 re-provision (install or update).
 
-Honest degrade: a node without a usable local IPMI driver or FreeIPMI
-provisioning tools still reports — the state file records the failure
-with a machine-readable reason (``no_inband_device``,
-``ipmi_config_missing``, ``enumerate_failed``, ``no_user_slot``,
-``commit_failed``) and the heartbeat carries it as ``bmc_provision``
+Honest degrade: a node without a usable local IPMI driver or a
+working in-band path still reports — the state file records the
+failure with a machine-readable reason (``no_inband_device``,
+``enumerate_failed``, ``no_user_slot``, ``commit_failed``;
+``ipmi_config_missing`` was retired when the raw device lane landed —
+no userspace tools no longer blocks provisioning on a driver-loaded
+node) and the heartbeat carries it as ``bmc_provision``
 status, so management can distinguish "unsupported/failed — fix this"
 from "not yet attempted".  ``no_user_slot`` fires only when a user
 table was actually enumerated and every slot holds a live account —
@@ -35,9 +37,13 @@ Fallback ladder: the kernel modules are modprobed before declaring
 rejected (non-Dell firmwares refuse the bundled User<slot>:Password
 key as "Invalid/Unsupported Config"), the same account is committed
 via ``ipmitool`` (password on argv with the ``16`` byte selector).
-Failure records carry no credential, so a later service restart retries
-transient causes (e.g. the IPMI driver loading late); the OOB lane
-stays ``credential_missing`` for that node until a commit lands.
+When neither tool exists the raw kernel device lane (``ipmi_kcs`` —
+the ``/dev/ipmi*`` ioctl interface) drives the identical command
+sequence, so ``ipmi_config_missing`` is no longer terminal on a node
+whose driver is loaded.  Failure records carry no credential, so a
+later service restart retries transient causes (e.g. the IPMI driver
+loading late); the OOB lane stays ``credential_missing`` for that node
+until a commit lands.
 """
 
 import fcntl
@@ -307,6 +313,93 @@ def _commit_ipmitool(slot, password):
     return True, ""
 
 
+# -- raw kernel device (KCS) lane --------------------------------------------
+# No userspace tools: /dev/ipmi* is present but both ipmi-config and
+# ipmitool are absent (fleet-verified on the cradle* nodes — driver
+# loaded, zero IPMI packages).  ipmi_kcs drives the same command
+# sequence ipmitool emits, so slot choice, verify and failure reasons
+# stay identical.
+
+
+_KCS_PRIV_NAMES = {0x01: "CALLBACK", 0x02: "USER", 0x03: "OPERATOR",
+                   0x04: "ADMINISTRATOR", 0x05: "OEM Proprietary",
+                   0x0F: "NO ACCESS"}
+
+
+def _kcs_dev():
+    devs = sorted(glob.glob("/dev/ipmi*"))
+    return devs[0] if devs else "/dev/ipmi0"
+
+
+def _kcs_users():
+    """(users|None, err) — the same {slot: {name, ipmi, priv, callin}}
+    shape `ipmitool user list` parses into, built from raw Get User
+    Name / Get User Access replies.  Slots whose name-read says "not
+    present" (cc 0xcc) are left absent — same reusable semantics as an
+    elided row in `user list`.  None means enumeration itself failed:
+    no slot produced a successful read."""
+    from . import ipmi_kcs
+    try:
+        k = ipmi_kcs.Kcs(_kcs_dev())
+    except OSError as e:
+        return None, "kcs open %s: %s" % (_kcs_dev(), e)
+    users = {}
+    read_ok = 0
+    try:
+        for slot in USER_SLOTS:
+            try:
+                name = ipmi_kcs.get_user_name(k, slot)
+                access = ipmi_kcs.get_user_access(k, int(LAN_CHANNEL),
+                                                  slot)
+            except ipmi_kcs.KcsError as e:
+                return None, "kcs enumerate slot %d: %s" % (slot, e)
+            if name is None and access is None:
+                continue  # BMC reports no user on this slot
+            read_ok += 1
+            pv = (access or {}).get("priv")
+            users[slot] = {
+                "name": (name or "").strip(),
+                "ipmi": bool((access or {}).get("ipmi")),
+                "priv": _KCS_PRIV_NAMES.get(pv, "Unknown"),
+                "callin": bool((access or {}).get("callin")),
+            }
+    finally:
+        k.close()
+    if not read_ok:
+        return None, "kcs: no user slot answered a read"
+    return users, ""
+
+
+def _commit_kcs(slot, password):
+    """Commit + verify over the raw device — mirrors _commit_ipmitool's
+    verb sequence (set password-16, set name, setaccess admin, sol
+    payload, enable, re-read + password test).  Returns (True, "") or
+    (False, detail)."""
+    from . import ipmi_kcs
+    ch = int(LAN_CHANNEL)
+    try:
+        with ipmi_kcs.Kcs(_kcs_dev()) as k:
+            ipmi_kcs.set_user_password(k, slot, password)
+            ipmi_kcs.set_user_name(k, slot, ACCOUNT_NAME)
+            ipmi_kcs.set_user_access(k, ch, slot)
+            ipmi_kcs.sol_payload_enable(k, ch, slot)  # best-effort
+            ipmi_kcs.user_enable(k, ch, slot)
+            name = ipmi_kcs.get_user_name(k, slot)
+            access = ipmi_kcs.get_user_access(k, ch, slot) or {}
+            if (name or "").strip().lower() != ACCOUNT_NAME:
+                return False, "kcs verify: cops user absent"
+            if not access.get("ipmi"):
+                return False, "kcs verify: ipmi msg off"
+            if access.get("priv") != ipmi_kcs.PRIV_ADMIN:
+                return False, "kcs verify: priv %s" % (
+                    _KCS_PRIV_NAMES.get(access.get("priv"), "?"))
+            if not ipmi_kcs.test_user_password(k, slot, password):
+                return False, "kcs verify: password test rejected"
+            return True, ""
+    except ipmi_kcs.KcsError as e:
+        return False, "kcs: %s" % e
+
+
 def _ensure_ipmi_device():
     """Best-effort load of the in-band IPMI modules before declaring
     no_inband_device — the driver is present-but-unloaded on many fleet
@@ -475,8 +568,6 @@ def _provision_locked(cfg):
             return _fail(cfg, "no_inband_device")
     use_config = have("ipmi-config")
     use_ipmitool = have("ipmitool")
-    if not use_config and not use_ipmitool:
-        return _fail(cfg, "ipmi_config_missing")
     # 16 chars of hex — 64 bits, and under the 16-byte cap some firmwares
     # silently enforce despite the IPMI 2.0 20-byte maximum.
     password = secrets.token_hex(8)
@@ -506,6 +597,23 @@ def _provision_locked(cfg):
                 else:
                     why = "%s; ipmitool: %s" % (why, itwhy) if why \
                         else "ipmitool: %s" % itwhy
+    # Raw kernel device lane — only when BOTH userspace tools are
+    # absent (the former ipmi_config_missing class).  KCS sends the
+    # same command bytes ipmitool does, so a BMC-side rejection still
+    # reports commit_failed — this lane adds coverage, not retries.
+    if not committed and not use_config and not use_ipmitool:
+        users, kerr = _kcs_users()
+        if users is None:
+            return _fail(cfg, "enumerate_failed",
+                         kerr or "kcs: no BMC user table readable")
+        islot = _find_slot_ipmitool(users)
+        if islot is not None:
+            slot = islot
+            ok, kwhy = _commit_kcs(islot, password)
+            if ok:
+                committed = True
+            else:
+                why = "kcs: %s" % kwhy
     if slot is not None and not committed:
         # A slot was chosen but the account could not be committed —
         # report the real failure, never no_user_slot (the table was
