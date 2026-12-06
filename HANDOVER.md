@@ -4028,3 +4028,15 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   class11t/12t/14t, gput075 — ipmi_si probes report no BMC silicon
   ("Unable to find any System Interface(s)" / "no BMC at this
   location").  Nothing to fix agent-side.
+
+- UI `BMC FAILED` badge (compt353, reported via screenshot): node IS
+  provisioned (slot 3 `cops`, cred in store) — badge reflects OOB lane
+  failure, not provisioning.  Root cause is BMC-side LAN death:
+  `ipmitool lan print` on-node shows static IP 192.168.178.13 but
+  **Default Gateway MAC all-zeros** (BMC never ARP'd its gateway);
+  no ICMP or RMCP+ response from CT100.  BMC LAN NIC is down /
+  unpatched / unreachable at wire level — physical or BIOS-side fix,
+  like classt02.  Credential remains valid; OOB heals automatically
+  once the BMC LAN is restored.  Same class as sdle3102t/3103t and
+  cradle nodes whose BMC IPs answer partially or not at all —
+  per-BMC LAN state drift across the fleet.
