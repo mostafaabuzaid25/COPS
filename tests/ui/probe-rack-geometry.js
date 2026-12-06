@@ -6,7 +6,7 @@ if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'
 const OUT=path.join(RESULTS,'probe-rack-geometry');fs.mkdirSync(OUT,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']});
- for(const width of [1920,1440]){
+ for(const width of [1920,1440,846]){
   const context=await browser.newContext({viewport:{width,height:900}});
   await configureContext(context,[], 'probe',{token:TOKEN,appearance:'light'});
   const page=await context.newPage();
