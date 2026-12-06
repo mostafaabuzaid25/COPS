@@ -264,6 +264,25 @@ class H(http.server.BaseHTTPRequestHandler):
             st["stages"].append(stage); bs_save(st)
             self._j({"ok": True, "data": {"stage": stage}}); return
         if p == "/api/v1/agents/heartbeat":
+            try:
+                payload = json.loads(body.decode())
+            except Exception:
+                payload = {}
+            if payload.get("certificate_fingerprint") == "sha256:install-probe":
+                try:
+                    mode = open(os.path.join(D, "enrollment_probe_mode")).read().strip()
+                except OSError:
+                    mode = "inconclusive"
+                if mode == "verified":
+                    self._j({"ok": False, "error": {"status": "certificate_mismatch",
+                        "message": "reported certificate_fingerprint does not match the TLS peer"}}, 403)
+                elif mode == "stale":
+                    self._j({"ok": False, "error": {"status": "certificate_unknown",
+                        "message": "peer certificate is not enrolled"}}, 403)
+                else:
+                    self._j({"ok": False, "error": {"status": "temporary_failure",
+                        "message": "probe response is inconclusive"}}, 503)
+                return
             self._j({"ok": True, "data": {}}); return
         if p != "/api/v1/agents/enroll":
             self._j({"ok": False, "error": {"message": "nf"}}, 404); return
@@ -1037,6 +1056,37 @@ GOT_STAGES=$(/usr/bin/python3 -c \
 if [ "$GOT_STAGES" = "$WANT_STAGES" ]; then
     ok "one-command stage sequence journaled in order"
 else bad "one-command stage journal mismatch: $GOT_STAGES"; fi
+
+# Re-run on the now-active node. Only the expected 403 fingerprint mismatch
+# proves the certificate is bound to this local agent_id; an uncertain edge
+# response must preserve credentials but must not report a successful no-op.
+printf 'verified\n' > "$T/enrollment_probe_mode"
+run_sandbox <<S17
+bash -c "curl -fsSL http://edge.test:3836/cops-agent.sh | bash" \
+    >"$T/probe_verified.log" 2>&1
+echo \$? > "$T/probe_verified.rc"
+S17
+rc=$(SRC probe_verified)
+if [ "$rc" -eq 0 ] \
+        && grep -q "management confirms this agent ID" "$T/probe_verified.log" \
+        && ! grep -q "opening bootstrap session" "$T/probe_verified.log"; then
+    ok "active-node no-op requires confirmed management identity"
+else bad "verified active-node no-op rc=$rc"; fi
+
+printf 'inconclusive\n' > "$T/enrollment_probe_mode"
+run_sandbox <<S18
+bash -c "curl -fsSL http://edge.test:3836/cops-agent.sh | bash" \
+    >"$T/probe_unknown.log" 2>&1
+echo \$? > "$T/probe_unknown.rc"
+S18
+rc=$(SRC probe_unknown)
+if [ "$rc" -ne 0 ] \
+        && grep -q "management enrollment could not be confirmed" "$T/probe_unknown.log" \
+        && [ -s "$T/var-cops/agent_id" ] \
+        && [ -s "$T/etc-cops/agent.crt" ] \
+        && [ -s "$T/etc-cops/agent.key" ]; then
+    ok "inconclusive probe preserves credentials and fails honestly"
+else bad "inconclusive active-node probe rc=$rc"; fi
 stop_svcs
 
 # --- Scenario 16: bootstrap-begin HTTP 500 -> fail closed -------------

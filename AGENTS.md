@@ -346,6 +346,7 @@ python3 tests/test_cops_api.py                   # cops-api edge security + hear
 Rscript --vanilla tests/test-ssh-ca.R            # SSH CA mint/sign/node-record/reply/console-args contract
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 bash tests/test-installer-freeipmi.sh           # installer freeipmi block: set -u safety, edge-index-only, repo.key reconstruct
+bash tests/test-installer-enrollment-probe.sh   # installer mTLS probe: verified/stale/inconclusive status and credential preservation
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
 

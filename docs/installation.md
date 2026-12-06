@@ -110,6 +110,13 @@ pin a proven route and retain a working path. Upstream network policy controls
 source access; retired management CIDR/interface application switches must not
 be added back. Current selector behavior is in `netselect.py` and the installer.
 
+On an idempotent re-run, a locally active service is not by itself proof of
+management enrollment. The installer probes the edge's mTLS certificate-to-agent
+ID binding. A confirmed stale-identity response permits local identity
+replacement; an inconclusive response preserves credentials and exits
+unsuccessfully rather than claiming the node is enrolled. This check confirms
+the certificate/agent ID binding, not the asset's inventory-name mapping.
+
 Normal collection never installs, upgrades or restarts agents. Initial install
 and migration are manual operator work; exact-version upgrades use the
 authenticated updater API and a new request ID. Fleet dispatch accepts full

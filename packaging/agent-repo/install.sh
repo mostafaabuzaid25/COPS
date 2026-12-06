@@ -575,31 +575,50 @@ fi
 #     "peer certificate ..." (enrolled to a different identity, does not
 #     match, or not enrolled) — reset the identity and re-enroll.
 # Both rejections fire before any registry write, so the probe changes
-# nothing server-side.  Anything inconclusive (edge unreachable, TLS
-# failure, unexpected reply) keeps the existing behavior — a network
-# blip must never destroy a good enrollment.
+# nothing server-side.  An inconclusive result preserves local credentials,
+# but must not be reported as a confirmed enrollment or successful no-op.
+_ENROLLMENT_PROBE_RESULT="not_checked"
 if [ "$UPGRADE" != 1 ] && [ "$_creds_ok" = 1 ] \
         && [ -s /var/lib/cops-agent/agent_id ] \
         && [ -s /etc/cops-agent/ca.crt ]; then
     _PAID="$(tr -cd 'A-Za-z0-9._-' < /var/lib/cops-agent/agent_id)"
     _PSRV="https://${SERVER#*://}"
-    _PV="$(curl -sS --max-time 10 "${CURL_NET[@]}" \
+    _PV_CURL_RC=0
+    if _PV_RAW="$(curl -sS --max-time 10 "${CURL_NET[@]}" \
         --cacert /etc/cops-agent/ca.crt \
         --cert /etc/cops-agent/agent.crt \
         --key /etc/cops-agent/agent.key \
         -X POST -H "Content-Type: application/json" \
         -d "{\"agent_id\":\"$_PAID\",\"certificate_fingerprint\":\"sha256:install-probe\"}" \
-        "$_PSRV/api/v1/agents/heartbeat" 2>/dev/null || true)"
-    case "$_PV" in
-        *"peer certificate"*)
-            log "enrollment stale — edge rejects agent $_PAID;" \
-                "resetting local identity for re-enrollment"
-            rm -f /var/lib/cops-agent/agent_id \
-                /etc/cops-agent/agent.crt /etc/cops-agent/agent.key \
-                /etc/cops-agent/repo.key
-            _creds_ok=0
-            ;;
-    esac
+        -w '\n%{http_code}' \
+        "$_PSRV/api/v1/agents/heartbeat" 2>/dev/null)"; then
+        _PV_CURL_RC=0
+    else
+        _PV_CURL_RC=$?
+    fi
+    _PV_CODE="${_PV_RAW##*$'\n'}"
+    _PV="${_PV_RAW%$'\n'*}"
+    if [ "$_PV_CURL_RC" = 0 ] && [ "$_PV_CODE" = 403 ]; then
+        case "$_PV" in
+            *"reported certificate_fingerprint does not match the TLS peer"*)
+                _ENROLLMENT_PROBE_RESULT="verified"
+                ;;
+            *"peer certificate"*)
+                _ENROLLMENT_PROBE_RESULT="stale"
+                log "enrollment stale — edge rejects agent $_PAID;" \
+                    "resetting local identity for re-enrollment"
+                rm -f /var/lib/cops-agent/agent_id \
+                    /etc/cops-agent/agent.crt /etc/cops-agent/agent.key \
+                    /etc/cops-agent/repo.key
+                _creds_ok=0
+                ;;
+            *)
+                _ENROLLMENT_PROBE_RESULT="inconclusive"
+                ;;
+        esac
+    else
+        _ENROLLMENT_PROBE_RESULT="inconclusive"
+    fi
 fi
 
 if [ "$MODE" = "one_command" ]; then
@@ -666,8 +685,13 @@ log "freeipmi: $FREEIPMI_STATE"
     if systemctl is-active --quiet cops-agent 2>/dev/null \
             && [ -s /var/lib/cops-agent/agent_id ] && [ "$_creds_ok" = 1 ] \
             && [ -z "$PIN_VER" ]; then
-        log "already enrolled and active — nothing to do"
-        exit 0
+        if [ "$_ENROLLMENT_PROBE_RESULT" = "verified" ]; then
+            log "management confirms this agent ID; local agent is active — nothing to do"
+            exit 0
+        fi
+        log "local agent is active, but management enrollment could not be confirmed" \
+            "($_ENROLLMENT_PROBE_RESULT); credentials preserved, no repair attempted"
+        exit 2
     fi
     command -v python3 >/dev/null 2>&1 \
         || { log "python3 required for bootstrap"; exit 1; }
