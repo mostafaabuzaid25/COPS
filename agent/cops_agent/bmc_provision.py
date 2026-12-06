@@ -235,12 +235,17 @@ def _ipmitool_cmds(cmds):
 
 
 def _commit_ipmitool(slot, password):
-    """Commit + verify via ipmitool.  Password goes on stdin — the
-    no-arg form of `user set password` reads it from the prompt (two
-    lines cover both confirm-echo and single-read ipmitool builds)."""
-    setpw = run(["ipmitool", "user", "set", "password", str(slot)],
-                timeout=15,
-                input_text="%s\n%s\n" % (password, password))
+    """Commit + verify via ipmitool.  The password rides argv with the
+    explicit ``16`` byte-size selector: the interactive/stdin form
+    defaults to the 20-byte IPMI 2.0 packet, which firmwares enforcing
+    the 16-byte IPMI 1.5 field reject with ``Request data field length
+    limit exceeded`` (fleet-verified on the Supermicro rds* units — the
+    same boundary that rejects ipmi-config's Password key as
+    ``Invalid/Unsupported Config``).  argv exposure is bounded: the
+    credential is node-local, generated per-node, and readable only by
+    the root user who can already read the 0600 state record."""
+    setpw = run(["ipmitool", "user", "set", "password", str(slot),
+                 password, "16"], timeout=15)
     if setpw[0] != 0:
         return False, "ipmitool set password rc=%d %s" % (
             setpw[0], _scrub(setpw[2], password, cap=60))

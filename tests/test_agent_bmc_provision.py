@@ -508,7 +508,8 @@ class BmcProvisionTest(unittest.TestCase):
 
     def _ipmitool_run(self, users_rows, calls, pw_seen, stateful=None):
         """run() double for the ipmitool lane: `user list` emits the
-        given rows; `user set password` captures stdin (never argv);
+        given rows; `user set password` captures the argv password +
+        byte-size selector;
         every other subcommand succeeds.  With ``stateful`` a named
         (slot, name) row replaces the emitted row for that slot after
         `user set name`/`user enable` — mirroring the post-commit
@@ -523,7 +524,8 @@ class BmcProvisionTest(unittest.TestCase):
                         stateful[1], ""
                 return 0, self._IPMI_LIST_HEADER + users_rows, ""
             if argv[:4] == ["ipmitool", "user", "set", "password"]:
-                pw_seen["text"] = input_text
+                pw_seen["argv_pw"] = argv[5] if len(argv) > 5 else None
+                pw_seen["size"] = argv[6] if len(argv) > 6 else None
                 return 0, "", ""
             if argv[:4] == ["ipmitool", "user", "set", "name"] or \
                     argv[:3] == ["ipmitool", "user", "enable"]:
@@ -574,11 +576,12 @@ class BmcProvisionTest(unittest.TestCase):
         self.assertIsNotNone(rec)
         self.assertEqual(rec["username"], "cops")
         self.assertEqual(rec["slot"], 2)
-        # Password rode stdin — never argv.
-        self.assertIsNotNone(pw_seen.get("text"))
-        self.assertIn(rec["password"], pw_seen["text"])
-        for argv in calls:
-            self.assertNotIn(rec["password"], argv)
+        # Password rode argv with the explicit 16-byte selector — the
+        # stdin/interactive form emits the 20-byte packet that IPMI-1.5-
+        # field firmwares reject ("Request data field length limit
+        # exceeded"; fleet-verified on the rds* Supermicro units).
+        self.assertEqual(pw_seen.get("argv_pw"), rec["password"])
+        self.assertEqual(pw_seen.get("size"), "16")
 
     def test_ipmitool_commit_falls_back_on_config_reject(self):
         # Firmware rejects ipmi-config's Password key ("Invalid/
