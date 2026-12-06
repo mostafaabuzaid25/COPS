@@ -160,6 +160,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `required_modules.py` declares `ssh_access.py` startup-required
   (heartbeat imports it at module level).
 
+### Agent 1.3.20 — isolated enable commit beats the iDRAC bundled-write rejection
+
+- **Enable-only commit fallback** (fleet-verified Dec 2026): Dell iDRAC
+  firmware rejects the `Enable_User` write when it rides in the same
+  `ipmi-config --commit` batch as the password — `rc=1 ERROR: Failed to
+  commit: UserN:Enable_User: Invalid/Unsupported Config` — **yet applies
+  every other key** (confirmed by LAN checkout on compt303: Username,
+  Lan_Privilege_Limit=Administrator, SOL all committed; only
+  `Enable_User No` left behind).  The same write committed **alone**
+  succeeds (rc=0, checkout `Enable_User Yes`).  `_commit` now falls back
+  to a dedicated enable-only commit whenever verification fails only on
+  the enable bit — covering both the bundled-rejection class and
+  firmwares that accept the file (rc=0) yet leave the user disabled.
+  Verification after the fallback re-runs the FULL gate (username,
+  privilege echo, password echo), never just the enable bit.  Rejections
+  naming a different key skip the fallback and keep their detail.
+- Commit-file staging and post-commit verification refactored into
+  `_commit_file` / `_verify` helpers shared by both phases; stderr is
+  scrubbed with the same password mask and caps in both paths.
+- Tests: bundled-rejection recovery (asserts the retry file carries ONLY
+  Enable_User — no password re-commit), accepted-but-disabled recovery,
+  non-enable rejection skipping the fallback, and enable-phase failure
+  detail.  26/26 agent BMC provision tests green.
+
 ### Agent 1.3.19 — commit_failed names its cause
 
 - **Commit stderr capture** (production-verified on compt360 — after

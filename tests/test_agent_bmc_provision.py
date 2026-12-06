@@ -387,6 +387,92 @@ class BmcProvisionTest(unittest.TestCase):
         bmc_provision.run.side_effect = run_rc
         self.assertIsNone(bmc_provision.provision(self.cfg))
 
+    def _idrac_world(self, enable_commit_rc=0, enable_commit_err=""):
+        # Fleet-verified Dell iDRAC quirk (compt303, Dec 2026): the
+        # bundled commit is rejected ONLY on Enable_User (rc=1
+        # "Invalid/Unsupported Config") while every other key lands;
+        # a standalone enable-only commit then succeeds.
+        self.checkout = {}
+        bodies = []
+        real = self._fake_run
+        def run_idrac(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                real(argv, timeout, **kw)
+                bodies.append(self.commit_body)
+                if "Password" in self.commit_body:
+                    # bundled commit: partial apply — user named but
+                    # left disabled
+                    self.checkout = {"User2": _checkout("cops", "No")}
+                    return 1, "", ("ERROR: Failed to commit: "
+                                   "User2:Enable_User: "
+                                   "Invalid/Unsupported Config")
+                self.checkout = {"User2": _checkout(
+                    "cops", "Yes" if enable_commit_rc == 0 else "No")}
+                return enable_commit_rc, "", enable_commit_err
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_idrac
+        return bodies
+
+    def test_bundled_enable_rejection_recovers_isolated(self):
+        bodies = self._idrac_world()
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        commits = [c for c in self.calls if "--commit" in c]
+        self.assertEqual(len(commits), 2)
+        # The retry file carries ONLY the enable write — no password
+        # re-commit, no batch keys.
+        self.assertIn("Enable_User", bodies[1])
+        self.assertNotIn("Password", bodies[1])
+        self.assertNotIn("Username", bodies[1])
+
+    def test_accepted_but_disabled_recovers_isolated(self):
+        # rc=0 yet Enable_User stays No (compt254/266/273/276 class) —
+        # the same isolated-enable fallback must fire.
+        self.checkout = {}
+        real = self._fake_run
+        def run_lazy(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = real(argv, timeout, **kw)
+                self.checkout = {"User2": _checkout(
+                    "cops", "No" if "Password" in self.commit_body
+                    else "Yes")}
+                return rc, out, err
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_lazy
+        rec = bmc_provision.provision(self.cfg)
+        self.assertIsNotNone(rec)
+        commits = [c for c in self.calls if "--commit" in c]
+        self.assertEqual(len(commits), 2)
+
+    def test_non_enable_rejection_skips_fallback(self):
+        # A bundled rejection naming a DIFFERENT key is not the iDRAC
+        # enable quirk — one commit, no fallback, original detail kept.
+        self.checkout = {}
+        real = self._fake_run
+        def run_no(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                real(argv, timeout, **kw)
+                return 1, "", ("ERROR: Failed to commit: "
+                               "User2:Username: Invalid/Unsupported Config")
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_no
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        commits = [c for c in self.calls if "--commit" in c]
+        self.assertEqual(len(commits), 1)
+        self.assertIn("rc=1", self._failure_record().get("detail", ""))
+
+    def test_enable_fallback_failure_is_detailed(self):
+        bodies = self._idrac_world(
+            enable_commit_rc=1,
+            enable_commit_err="ERROR: Failed to commit: User2:"
+                              "Enable_User: Invalid/Unsupported Config")
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "commit_failed")
+        self.assertIn("enable-phase rc=1", rec.get("detail", ""))
+        commits = [c for c in self.calls if "--commit" in c]
+        self.assertEqual(len(commits), 2)
+
     def test_non_admin_privilege_echo_is_a_failure(self):
         # A committed-but-Operator user would authenticate yet fail OOB
         # ops — the verify must catch it when the firmware echoes priv.

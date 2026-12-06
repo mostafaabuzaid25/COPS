@@ -99,47 +99,27 @@ def _find_slot():
     return None, None
 
 
-def _commit(slot, password):
-    """Commit the account via a 0600 config file (password never on
-    argv).  Returns (True, "") when the post-commit checkout shows
-    Username and Enable_User=Yes — and, on BMCs that echo Password
-    back, the committed password.  Otherwise (False, detail) naming
-    the failing verify key or the ipmi-config stderr tail, so a
-    commit_failed report is actionable; the password is scrubbed
-    defensively even though ipmi-config never echoes file content."""
-    section = "User%d" % slot
-    values = {
-        "Username": ACCOUNT_NAME,
-        "Password": password,
-        "Enable_User": "Yes",
-        "Lan_Enable_IPMI_Msgs": "Yes",
-        "Lan_Enable_Link_Auth": "Yes",
-        "Lan_Privilege_Limit": "Administrator",
-        "SOL_Payload_Access": "Yes",
-    }
-    lines = ["Section %s" % section]
-    for key in COMMIT_KEYS:
-        lines.append("\t%s\t\t%s" % (key, values[key]))
-    lines.append("EndSection")
-    # Stage in /run (volatile tmpfs — the plaintext commit file never
-    # touches a persistent disk).  Nodes do ship with /run read-only or
-    # unwritable (production-verified: EROFS on compt360); fall back to
-    # the system temp — the file is 0600 root-only, exists only for the
-    # commit duration, and the account password already persists in the
-    # root-only state file, so the fallback exposes nothing new.  When
-    # both fail the OSError propagates into the provision_error detail,
-    # which is the honest outcome.
+def _commit_file(lines):
+    """Stage lines to a 0600 config file (password never on argv),
+    commit it, unlink it.  Returns (rc, stderr text).  Stages in /run
+    (volatile tmpfs — the plaintext commit file never touches a
+    persistent disk).  Nodes do ship with /run read-only or unwritable
+    (production-verified: EROFS on compt360); fall back to the system
+    temp — the file is 0600 root-only, exists only for the commit
+    duration, and the account password already persists in the
+    root-only state file, so the fallback exposes nothing new.  When
+    both fail the OSError propagates into the provision_error detail,
+    which is the honest outcome."""
     try:
         fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir="/run" if
                                     os.path.isdir("/run") else None)
     except OSError:
         fd, path = tempfile.mkstemp(prefix="cops-bmcconf-", dir=None)
-    rc = -1
     try:
         os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
-        rc, _out, _err = run(
+        rc, _out, err = run(
             ["ipmi-config", "--commit", "--filename=%s" % path,
              "--lan-channel-number=%s" % LAN_CHANNEL], timeout=20)
     finally:
@@ -147,17 +127,21 @@ def _commit(slot, password):
             os.unlink(path)
         except OSError:
             pass
-    # A nonzero commit rc means the section did not apply cleanly —
-    # firmwares differ on whether a rejected key aborts the commit or
-    # just skips the key; treat any nonzero as failure rather than trust
-    # a partial commit.  The stderr tail (scrubbed, flattened) is what
-    # makes the failure actionable — unsupported key, channel error,
-    # firmware refusal all read differently.
-    err_tail = " ".join((_err or "").split())[:90]
+    return rc, err or ""
+
+
+def _scrub(err, password, cap=90):
+    tail = " ".join((err or "").split())[:cap]
     if password:
-        err_tail = err_tail.replace(password, "***")
-    if rc != 0:
-        return False, "ipmi-config rc=%d %s" % (rc, err_tail)
+        tail = tail.replace(password, "***")
+    return tail
+
+
+def _verify(slot, password):
+    """(True, "") when the post-commit checkout shows Username and
+    Enable_User=Yes — and, on BMCs that echo Password back, the
+    committed password; otherwise (False, detail) naming the failing
+    verify key."""
     rec = _checkout_user(slot)
     if not rec or rec.get("Username") != ACCOUNT_NAME:
         return False, "post-commit checkout shows no cops user"
@@ -180,6 +164,67 @@ def _commit(slot, password):
     if echoed and echoed.strip("*") and echoed != password:
         return False, "password echo mismatch"
     return True, ""
+
+
+def _commit(slot, password):
+    """Commit the account.  Returns (True, "") on verified success,
+    otherwise (False, detail) naming the failing key or the ipmi-config
+    stderr tail, so a commit_failed report is actionable; the password
+    is scrubbed defensively even though ipmi-config never echoes file
+    content."""
+    section = "User%d" % slot
+    values = {
+        "Username": ACCOUNT_NAME,
+        "Password": password,
+        "Enable_User": "Yes",
+        "Lan_Enable_IPMI_Msgs": "Yes",
+        "Lan_Enable_Link_Auth": "Yes",
+        "Lan_Privilege_Limit": "Administrator",
+        "SOL_Payload_Access": "Yes",
+    }
+    lines = ["Section %s" % section]
+    for key in COMMIT_KEYS:
+        lines.append("\t%s\t\t%s" % (key, values[key]))
+    lines.append("EndSection")
+    rc, err = _commit_file(lines)
+    err_tail = _scrub(err, password)
+    # A nonzero commit rc means at least one key was rejected —
+    # firmwares differ on whether a rejected key aborts the commit or
+    # just skips the key, so verify before trusting anything.
+    if rc != 0:
+        detail = "ipmi-config rc=%d %s" % (rc, err_tail)
+        if "Enable_User" not in err_tail:
+            return False, detail
+        # Dell iDRAC firmware rejects the Enable_User write when it
+        # rides in the same commit as the password batch, yet applies
+        # every other key — fleet-verified Dec 2026 on compt303, where
+        # rc=1 left Username/privilege/SOL committed and only
+        # Enable_User=No behind.  Fall through to the isolated enable.
+        ok, vdetail = _verify(slot, password)
+        if ok:
+            return True, ""
+        if "Enable_User" not in vdetail:
+            return False, "%s; %s" % (detail, vdetail)
+    else:
+        ok, vdetail = _verify(slot, password)
+        if ok:
+            return True, ""
+        if "Enable_User" not in vdetail:
+            return False, vdetail
+        detail = vdetail
+    # Enable-only fallback — also covers firmwares that accept the file
+    # (rc=0) yet leave the user disabled.  Verified over LAN and in-band:
+    # the standalone enable commits cleanly where the bundled one is
+    # rejected as Invalid/Unsupported Config.
+    erc, eerr = _commit_file(
+        ["Section %s" % section, "\tEnable_User\t\tYes", "EndSection"])
+    if erc != 0:
+        return False, "%s; enable-phase rc=%d %s" % (
+            detail, erc, _scrub(eerr, password, cap=60))
+    ok, vdetail = _verify(slot, password)
+    if ok:
+        return True, ""
+    return False, "%s; post-enable %s" % (detail, vdetail)
 
 
 def provision(cfg):
