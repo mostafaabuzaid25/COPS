@@ -3882,3 +3882,23 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
 - CPU warmup verification: post-1.3.25 sweep shows warmup=0 fleet-wide
   (268 fresh ok samples; 132 older-path records carry no utilization
   block — separate lane, not the warmup defect).
+
+## 2026-12-06T20:3xZ — fleet BMC-provision state resolved (post-1.3.26)
+
+- Fleet uniform 270/270 on agent 1.3.26 (compt365's skipped dispatch
+  self-resolved via its in-flight job — heartbeat-verified 1.3.26).
+- Creds store sweep: 249 real provisioned `cops` credentials + 69
+  legacy profile bindings; provision reasons all honest now:
+  `no_inband_device` ×6 (BMC-less VMs — correct negative),
+  `ipmi_config_missing` ×3 (cradle3215-17t — neither tool installed,
+  node-level packaging need), `enumerate_failed` ×1 (classt02 —
+  BMC rejects all in-band commands), `commit_failed` ×11
+  (rds×8 persistent firmware wall; sdle3102t/3103t + hpc-ww1
+  transient-window rejects — retry only rolls on service restart).
+- sdle3101t's earlier misdiagnosis corrected in-file: its "firmware
+  wall" was a ~20-min transient rejection window — the 19:48Z retry
+  landed slot-3 `cops` + reported via heartbeat_queue drain
+  (queue backlogs post-rollout; creds land on drain cadence, not beat).
+- rds onboarding path chosen by operator: store the rds BMC `root`
+  password as a creds profile, bind to the 8 rds nodes, then verify
+  OOB auth over LAN.  Awaiting the password (file drop or paste).
