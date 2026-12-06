@@ -3799,3 +3799,23 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   reinstated contract, 442/442 pass.
 - Shipped: wheel published, release registered, rollout dispatched
   (group `job-agent-update-all-af2ec2a14c`).
+
+## 2026-12-06T18:5xZ — agent 1.3.24: ipmitool provision 16-byte password fix
+
+- After 1.3.23 landed, all 8 rds nodes re-attempted provisioning at
+  service start and STILL failed commit_failed — the ipmitool fallback
+  ran but its `user set password` used the interactive/stdin form,
+  which emits the 20-byte IPMI 2.0 packet.  The rds Supermicro BMCs
+  enforce the 16-byte IPMI 1.5 field: live probe on rdsbes1901 showed
+  "Request data field length limit exceeded" for stdin form vs success
+  for `user set password <slot> <pw> 16`.  Same boundary rejects
+  ipmi-config's Password key ("Invalid/Unsupported Config") — both
+  tools hit it, which is why the whole class was stuck.
+- Fix: password rides argv with the explicit `16` selector (portable —
+  every IPMI BMC accepts 16-byte; 20-byte is the optional extension).
+  The `cops` user already exists on these BMCs (username/priv survived
+  the partial ipmi-config commits); the password was the only rejected
+  write.
+- Commit `bd78a3d3` (agent 1.3.23 -> 1.3.24); 442/442 tests pass.
+- Shipped: wheel published, release registered, rollout dispatched
+  (group `job-agent-update-all-83f34d41fb`).
