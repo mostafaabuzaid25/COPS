@@ -3976,9 +3976,23 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   (matches ipmitool).  Result: slot 3 on cradle3215t now holds "cops" —
   the name write lands.  Password write still rejects cc=0xcc.
 - 1.3.30 (commit b1da235c): Set User Password tries the 16-byte field,
-  then the 20-byte IPMI-2.0 field on cc=0xcc — cradle AMI firmwares
-  reject 16B where Supermicros reject 20B.  The landed size is recorded
-  and verify's PWD_OP_TEST reuses it.  Tests: 15 kcs + 41 provision.
-- Rollout 1.3.30 group job-agent-update-all-519080cb01 — cradle result
-  decides: provisioned:true = done; cc=0xcc on BOTH field sizes =
-  rds-style firmware write-wall (operator-level fix only, deferred).
+  then the 20-byte IPMI-2.0 field on cc=0xcc — shipped, both forms
+  still rejected on cradle (recorded honestly).
+- 1.3.31 (commit fb594bc0): THE REAL WIRE BUG — my Set-User-* encodings
+  had the spec Table 22-35 field placement backwards: byte1 is
+  uid|(20B?0x80:0), byte2 is the op (set=2), password from byte3;
+  the op does NOT live in byte1 high bits.  Set User Access is
+  [0x80|flags|ch, uid, priv, session] (flags in byte1); enable rides
+  cmd 0x47 op=1; payload access is 6 bytes.  Verified END-TO-END on
+  sdle3102t's real BMC: name->pw(16B)->access->enable all land;
+  cops ENABLED/ADMIN on slot 3.
+  * MAJOR consequence: `ipmitool user set password`/`setaccess` fail
+    "Unspecified error" on the sdle/hpc-ww1 nodes while identical ops
+    over raw KCS land — the sdle wall is IPMITOOL-SPECIFIC, not a BMC
+    write-lock.  KCS is now the commit fallback for userspace-lane
+    rejections (expected to heal sdle3102t/3103t/hpc-ww1 at rollout).
+  * Side effect found+fixed: the malformed op disabled uid3 (cops) on
+    sdle3102t (no-op — already disabled) and on the dev host's OWN BMC
+    (re-enabled immediately, verified 0x42).  Tests now stub
+    _kcs_users/_commit_kcs in setUp — no test can open real /dev/ipmi0.
+- Rollout 1.3.31 group job-agent-update-all-d0da2d7017.
