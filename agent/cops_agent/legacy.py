@@ -129,40 +129,25 @@ def collect_ssh():
     }
 
 
-# Previous /proc/stat read — module state so a second collect_node() call in
-# the same agent process computes a real delta.  The first call reports
-# "warming_up" with cpu_utilization_pct = None rather than fabricating 0%.
-_PREV_PROC_STAT = None
-
-
 def _collect_utilization():
     """CPU utilization + memory-used percent for the legacy payload.
 
-    ``cpu_status`` is ``ok`` when a finite delta exists, ``warming_up`` on
-    the first sample in this process (no previous /proc/stat baseline yet),
-    and ``error`` when the collector could not produce a reading.
+    Uses ``_cpu_util_sample`` — a self-contained 0.2s /proc/stat delta, the
+    same primitive ``api_cpu`` serves — so every call reports a real
+    reading.  There is no process-lifetime baseline to warm up: the first
+    call after an agent start is as valid as any other.  ``cpu_status`` is
+    ``ok`` when a finite delta exists and ``error`` when the collector
+    could not produce one (never a fabricated 0%).  ``warmup`` stays in
+    the payload for schema compatibility with older merge code.
     """
-    from .collectors.system import (_cpu_util_delta, _mem_used_pct,
-                                    _read_proc_stat)
+    from .collectors.system import _cpu_util_sample, _mem_used_pct
     util = {"cpu_utilization_pct": None, "memory_used_pct": None,
             "sampled_at": now_iso(), "warmup": False,
             "cpu_status": "error"}
     try:
-        curr = _read_proc_stat()
-        global _PREV_PROC_STAT
-        if not curr:
-            util["cpu_status"] = "error"
-        elif _PREV_PROC_STAT is None:
-            _PREV_PROC_STAT = curr
-            util["warmup"] = True
-            util["cpu_status"] = "warming_up"
-        else:
-            total = _cpu_util_delta(_PREV_PROC_STAT, curr).get("total")
-            _PREV_PROC_STAT = curr
-            util["cpu_utilization_pct"] = total
-            # dt <= 0 (counter reset after reboot / invalid interval) is an
-            # invalid reading, not a first sample — report it as error.
-            util["cpu_status"] = "ok" if total is not None else "error"
+        total = _cpu_util_sample().get("total")
+        util["cpu_utilization_pct"] = total
+        util["cpu_status"] = "ok" if total is not None else "error"
         util["memory_used_pct"] = _mem_used_pct()
     except Exception:
         util["cpu_status"] = "error"

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Agent utilization contract tests — CPU delta, memory-used, warmup status.
+"""Agent utilization contract tests — CPU delta, memory-used, status.
 
 Run: python3 tests/test_agent_util.py
 
 Honest-status invariants under test:
   * an invalid /proc/stat interval (counter delta <= 0) yields None, never 0%;
-  * the first collect_node() in a process is "warming_up", not a fabricated 0;
-  * cpu_status is always one of ok / warming_up / error;
+  * every collect_node() reports a real reading — the sampler carries its
+    own 0.2s baseline, so there is no first-call warmup state;
+  * cpu_status is ok or error (warming_up remains legal for older agents);
   * memory_used_pct is 100 * (1 - MemAvailable / MemTotal).
 """
 
@@ -85,95 +86,82 @@ class MeminfoTests(unittest.TestCase):
 
 
 class UtilizationBlockTests(unittest.TestCase):
-    def setUp(self):
-        legacy._PREV_PROC_STAT = None
-
-    def _collect(self, stat):
-        with mock.patch.object(sysmod, "_read_proc_stat",
-                               return_value=stat), \
+    def _collect(self, sample):
+        with mock.patch.object(sysmod, "_cpu_util_sample",
+                               return_value=sample), \
              mock.patch.object(sysmod, "_mem_used_pct",
                                return_value=42.5):
             return legacy._collect_utilization()
 
-    def test_first_sample_warmup(self):
-        util = self._collect(STAT_A)
-        self.assertTrue(util["warmup"])
-        self.assertEqual(util["cpu_status"], "warming_up")
-        self.assertIsNone(util["cpu_utilization_pct"])
-        self.assertEqual(util["memory_used_pct"], 42.5)
-        self.assertTrue(util["sampled_at"])
-
-    def test_second_sample_ok(self):
-        self._collect(STAT_A)
-        util = self._collect(STAT_B)
+    def test_first_sample_is_a_real_reading(self):
+        # No warmup cycle: the very first call already carries a value —
+        # the sampler derives its own 0.2s baseline internally.
+        util = self._collect({"total": 95.0, "per_core": []})
         self.assertFalse(util["warmup"])
         self.assertEqual(util["cpu_status"], "ok")
         self.assertEqual(util["cpu_utilization_pct"], 95.0)
+        self.assertEqual(util["memory_used_pct"], 42.5)
+        self.assertTrue(util["sampled_at"])
 
-    def test_counter_reset_is_error_not_zero(self):
-        self._collect(STAT_B)
-        util = self._collect(STAT_RESET)
+    def test_genuine_zero_stays_zero(self):
+        util = self._collect({"total": 0.0, "per_core": []})
+        self.assertEqual(util["cpu_status"], "ok")
+        self.assertEqual(util["cpu_utilization_pct"], 0.0)
+
+    def test_invalid_interval_is_error_not_zero(self):
+        # Counter reset after a reboot — the delta reports total=None.
+        util = self._collect({"per_core": []})
         self.assertFalse(util["warmup"])
         self.assertEqual(util["cpu_status"], "error")
         self.assertIsNone(util["cpu_utilization_pct"])
 
     def test_empty_read_is_error(self):
-        self._collect(STAT_A)
         util = self._collect({})
         self.assertEqual(util["cpu_status"], "error")
-        # A failed read does not poison the baseline.
-        util = self._collect(STAT_B)
-        self.assertEqual(util["cpu_status"], "ok")
-        self.assertEqual(util["cpu_utilization_pct"], 95.0)
 
     def test_collector_exception_is_error(self):
-        with mock.patch.object(sysmod, "_read_proc_stat",
+        with mock.patch.object(sysmod, "_cpu_util_sample",
                                side_effect=RuntimeError("boom")):
             util = legacy._collect_utilization()
         self.assertEqual(util["cpu_status"], "error")
         self.assertIsNone(util["cpu_utilization_pct"])
 
     def test_status_vocabulary(self):
-        util = self._collect(STAT_A)
-        self.assertIn(util["cpu_status"], ("ok", "warming_up", "error"))
+        util = self._collect({"total": 12.3, "per_core": []})
+        self.assertIn(util["cpu_status"], ("ok", "error"))
 
 
 class CollectNodePayloadTests(unittest.TestCase):
-    def setUp(self):
-        legacy._PREV_PROC_STAT = None
-
-    def _node(self, stat):
+    def _node(self, sample):
         fake_ssh = {"status": 0, "stdout_b64": "", "stderr_b64": "",
                     "fallback": False}
         with mock.patch.object(legacy, "collect_ssh",
                                return_value=dict(fake_ssh)), \
              mock.patch.object(legacy, "run",
                                return_value=(0, "node1.example\n", "")), \
-             mock.patch.object(sysmod, "_read_proc_stat",
-                               return_value=stat), \
+             mock.patch.object(sysmod, "_cpu_util_sample",
+                               return_value=sample), \
              mock.patch.object(sysmod, "_mem_used_pct",
                                return_value=10.0):
             return legacy.collect_node("node1", "cpu")
 
     def test_payload_contract(self):
-        rec = self._node(STAT_A)
+        rec = self._node({"total": 95.0, "per_core": []})
         self.assertNotIn("ipmi", rec)
         self.assertFalse(rec["ssh"]["skipped"])
         self.assertIn("utilization", rec)
-        self.assertEqual(rec["cpu_status"], "warming_up")
+        self.assertEqual(rec["cpu_status"], "ok")
         u = rec["utilization"]
         for key in ("cpu_utilization_pct", "memory_used_pct",
                     "sampled_at", "warmup", "cpu_status"):
             self.assertIn(key, u)
-        self.assertTrue(u["warmup"])
-        self.assertIsNone(u["cpu_utilization_pct"])
+        self.assertFalse(u["warmup"])
+        self.assertEqual(u["cpu_utilization_pct"], 95.0)
 
-    def test_second_call_real_value(self):
-        self._node(STAT_A)
-        rec = self._node(STAT_B)
-        self.assertEqual(rec["cpu_status"], "ok")
-        self.assertEqual(rec["utilization"]["cpu_utilization_pct"], 95.0)
-        self.assertEqual(rec["utilization"]["memory_used_pct"], 10.0)
+    def test_error_propagates_to_record(self):
+        rec = self._node({})
+        self.assertEqual(rec["cpu_status"], "error")
+        self.assertIsNone(rec["utilization"]["cpu_utilization_pct"])
 
 
 if __name__ == "__main__":
