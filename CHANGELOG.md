@@ -160,6 +160,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `required_modules.py` declares `ssh_access.py` startup-required
   (heartbeat imports it at module level).
 
+### Agent 1.3.21 — provision lifecycle is journal-visible
+
+- After the 1.3.20 rollout, failure-population nodes produced no new
+  provision records at all — the daemon provision thread either dies on
+  a second restart mid-scan (daemon threads die silently at process
+  exit) or wedges on a saturated-BMC KCS call.  The service-start
+  thread is now wrapped: `bmc provision attempt starting`, `succeeded`
+  / `failed`, or `died: <exception>` all land in the cops-agent
+  journal.  A "starting" line with no outcome is the restart-kills-
+  thread signature — `journalctl -u cops-agent` on any node now
+  distinguishes "never ran" from "ran and died" from "still running".
+
 ### Agent 1.3.20 — isolated enable commit beats the iDRAC bundled-write rejection
 
 - **Enable-only commit fallback** (fleet-verified Dec 2026): Dell iDRAC

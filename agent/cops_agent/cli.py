@@ -114,8 +114,22 @@ def cmd_serve(args):
     try:
         from .bmc_provision import has_account, provision
         if not has_account(cfg):
-            threading.Thread(target=provision, args=(cfg,),
-                             daemon=True).start()
+            # Journal-visible lifecycle: the thread is daemon — a second
+            # restart mid-scan kills it silently.  A "starting" line with
+            # no outcome in the journal is that signature.
+            def _prov():
+                try:
+                    sys.stderr.write(
+                        "cops-agent: bmc provision attempt starting\n")
+                    rec = provision(cfg)
+                    sys.stderr.write(
+                        "cops-agent: bmc provision %s\n"
+                        % ("succeeded" if rec else "failed"))
+                except Exception as e:
+                    sys.stderr.write(
+                        "cops-agent: bmc provision died: %s: %s\n"
+                        % (type(e).__name__, e))
+            threading.Thread(target=_prov, daemon=True).start()
         else:
             # VNC companion lane — a record provisioned before VNC
             # support landed gets one in-band attempt (the recorded
