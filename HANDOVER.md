@@ -3902,3 +3902,17 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
 - rds onboarding path chosen by operator: store the rds BMC `root`
   password as a creds profile, bind to the 8 rds nodes, then verify
   OOB auth over LAN.  Awaiting the password (file drop or paste).
+
+## 2026-12-06T20:4xZ — operator-authorized provision retries (sdle3102t, sdle3103t, hpc-ww1)
+
+- Ran `cops-agent bmc-provision` (one-shot CLI, same provision() path as
+  service start) on the three authorized nodes — all returned
+  `commit_failed` (`ipmitool set password rc=1 "Unspecified error"`).
+  sdle3102t's enumeration recovered since the last probe (reached the
+  password stage); writes still refused on all three.  Windows remain
+  closed; restart-driven retries keep rolling.
+- rds creds: operator decision — deferred; nodes stay on honest
+  `commit_failed` until the root password is onboarded.
+- Note: `cops-agent bmc-provision` writes the same bmc_account.json
+  record and holds bmc_provision.lock — safe alongside the running
+  service (serve-time provision is start-only).
