@@ -241,7 +241,8 @@ COPS code change            → proceed
 Read-only inspection        → proceed
 Real infrastructure change  → ask permission
 Reboot/shutdown             → never
-Git commit/push             → never automatically
+Git commit                  → automatically after verified work
+Git push/merge/rebase       → ask permission
 ```
 
 ## Verification
