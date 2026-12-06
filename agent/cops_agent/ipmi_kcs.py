@@ -22,9 +22,10 @@ import select
 import time
 
 
-# uapi ioctl numbers (x86_64): _IOC(dir=3 R|W, type='i', nr, size).
-# struct ipmi_req  = 40 bytes, struct ipmi_recv = 48 bytes.
-IPMICTL_SEND_COMMAND = (3 << 30) | (ord("i") << 8) | 13 | (40 << 16)
+# uapi ioctl numbers (x86_64): _IOC(dir, type='i', nr, size).
+# SEND is _IOR (dir=2); RECEIVE_MSG_TRUNC is _IOWR (dir=3).
+# struct ipmi_req = 40 bytes, struct ipmi_recv = 48 bytes.
+IPMICTL_SEND_COMMAND = (2 << 30) | (ord("i") << 8) | 13 | (40 << 16)
 IPMICTL_RECEIVE_MSG_TRUNC = (3 << 30) | (ord("i") << 8) | 11 | (48 << 16)
 
 IPMI_RESPONSE_RECV_TYPE = 1
@@ -81,6 +82,19 @@ class _IpmiRecv(ctypes.Structure):
                 ("msg", _IpmiMsg)]
 
 
+class _SysIntfAddr(ctypes.Structure):
+    """uapi ``struct ipmi_system_interface_addr`` — the delivery
+    address for a LOCAL send.  addr_type 0x0c =
+    IPMI_SYSTEM_INTERFACE_ADDR_TYPE; channel must be IPMI_BMC_CHANNEL
+    (0x0f — the BMC's own channel, fleet-verified: channel 0 is EINVAL).
+    The driver rejects addr=NULL with EINVAL — this struct is
+    mandatory, matching ipmitool's own sends."""
+    _fields_ = [("addr_type", ctypes.c_int),
+                ("channel", ctypes.c_short),
+                ("lun", ctypes.c_ubyte),
+                ("_pad", ctypes.c_ubyte)]
+
+
 class Kcs(object):
     """One ``/dev/ipmi*`` handle — request/response pairs only.
 
@@ -109,7 +123,13 @@ class Kcs(object):
     def command(self, netfn, cmd, data=b""):
         data = bytes(data)
         wbuf = ctypes.create_string_buffer(data, max(len(data), 1))
+        addr = _SysIntfAddr(0x0C, 0x0F, 0, 0)  # IPMI_BMC_CHANNEL
         req = _IpmiReq()
+        req.addr = ctypes.cast(ctypes.byref(addr),
+                               ctypes.c_void_p).value
+        req.addr_len = ctypes.sizeof(addr)
+        self._msgid = getattr(self, "_msgid", 0) + 1
+        req.msgid = self._msgid
         req.msg.netfn = netfn
         req.msg.cmd = cmd
         req.msg.data_len = len(data)
@@ -119,8 +139,11 @@ class Kcs(object):
         except OSError as e:
             raise KcsError("kcs send nf=0x%02x cmd=0x%02x: %s"
                            % (netfn, cmd, e))
+        abuf = ctypes.create_string_buffer(32)
         rbuf = ctypes.create_string_buffer(1024)
         recv = _IpmiRecv()
+        recv.addr = ctypes.cast(abuf, ctypes.c_void_p).value
+        recv.addr_len = 32
         recv.msg.data = ctypes.cast(rbuf, ctypes.c_void_p).value
         recv.msg.data_len = 1024
         deadline = time.monotonic() + self.timeout
