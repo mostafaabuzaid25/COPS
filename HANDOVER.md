@@ -3611,3 +3611,68 @@ silent fallback. If the path is blocked, the agent fails honestly.**
 - Outstanding: compt360 re-run is operator-side (root SSH denied by
   design).  `installer build unknown` still prints on prod — the
   deployed tree is not a git worktree; cosmetic.
+
+## 2026-12-06 — Comprehensive audit (5 passes) + fleet purge/ship + BMC drain root cause
+
+- **Fleet operations (operator-authorized):** purged 22 dead-agent
+  servers + 3 never-enrolled stubs from inventory; restored 287
+  PDU/switch infra devices whose removal had broken rack elevation
+  views; shipped agent 1.3.21 — all 270 live agents converged.
+- **BMC provision "silent loss" root cause — NOT a code bug:** agent
+  retry→beat→merge pipeline verified end-to-end (compt303 SSH: cred
+  provisioned 04:27Z, rides every beat). The loss was drain *context*:
+  headless `cops_agent_heartbeat` flushes without
+  `R/services/bmc_creds_service.R` sourced → the
+  `exists("cops_bmc_creds_store_agent")` gate silently skipped the
+  lane. Production drain (`bin/cops-collect identity-refresh`) has it;
+  backlog converged (agent_provisioned 61→69). Beat ack echoes under
+  `data$bmc_account_stored`.
+- **Audit fixes (uncommitted on main):**
+  - BUG-001 (S2): `ai_provider/ai_context/ai_ui/ai_chat_ui` were in NO
+    source list — `cops_ai_assistant_server`/`cops_ai_config_ui`
+    unresolvable. Wired into `COPS_R_SOURCES_LATE` (app.R).
+  - BUG-002 (S3): startup-guard fixture drift — 5 tests now pin
+    `COPS_AUTH_MODE_FILE`/`COLLECTION_FILE`/`LOG_DIR`/`CACHE_DIR`.
+  - BUG-003 (S3): `.gitignore` += `config/*creds*.json` (example
+    negated) — SNMP secrets can't be committed.
+  - BUG-004 (S3): `global_rules.md` Git-section corruption repaired;
+    4 dangling `RULE.md` refs in AGENTS.md repointed.
+  - BUG-005 (S4): `test-bmc-creds-observers` rewritten to the
+    agent-provisioned contract.
+  - Hardening: `agent_store.R` emits once-per-process `[heartbeat]`
+    message when a beat carries `bmc_account` but the store function
+    isn't sourced — silent lane-skip is no longer silent.
+- **Verification:** R suite 51/51, pytest 372/372, `bin/cops-ui-verify`
+  browser E2E **278/278** (all 9 tabs, zero console errors, production
+  immutability asserted; evidence `/tmp/cops-ui-audit`, 23 PNGs).
+  Playwright harness provisioned at `/tmp/pw-harness` — set
+  `COPS_UI_NODE_PATH=/tmp/pw-harness/node_modules`,
+  `PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-harness/browsers`,
+  `COPS_UI_BROWSER=.../headless_shell` to reuse.
+- **Reports:** `audit/{BUG_HUNT_REPORT,DEAD_CODE_REPORT,SECURITY_REVIEW,
+  PERFORMANCE_REPORT,REGRESSION_TEST_REPORT,REPOSITORY_COVERAGE}.md`.
+- **Env-blocked:** `test-fresh-node-e2e.sh` needs bwrap capabilities
+  this container lacks (12/61 inner checks pass, all failures = bwrap).
+- **Outstanding:** commit of the 12 modified + 6 report files is the
+  operator's per policy; CT100 flush was converging at handoff.
+
+## 2026-12-06 (cont.) — Cross-boundary audit: 2 production bugs + 2 regression tests
+
+- **BUG-006 (S2):** `cd7602ad` retired `cops_collect_sel_export` under a
+  mistaken "zero callers" premise — `bin/cops-collect sel-export`
+  (dispatch target of `/api/v1/nodes/<n>/sel/export`) still called it.
+  Restored the 11-line shim in `R/collect.R`.
+- **BUG-007 (S2):** same commit removed `cops_inventory_import_file`;
+  `bin/cops-inventory-import` called it. Inlined the `readLines`
+  wrapper preserving the `res$error/report/frame` contract.
+- **New regression tests:** `tests/test-bin-call-sites.R` (all 184
+  bin→R call sites resolve; guards the R↔bin boundary an R-only grep
+  cannot see) and `tests/test-ai-wiring.R` (BUG-001 load-list
+  membership+order, negative-verified).
+- **Boundaries verified clean:** cops-api COMMANDS→collect dispatch
+  (3 legit remaps), JS setInputValue→input$* (32/32),
+  R sendCustomMessage→JS handlers (32/32 via direct +
+  onMessage-wrapped), JS/R→API URLs (all resolve — slurm/* are
+  exporter-facing).
+- `RULE.md` live pointers fully repointed (docs/prompts, skills,
+  README/CONTRIBUTING); remaining mentions are historical attribution.

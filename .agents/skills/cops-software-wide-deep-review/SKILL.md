@@ -99,7 +99,7 @@ anchored to an exact source state:
   Rscript, node, python3, Playwright/Chromium provisioning) — check, do
   not assume.
 - Multi-agent ownership: inspect `git diff`, handoffs, and declare your
-  file/contract/test ownership before editing (RULE.md → Multi-agent
+  file/contract/test ownership before editing (AGENTS.md → Multi-agent
   coordination).
 - Screenshot inventory: enumerate `tests/ui/results/**/*.png` *at review
   time* by route, fixture, theme, and capture age. The 2026-10-25 review

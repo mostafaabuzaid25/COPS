@@ -22,6 +22,7 @@ paths <- c(config_dir = "config", cache_dir = "cache", lib_dir = "lib",
   collection_dir = "collection", collection_merged_file = "collection/merged/all.json",
   racks_file = "racks.csv", agent_registry = "registry.sqlite", auth_db = "auth.sqlite",
   auth_runtime_db = "runtime.sqlite", auth_mode_file = "auth-mode.json",
+  log_dir = "log",
   audit_log = "audit.log", site_config = "site.yml", clusters_config = "clusters.json",
   bmc_creds_file = "bmc-creds.json", bmc_map_file = "bmc-map.txt",
   snmp_creds_file = "snmp-creds.json")

@@ -9,6 +9,9 @@ Sys.setenv(COPS_DEV_INSTANCE = "1", COPS_ENV = "development",
   COPS_AUTH_DB = file.path(tmp, "auth.sqlite"),
   COPS_AUTH_RUNTIME_DB = file.path(tmp, "auth-runtime.sqlite"),
   COPS_CACHE_DIR = file.path(tmp, "cache"),
+  COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json"),
+  COPS_COLLECTION_FILE = file.path(tmp, "collection/merged/all.json"),
+  COPS_LOG_DIR = file.path(tmp, "log"),
   COPS_AUDIT_LOG = file.path(tmp, "audit.log"))
 source("R/utils.R"); source("R/site.R"); source("R/startup_guard.R")
 cops_fixture_guard()

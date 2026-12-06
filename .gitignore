@@ -26,6 +26,8 @@ config/notifications.local.yml
 .env.*
 config/*credential*
 config/*secret*
+config/*creds*.json
+!config/snmp_creds.example.json
 *.key
 *.csr
 *.p12

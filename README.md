@@ -112,7 +112,7 @@ See [Security](docs/security.md) and [Authentication](docs/auth.md).
 
 ## Development and verification
 
-Work in the primary checkout on `main`; read `RULE.md`, `AGENTS.md` and
+Work in the primary checkout on `main`; read `AGENTS.md`, `global_rules.md` and
 `HANDOVER.md` first. Restore dependencies from `renv.lock` according to site
 policy. Source verification requires no live infrastructure.
 

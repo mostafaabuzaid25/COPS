@@ -5,7 +5,7 @@ documentation corrections, tests, and operationally safe features.
 
 ## Before opening a change
 
-1. Read `RULE.md`, `AGENTS.md` and `HANDOVER.md`. Work on `main` in the
+1. Read `AGENTS.md`, `global_rules.md` and `HANDOVER.md`. Work on `main` in the
    primary checkout, with isolated fixture state and coordinated file ownership;
    do not create branches/worktrees or automatically commit/push.
 2. Keep credentials, live inventory, certificates, generated reports, caches,

@@ -25,11 +25,11 @@
 
 **Status: IMPLEMENTATION MANDATE. Do not stop at an assessment, a CSS token patch, a Config-only redesign, or a static HTML preview.**
 
-Repository: `mostafaabuzaid25/COPS`. Follow `RULE.md` §24, current `main` checkout only, no parallel worktrees. Existing COPS R Shiny/API architecture stays in place. All **authorized** runtime data and all current functionality must survive. User wants the finished UI visible at **https://cops.case.edu/** or the verified approved application URL.
+Repository: `mostafaabuzaid25/COPS`. Follow the release-evidence rules in `.agents/skills/cops-software-wide-deep-review/SKILL.md` (the former `RULE.md` §24 ladder), current `main` checkout only, no parallel worktrees. Existing COPS R Shiny/API architecture stays in place. All **authorized** runtime data and all current functionality must survive. User wants the finished UI visible at **https://cops.case.edu/** or the verified approved application URL.
 
 ## Read first
 
-1. `RULE.md`, `AGENTS.md`, `global_rules.md`, `HANDOVER.md` and multi-agent ownership/status.
+1. `AGENTS.md`, `global_rules.md`, `HANDOVER.md` and multi-agent ownership/status.
 2. `.agents/skills/cops-software-wide-deep-review/SKILL.md` (primary), `.agents/skills/cops-mission-control-pro/SKILL.md`, `.agents/skills/cops-ui-data-contract/SKILL.md`, `.agents/skills/cops-change-verification/SKILL.md`, `.agent/skills/cops-ui-verification/SKILL.md`, `.agents/skills/cops-theme-persistence/SKILL.md`, `.devin/skills/cops-copy-polish/SKILL.md`.
 3. `docs/review/COPS_SCREENSHOT_OOB_UI_DEEP_REVIEW_2026-10-25.md` plus **all current** PNGs under `tests/ui/results/`. Prior review counted 60; re-enumerate, don't assume old snapshots represent the current app.
 4. The actual implementation: `app.R`, `R/app_server.R`, `R/app_sources.R`, `R/cache.R` asset manifest, all relevant `R/*_ui.R`, `www/*.css`, `www/*.js`, OOB/SNMP/Agent services, API routes and current deployment scripts/config. Current source and real fixture DOM are authoritative; preview mockups are visual references only.

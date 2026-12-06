@@ -7,6 +7,9 @@ Sys.setenv(COPS_DEV_INSTANCE = "1", COPS_APP_DIR = repo,
   COPS_AUTH_DB = file.path(work, "auth.sqlite"), COPS_AUTH_RUNTIME_DB = file.path(work, "runtime.sqlite"),
   COPS_AGENT_REGISTRY = file.path(work, "registry.sqlite"), COPS_AUDIT_LOG = file.path(work, "audit.log"),
   COPS_RACKS = file.path(work, "racks.csv"), COPS_LIB_DIR = file.path(work, "lib"),
+  COPS_AUTH_MODE_FILE = file.path(work, "auth-mode.json"),
+  COPS_COLLECTION_FILE = file.path(work, "collection/merged/all.json"),
+  COPS_LOG_DIR = file.path(work, "log"),
   COPS_COLLECTION_DIR = file.path(work, "collection"), COPS_CACHE_DIR = file.path(work, "cache"))
 suppressPackageStartupMessages(library(shiny))
 COPS_CLUSTERS_CFG <- list()

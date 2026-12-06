@@ -44,6 +44,10 @@ Sys.setenv(
   COPS_AUTH_RUNTIME_DB = file.path(work, "runtime.sqlite"),
   COPS_AGENT_REGISTRY = file.path(work, "agent-registry.sqlite"),
   COPS_WORKLOAD_DB = file.path(work, "workload.sqlite"),
+  COPS_AUTH_MODE_FILE = file.path(work, "auth-mode.json"),
+  COPS_COLLECTION_FILE = file.path(work, "collection/merged/all.json"),
+  COPS_LOG_DIR = file.path(work, "log"),
+  COPS_CACHE_DIR = file.path(work, "cache"),
   COPS_AUDIT_LOG = file.path(work, "audit.log"))
 
 source("R/site.R"); source("R/utils.R"); source("R/startup_guard.R")

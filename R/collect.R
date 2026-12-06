@@ -4765,3 +4765,25 @@ cops_sel_events_csv <- function(events) {
   }, character(1))
   paste0(header, "\n", paste(rows, collapse = "\n"), "\n")
 }
+
+#' SEL export: cache-first CSV snapshot for `cops-collect sel-export` —
+#' the dispatch target of the /api/v1/nodes/<n>/sel/export route.  (A
+#' prior cleanup retired this as caller-less; the bin/ dispatch table
+#' was the missed caller.)
+cops_collect_sel_export <- function(node, use_cache = TRUE) {
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
+
+  if (isTRUE(use_cache)) {
+    cached <- cops_cached_sel(node)
+    if (!is.null(cached) && isTRUE(cached$ok)) {
+      return(list(ok = TRUE, data = list(
+        csv = cops_sel_events_csv(cached$data$events)
+      )))
+    }
+  }
+
+  res <- cops_svc_sel_read(node, use_cache = FALSE)
+  if (!isTRUE(res$ok)) return(res)
+  list(ok = TRUE, data = list(csv = cops_sel_events_csv(res$data$events)))
+}

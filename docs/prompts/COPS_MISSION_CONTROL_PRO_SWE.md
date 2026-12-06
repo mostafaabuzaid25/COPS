@@ -13,11 +13,11 @@
 
 Apply Mission Control Pro to the **entire current COPS application**, not just Configuration. **The user must be able to see the approved, fully reworked application at `https://cops.case.edu/` or a verified application URL**, after the required fixture tests and separately authorized release.
 
-Work on `mostafaabuzaid25/COPS` **main** per `RULE.md` §24. No side branches/worktrees; do not modify live infrastructure, bypass deployment approval, or claim code saved to GitHub means the site is updated.
+Work on `mostafaabuzaid25/COPS` **main** per the release-evidence rules in `.agents/skills/cops-software-wide-deep-review/SKILL.md` (the former `RULE.md` §24 ladder). No side branches/worktrees; do not modify live infrastructure, bypass deployment approval, or claim code saved to GitHub means the site is updated.
 
 ### Primary task / mandatory references
 
-1. `RULE.md`, `AGENTS.md`, `global_rules.md`, `HANDOVER.md`
+1. `AGENTS.md`, `global_rules.md`, `HANDOVER.md`
 2. `.agents/skills/cops-software-wide-deep-review/SKILL.md`
 3. `.agents/skills/cops-mission-control-pro/SKILL.md`
 4. `docs/prompts/COPS_SWE_SOFTWARE_WIDE_DEEP_REVIEW.md` (**canonical full system plan**)

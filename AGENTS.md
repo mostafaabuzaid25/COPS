@@ -2,10 +2,14 @@
 
 Useful commands and runtime details discovered while working on this repo.
 
-**Permanent engineering rules live in [`RULE.md`](RULE.md) — read it
-first.**  It covers live-infrastructure limits (no automatic SSH),
-agent install/update invariants, identity rules, hardware transport
-retirement, frontend legacy cleanup, and verification requirements.
+**Permanent engineering rules live in this file's Rules section and
+[`global_rules.md`](global_rules.md) — read them first.**  They cover
+live-infrastructure limits (no automatic SSH), agent install/update
+invariants, identity rules, hardware transport retirement, frontend
+legacy cleanup, and verification requirements.  (The former `RULE.md`
+engineering/verification guidance was removed in `6e1165e0`; the
+canonical verification workflow now lives in
+`.agents/skills/cops-software-wide-deep-review/SKILL.md`.)
 
 ## Session start
 
@@ -18,9 +22,9 @@ especially `cops-ops`, `r-code`, `tdd-workflow`, `session-guard`,
 `cops-mission-control-pro`). Re-read after context
 compaction; do not trust memory for rules or prior decisions.
 
-**Policy precedence:** this file, `RULE.md`, and `HANDOVER.md` are the
-current repository policy.  Inherited or older instructions (including
-`global_rules.md`, session memories, or historical notes) that require
+**Policy precedence:** this file, `global_rules.md`, and `HANDOVER.md`
+are the current repository policy.  Inherited or older instructions
+(including session memories or historical notes) that require
 worktrees, extra branches, parallel source copies, canary
 nodes/stages/sequences, or live-node verification gates are superseded
 — all development and verification run on `main` with isolated fixture
@@ -132,8 +136,8 @@ in-flight tests; rerun verification when the source has moved since
 reported evidence.  On handoff, report completed files, contract
 changes, verification/log paths, and outstanding work.  Absent status
 is not proof of inactivity — if ownership is contested or unclear, take
-only clearly disjoint work and report the conflict.  Full policy:
-`RULE.md` → Multi-agent coordination.
+only clearly disjoint work and report the conflict.  This section is
+the canonical multi-agent coordination policy.
 
 ### R development
 
@@ -184,7 +188,8 @@ restart, reverse-proxy, node, or BMC changes without the relevant
 explicit external-system approval and capability. If blocked, clearly
 report `URL DELIVERY BLOCKED` and `NOT DEPLOYED`; do not claim DONE.
 
-Follow `RULE.md` §24, the software-wide deep-review skill and the
+Follow the software-wide deep-review skill
+(`.agents/skills/cops-software-wide-deep-review/SKILL.md`) and the
 canonical full-app SWE prompt. Live browser observation is not a
 live-node verification gate, nor a substitute for isolated test runs.
 

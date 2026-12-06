@@ -107,6 +107,15 @@ COPS_R_SOURCES_LATE <- c(
   "R/rule_custom.R",
   "R/rule_custom_ui.R",
   "R/rule_custom_server.R",
+  # AI provider + assistant — provider contract first (config/chat/
+  # status/begin-poll), then fleet-context grounding, then the two UI
+  # surfaces (Config panel + app-wide floating assistant).  Without this
+  # block the modules exist but nothing loads them: cops_ai_assistant_server
+  # and cops_ai_config_ui resolve to "could not find function" at runtime.
+  "R/ai_provider.R",
+  "R/ai_context.R",
+  "R/ai_ui.R",
+  "R/ai_chat_ui.R",
   "R/app_server.R"
 )
 # app_server.R sources local=TRUE (application environment) — handled below.

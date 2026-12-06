@@ -9,7 +9,7 @@ description: Apply Mission Control Pro dark/light visuals to COPS R Shiny withou
 
 Re-skin the **existing COPS R Shiny** application as Mission Control Pro in **both light and dark** modes. Not a framework rewrite, backend rewrite, or simplified demo. Source-of-truth precedence:
 
-1. `AGENTS.md`, `global_rules.md`, `RULE.md` and repository safety policy.
+1. `AGENTS.md`, `global_rules.md` and repository safety policy.
 2. Actual `app.R`, `R/*_ui.R`, `R/app_server.R`, `www/*`, API models, current role/capability filters and live authorized data.
 3. Existing skill contracts: `.agents/skills/cops-ui-data-contract/SKILL.md`, `.agents/skills/cops-profile-contract/SKILL.md`, `.agents/skills/cops-theme-persistence/SKILL.md`, `.agents/skills/cops-change-verification/SKILL.md`, and `.agent/skills/cops-ui-verification/SKILL.md`.
 4. `COPS_Brand_Kit_v1.1/COPS_AI_Agent_Brand_Brief_v1.1.txt` and `COPS_Brand_Kit_v1.1/tokens/cops-brand-tokens.css`.

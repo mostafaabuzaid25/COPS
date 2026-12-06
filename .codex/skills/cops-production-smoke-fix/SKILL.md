@@ -10,7 +10,7 @@ Method is the canonical workflow:
 evidence stages, status vocabulary). Detailed constraints and coverage:
 [references/production-prompt.md](references/production-prompt.md) and
 [references/smoke-matrix.md](references/smoke-matrix.md). Policy:
-`RULE.md`, `AGENTS.md`, `HANDOVER.md`.
+`AGENTS.md`, `global_rules.md`, `HANDOVER.md`.
 
 ## What this skill is for (its specialty)
 

@@ -18,6 +18,11 @@ Sys.setenv(COPS_DEV_INSTANCE = "1", COPS_APP_DIR = source_repo,
            # the protected production tree (site.yml there pins
            # /opt/COPS/config/racks.csv).
            COPS_RACKS = file.path(scratch, "racks.csv"),
+           # Same guard coverage for the remaining writable site-path keys —
+           # unpinned, their defaults resolve under /var|/etc production roots.
+           COPS_AUTH_MODE_FILE = file.path(scratch, "auth-mode.json"),
+           COPS_COLLECTION_FILE = file.path(scratch, "collection/merged/all.json"),
+           COPS_LOG_DIR = file.path(scratch, "log"),
            COPS_COLLECTION_DIR = file.path(scratch, "collection"),
            COPS_CACHE_DIR = file.path(scratch, "cache"),
            COPS_LIB_DIR = file.path(scratch, "lib"))

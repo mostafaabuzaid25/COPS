@@ -3,7 +3,7 @@
 > [← Back to README](../README.md)
 
 All development and verification run on `main` in the primary checkout.
-Read `RULE.md`, `AGENTS.md` and `HANDOVER.md` first, inspect the current diff
+Read `AGENTS.md`, `global_rules.md` and `HANDOVER.md` first, inspect the current diff
 and coordinate file/runtime ownership. Do not create parallel source trees or
 automatically commit, push, merge or rebase.
 

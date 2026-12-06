@@ -13,6 +13,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Audit fixes — module wiring, fixture isolation, secrets hygiene
+
+- Restored `cops_collect_sel_export` (`R/collect.R`) — retired in
+  `cd7602ad` under a mistaken "zero callers" premise; the
+  `bin/cops-collect sel-export` dispatch (the target of API route
+  `/api/v1/nodes/<n>/sel/export`) still called it.
+- Fixed `bin/cops-inventory-import` calling the same commit's retired
+  `cops_inventory_import_file` — the `readLines` wrapper is inlined so
+  the script keeps its `res$error`/`res$report`/`res$frame` contract.
+- New `tests/test-bin-call-sites.R` asserts every `cops_*(` call in
+  `bin/` (184 sites) resolves against `R/**` or shell definitions —
+  the R↔bin boundary an R-only grep cannot see.
+- New `tests/test-ai-wiring.R` pins the AI load-list membership + order
+  (BUG-001 regression, negative-verified).
+
+
+- Wired the AI modules (`ai_provider`, `ai_context`, `ai_ui`,
+  `ai_chat_ui`) into `COPS_R_SOURCES_LATE` — previously nothing sourced
+  them, so `cops_ai_assistant_server` (session start) and the AI
+  Provider admin section could not resolve.
+- Closed startup-guard fixture drift: five tests now pin
+  `COPS_AUTH_MODE_FILE`, `COPS_COLLECTION_FILE`, `COPS_LOG_DIR` (and
+  `COPS_CACHE_DIR` where needed) so `startup_guard` no longer trips on
+  real production paths.
+- `.gitignore` now covers `config/*creds*.json` (negated for the
+  tracked `snmp_creds.example.json`) — SNMP community strings can't be
+  committed by accident.
+- Heartbeat creds lane emits a once-per-process `[heartbeat]` message
+  when a beat carries `bmc_account` but `cops_bmc_creds_store_agent`
+  isn't sourced — headless drains can no longer drop credentials
+  silently.
+- Repaired `global_rules.md` Git-section corruption and repointed the
+  four dangling `RULE.md` references in `AGENTS.md`.
+- `test-bmc-creds-observers` updated to the agent-provisioned
+  credential contract (zero-or-one dedup-guarded dynamic observers).
+
 ### Switch Fabric tab → hierarchical topology explorer
 
 - The Fabric sub-tab now hosts a Cytoscape-driven progressive-disclosure

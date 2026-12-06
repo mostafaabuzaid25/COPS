@@ -1187,6 +1187,19 @@ cops_agent_heartbeat <- function(payload) {
   if (!nzchar(bmc_cred_host))
     bmc_cred_host <- tolower(cops_or_dash(payload$hostname, ""))
   bmc_account_stored <- ""
+  # Skip-lane warning: a beat carrying bmc_account needs the creds lane,
+  # and a silent exists()-gate skip drops the credential with no trace
+  # (a headless flush without bmc_creds_service.R sourced does exactly
+  # this).  Warn once per process so the missing source surfaces.
+  if (is.list(payload$bmc_account) &&
+      !exists("cops_bmc_creds_store_agent", mode = "function") &&
+      !isTRUE(get0(".cops_bmc_lane_warned", envir = .GlobalEnv,
+                   ifnotfound = FALSE))) {
+    assign(".cops_bmc_lane_warned", TRUE, envir = .GlobalEnv)
+    message(sprintf(
+      "[heartbeat] bmc_account present but cops_bmc_creds_store_agent not sourced; credential lane skipped (host=%s)",
+      cops_or_dash(bmc_cred_host, "?")))
+  }
   if (exists("cops_bmc_creds_store_agent", mode = "function") &&
       nzchar(bmc_cred_host)) {
     # Attempt the store when the beat carries the account; the flag is

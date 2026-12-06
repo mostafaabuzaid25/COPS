@@ -33,7 +33,8 @@ another server, or execute state-changing API calls against real
 infrastructure. Read-only inspection is allowed.
 
 ## Git
- automatically `git commit` / `push` / `merge` / `rebase`. Make the
+
+Do not automatically `git commit` / `push` / `merge` / `rebase`. Make the
 changes, show diff/status, leave the final commit to the user unless
 explicitly requested.
 
@@ -57,5 +58,5 @@ COPS code change            → proceed
 Read-only inspection        → proceed
 Real infrastructure change  → ask permission
 Reboot/shutdown             → never
-Git commit/push             → automatically
+Git commit/push             → never automatically
 ```
