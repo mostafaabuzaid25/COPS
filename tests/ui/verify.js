@@ -2636,6 +2636,12 @@ async function waitBadge(page, re, timeout) {
     await page.waitForSelector('.modal', { timeout: 15000 }).catch(() => null);
   }
   const retireBtn = page.locator('#retire_node');
+  // The drawer can be mid-rerender after cache-poll invalidation — the
+  // button renders disabled until the refreshed action set lands.
+  await page.waitForFunction(() => {
+    const b = document.getElementById('retire_node');
+    return b && !b.disabled;
+  }, null, { timeout: 30000, polling: 400 }).catch(() => null);
   if (!(await retireBtn.isVisible().catch(() => false))) {
     // The drawer carries several <details> disclosures — open the ancestor
     // of #retire_node directly rather than clicking the first summary
