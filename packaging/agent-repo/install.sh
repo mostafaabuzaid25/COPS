@@ -679,7 +679,18 @@ else
   if [ -z "${PIP_INDEX_URL:-}" ] && [ -s /etc/cops-agent/repo.key ]; then
     _FK=$(tr -d "[:space:]" < /etc/cops-agent/repo.key 2>/dev/null)
     if [ -n "$_FK" ]; then
-      export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
+      # DNS-less nodes cannot resolve cops-mgmt — the re-run reaches here
+      # before any bootstrap export, so rebuild the index URL on the
+      # proven edge IP (PIN_IP) exactly like the package-install path
+      # below; trusted-host + the staged CA are the TLS contract there.
+      # Fall back to the name only when no proven IP exists.
+      if [ -n "$PIN_IP" ]; then
+        export PIP_INDEX_URL="https://cops:${_FK}@${PIN_IP}:3836/pypi/simple"
+        export PIP_TRUSTED_HOST="$PIN_IP"
+      else
+        export PIP_INDEX_URL="https://cops:${_FK}@cops-mgmt:3836/pypi/simple"
+        export PIP_TRUSTED_HOST="cops-mgmt"
+      fi
       [ -s /etc/cops-agent/ca.crt ] && \
         export PIP_CERT=/etc/cops-agent/ca.crt \
                REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
@@ -690,7 +701,12 @@ else
   # Fresh installs land here before bootstrap stages the index (no
   # repo.key yet) and take the os-package fallback below.
   if [ -n "${PIP_INDEX_URL:-}" ] && [ -n "$VPY" ] && [ -x "$VPY" ]; then
-    if "$VPY" -m pip install --quiet --no-input freeipmi-tools >/dev/null 2>&1; then
+    # Never swallow the failure silently — "unavailable" without a cause
+    # is undebuggable from the paste an operator sends.  Capture output,
+    # log the last error line when the wheel install fails.
+    _FIP_OUT="$("$VPY" -m pip install --quiet --no-input freeipmi-tools 2>&1)" \
+        && _FIP_RC=0 || _FIP_RC=$?
+    if [ "$_FIP_RC" = 0 ]; then
       VBIN=$(dirname "$VPY")
       mkdir -p /usr/local/sbin 2>/dev/null
       for fb in "$VBIN"/ipmi* "$VBIN"/bmc-*; do
@@ -700,6 +716,8 @@ else
       if command -v ipmi-sel >/dev/null 2>&1 || [ -x /usr/local/sbin/ipmi-sel ]; then
         FREEIPMI_STATE="pip wheel freeipmi-tools"
       fi
+    else
+      log "freeipmi pip wheel failed: $(printf '%s\n' "$_FIP_OUT" | tail -1)"
     fi
   fi
   if [ "$FREEIPMI_STATE" = "unavailable" ]; then
