@@ -3916,3 +3916,20 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
 - Note: `cops-agent bmc-provision` writes the same bmc_account.json
   record and holds bmc_provision.lock — safe alongside the running
   service (serve-time provision is start-only).
+
+## 2026-12-06T20:5xZ — remaining failure-class diagnostics (read-only)
+
+- classt02 `enumerate_failed` root cause: BMC is HUNG — dmesg shows
+  `ipmi_si IPI0001:00: KCS in invalid state 7` (host KCS transport
+  wedged, driver loaded, /dev/ipmi0 present but every command gets
+  0xd5) AND LAN side times out (192.168.180.202 — old_DRAC profile
+  auth never reached).  Both planes dead → physical/DRAC recovery
+  only; nothing in-band or LAN can fix it.
+- cradle3215-17t `ipmi_config_missing` verified honest: /dev/ipmi0 +
+  5 ipmi kernel modules present (real BMC, driver healthy) but zero
+  userspace tools (no ipmitool/ipmi-config/ipmi-sensors).  x86_64.
+  Paths: (a) install ipmitool/freeipmi on the three nodes (external
+  change, needs approval), or (b) vendor a static ipmitool into the
+  agent like lldpd (`lldpd_ensure` precedent — /var/lib/cops-agent/bin)
+  — repo feature, unbuilt.
+- Fleet uniform 270/270 on 1.3.26 (agent-registry assets table).
