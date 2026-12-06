@@ -2652,9 +2652,19 @@ async function waitBadge(page, re, timeout) {
   if (!retModal) {
     const diag = await evalSafe(page, () => {
       const m = document.querySelector('.modal');
+      const b = document.getElementById('retire_node');
+      let cover = null;
+      if (b) {
+        const r = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        cover = hit ? (hit.className || hit.tagName) : 'offscreen';
+      }
       return {
         hasModal: !!m,
-        hasRetire: !!document.getElementById('retire_node'),
+        hasRetire: !!b,
+        retireDisabled: b ? b.disabled : null,
+        retireVisible: b ? !!(b.offsetParent) : null,
+        retireCover: cover,
         menuTriggers: document.querySelectorAll('.modal summary, .modal details').length,
         modalText: m ? (m.textContent || '').replace(/\s+/g, ' ').slice(0, 200) : ''
       };
