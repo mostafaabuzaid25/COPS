@@ -78,19 +78,92 @@ class BmcProvisionTest(unittest.TestCase):
         # re-checkout reports the committed cops account.
         self.checkout = {}
 
-    def test_no_inband_device_reports_none(self):
+    def _failure_record(self):
+        with open(self.state, "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        # Failure records are credential-less — no secret material may
+        # ever ride a negative report.
+        self.assertNotIn("password", rec)
+        self.assertNotIn("username", rec)
+        self.assertFalse(rec["provisioned"])
+        self.assertTrue(rec["attempted_at"])
+        return rec
+
+    def test_no_inband_device_records_reason(self):
         bmc_provision.glob.glob.return_value = []
         self.assertIsNone(bmc_provision.provision(self.cfg))
-        self.assertFalse(os.path.exists(self.state))
+        self.assertEqual(self._failure_record()["reason"],
+                         "no_inband_device")
 
-    def test_no_ipmi_config_reports_none(self):
+    def test_no_ipmi_config_records_reason(self):
         bmc_provision.have.return_value = False
         self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertEqual(self._failure_record()["reason"],
+                         "ipmi_config_missing")
 
-    def test_full_slots_reports_none(self):
+    def test_full_slots_records_reason(self):
         self.checkout = {"User%d" % s: _checkout("operator%d" % s, "Yes")
                          for s in bmc_provision.USER_SLOTS}
         self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertEqual(self._failure_record()["reason"], "no_user_slot")
+
+    def _provision_success(self):
+        # Commit-aware double: the post-commit re-checkout echoes the
+        # committed cops account (mirrors test_password_never_on_argv).
+        self.checkout = {}
+        def run_with_echo(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                rc, out, err = self._fake_run(argv, timeout, **kw)
+                pw = self._extracted_pw()
+                self.checkout = {"User2": _checkout("cops", "Yes", pw)}
+                return rc, out, err
+            return self._fake_run(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_with_echo
+        return bmc_provision.provision(self.cfg)
+
+    def test_failure_record_keeps_restart_retry_alive(self):
+        # has_account gates the service-start retry — a failure record
+        # must NOT count as an account or transient causes never heal.
+        bmc_provision.glob.glob.return_value = []
+        bmc_provision.provision(self.cfg)
+        self.assertFalse(bmc_provision.has_account(self.cfg))
+        self.assertIsNone(bmc_provision.pending_account(self.cfg))
+        # Retry with the device now present overwrites the failure.
+        bmc_provision.glob.glob.return_value = ["/dev/ipmi0"]
+        rec = self._provision_success()
+        self.assertIsNotNone(rec)
+        self.assertTrue(bmc_provision.has_account(self.cfg))
+
+    def test_provision_status_shapes(self):
+        # Never attempted -> None (panel counts silence as pending).
+        self.assertIsNone(bmc_provision.provision_status(self.cfg))
+        # Failed -> reason-coded negative, secret-free.
+        bmc_provision.glob.glob.return_value = []
+        bmc_provision.provision(self.cfg)
+        st = bmc_provision.provision_status(self.cfg)
+        self.assertEqual(st["state"], "failed")
+        self.assertEqual(st["reason"], "no_inband_device")
+        self.assertNotIn("password", json.dumps(st))
+        # Provisioned -> success shape, still secret-free.
+        bmc_provision.glob.glob.return_value = ["/dev/ipmi0"]
+        self.assertIsNotNone(self._provision_success())
+        st = bmc_provision.provision_status(self.cfg)
+        self.assertEqual(st["state"], "provisioned")
+        self.assertEqual(st["slot"], 2)
+        self.assertNotIn("password", json.dumps(st))
+
+    def test_sync_reported_ignores_failure_records(self):
+        bmc_provision.glob.glob.return_value = []
+        bmc_provision.provision(self.cfg)
+        before = open(self.state).read()
+        bmc_provision.sync_reported(self.cfg, True)
+        self.assertEqual(open(self.state).read(), before)
+
+    def test_weird_failures_record_provision_error(self):
+        bmc_provision.run.side_effect = RuntimeError("boom")
+        self.assertIsNone(bmc_provision.provision(self.cfg))
+        self.assertEqual(self._failure_record()["reason"],
+                         "provision_error")
 
     def test_provisions_first_empty_slot_and_stores_record(self):
         self.checkout = {"User%d" % s: _checkout("named%d" % s)
@@ -160,11 +233,11 @@ class BmcProvisionTest(unittest.TestCase):
         rec = bmc_provision.provision(self.cfg)
         self.assertEqual(rec["slot"], 5)
 
-    def test_failed_verification_reports_none(self):
+    def test_failed_verification_records_commit_failed(self):
         # Commit succeeds but the checkout still shows the old state.
         self.checkout = {}
         self.assertIsNone(bmc_provision.provision(self.cfg))
-        self.assertFalse(os.path.exists(self.state))
+        self.assertEqual(self._failure_record()["reason"], "commit_failed")
 
     def test_masked_password_echo_is_not_a_failure(self):
         # Firmware that blanks/masks Password in checkout must still

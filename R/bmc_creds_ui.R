@@ -116,6 +116,24 @@ cops_bmc_creds_server <- function(input, output, session,
           .fmt_cell(a$vnc$port) else "—"))
     })
     legacy_n <- length(d$legacy_bindings %||% list())
+    prov_status <- d$provision_status %||% list()
+    failed <- Filter(function(s) identical(s$state, "failed"), prov_status)
+    .reason_label <- function(code) {
+      lbl <- c(no_inband_device = "no in-band IPMI device (/dev/ipmi*)",
+               ipmi_config_missing = "ipmi-config not installed",
+               no_user_slot = "no free BMC user slot (User2-16)",
+               commit_failed = "commit rejected / post-commit verify failed",
+               provision_error = "unexpected provisioning error")
+      cops_or_dash(lbl[[code]], code)
+    }
+    fail_rows <- lapply(failed, function(s) {
+      tags$tr(
+        tags$td(.fmt_cell(s$host)),
+        tags$td(.fmt_cell(.reason_label(s$reason))),
+        tags$td(code(.fmt_cell(s$reason))),
+        tags$td(.fmt_cell(s$attempted_at)),
+        tags$td(.fmt_cell(s$updated_at)))
+    })
     tagList(
       div(class = "cops-muted cops-inv-field-caption",
           sprintf("%d provisioned account%s · store %s (%s, %s)",
@@ -132,6 +150,15 @@ cops_bmc_creds_server <- function(input, output, session,
         div(class = "cops-muted",
             "No provisioned accounts yet — agents report their BMC account on the next install, update, or service restart.")
       },
+      if (length(fail_rows)) tagList(
+        div(class = "cops-muted cops-inv-field-caption",
+            sprintf("%d node%s reported in-band provisioning FAILED — the reason is actionable (driver, tooling, slot, firmware):",
+                    length(fail_rows), if (length(fail_rows) == 1) "" else "s")),
+        tags$table(class = "table table-sm cops-config-table",
+          tags$thead(tags$tr(
+            tags$th("Node"), tags$th("Cause"), tags$th("Code"),
+            tags$th("Attempted"), tags$th("Reported"))),
+          tags$tbody(fail_rows))),
       if (legacy_n) div(class = "cops-muted",
         sprintf("%d node%s still resolve through a retired credential profile (visible under Bindings); they migrate automatically as agents report provisioned accounts.",
                 legacy_n, if (legacy_n == 1) "" else "s")))

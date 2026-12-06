@@ -1619,12 +1619,50 @@ def _bmc_cred_recorded(hostname):
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
             _BMC_CREDS_CACHE["records"] = data.get("node_credentials") or {}
+            _BMC_CREDS_CACHE["provision"] = data.get("node_provision") or {}
             _BMC_CREDS_CACHE["mtime_ns"] = st.st_mtime_ns
         rec = _BMC_CREDS_CACHE["records"].get(str(hostname).lower())
         return str(rec.get("account_id") or "") if isinstance(rec, dict) \
             else ""
     except Exception:
         return ""
+
+
+def _bmc_provision_changed(hostname, status):
+    """True when the heartbeat's secret-free `bmc_provision` status
+    differs from the store's node_provision record — the drain trigger
+    for the honest-negative lane.  The status rides EVERY beat once
+    provisioning was attempted, so unconditional dirtying would defeat
+    the fast path; the compare shares the credential cache's mtime
+    gating.  Unknown host / unreadable store -> True (drain and let the
+    R merge decide, matching the credential lane)."""
+    if not isinstance(status, dict):
+        return False
+    if not hostname:
+        return True
+    path = (_site_conf("bmc_creds_file", "")
+            or os.environ.get("COPS_BMC_CREDS_FILE")
+            or os.environ.get("COPS_BMC_CREDS")
+            or "/etc/cops-hpc/bmc_creds.json")
+    try:
+        st = os.stat(path)
+        if _BMC_CREDS_CACHE["mtime_ns"] != st.st_mtime_ns:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            _BMC_CREDS_CACHE["records"] = data.get("node_credentials") or {}
+            _BMC_CREDS_CACHE["provision"] = data.get("node_provision") or {}
+            _BMC_CREDS_CACHE["mtime_ns"] = st.st_mtime_ns
+        cur = _BMC_CREDS_CACHE["provision"].get(str(hostname).lower())
+        if not isinstance(cur, dict):
+            return True
+        attempted = str(status.get("attempted_at")
+                        or status.get("provisioned_at") or "")
+        return not (cur.get("state") == status.get("state")
+                    and str(cur.get("reason") or "")
+                    == str(status.get("reason") or "")
+                    and str(cur.get("attempted_at") or "") == attempted)
+    except Exception:
+        return True
 
 
 def _ssh_access_record(hostname):
@@ -1847,6 +1885,15 @@ def _edge_heartbeat(payload, peer_fp=""):
         ssh_reply, ssh_needs_drain = _ssh_access_reply(
             payload.get("ssh_access"), cred_host if row is not None else "")
         if ssh_needs_drain:
+            dirty = True
+
+        # Provisioning status (the honest-negative lane) drains only on
+        # change — it rides every beat once attempted, so unconditional
+        # dirtying would defeat the fast path.  Unenrolled beats drain
+        # anyway; the R merge keys by the enrolled name either way.
+        if payload.get("bmc_provision") and _bmc_provision_changed(
+                cred_host if row is not None else "",
+                payload["bmc_provision"]):
             dirty = True
 
         # routes_json: agent self-reported IPs are IP SANs on its cert — the

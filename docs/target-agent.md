@@ -119,6 +119,15 @@ record re-arms the next beat:
   password committed through a 0600 config file (never argv). The
   `bmc_account` heartbeat block delivers it once; management stores it as the
   node's direct credential record (`bmc_creds.json`) for the OOB FreeIPMI lane.
+  Provisioning is honestly negative: every outcome is recorded, and a failure
+  carries a machine-readable reason (`no_inband_device`,
+  `ipmi_config_missing`, `no_user_slot`, `commit_failed`, `provision_error`)
+  in the secret-free `bmc_provision` heartbeat field — management stores it
+  in the `node_provision` section and Config → BMC Credentials renders it as
+  a per-node failure table, so a broken lane is never indistinguishable from
+  a node that has not run it yet. Failure records carry no credential, so a
+  service restart retries transient causes; a landing credential clears the
+  stored failure.
 - **SSH certificate exchange** (`ssh_access.py`): the agent reports its ssh
   host public keys; management signs them under the COPS SSH *host* CA and
   returns HostCertificate material plus the COPS SSH *user* CA, which the agent

@@ -340,6 +340,65 @@ expect(identical(stored$node_credentials$`os-real-9`$password, "pw-9"),
        "NA canonical falls through to os_hostname for the store key")
 expect(is.null(stored$node_credentials$`claimed-name-9`),
        "the claimed name never keys the credential store")
+
+# --- bmc_provision status heartbeat delivery ----------------------------------
+# The honest-negative lane: a node whose in-band provisioning FAILED
+# reports a secret-free status record so the migration panel can tell
+# actionable failures from not-yet-attempted nodes.  Fresh asset with a
+# stable enrolled name — the hb1 chain above deliberately churns
+# canonical_hostname, and the store keys on the PRE-beat enrolled name.
+cops_registry_upsert_asset(list(asset_id = "node-hb10",
+                                agent_id = "agent-hb10",
+                                os_hostname = "prov-node-10",
+                                status = "registered"))
+hb_st <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb10", hostname = "prov-node-10",
+  bmc_provision = list(state = "failed", reason = "no_inband_device",
+                       attempted_at = "2026-12-06T01:30:00Z")))
+expect(isTRUE(hb_st$ok), "heartbeat carrying bmc_provision is accepted")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+psrec <- stored$node_provision$`prov-node-10`
+expect(identical(psrec$state, "failed") &&
+       identical(psrec$reason, "no_inband_device"),
+       "bmc_provision status lands keyed by the enrolled name")
+expect(is.null(psrec$password),
+       "status records never carry secret material")
+# A malformed status is refused by the store but never rejects the beat.
+hb_st_bad <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb10", hostname = "prov-node-10",
+  bmc_provision = list(state = "exploded", reason = "x")))
+expect(isTRUE(hb_st_bad$ok),
+       "malformed bmc_provision never rejects the heartbeat")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(stored$node_provision$`prov-node-10`$reason,
+                 "no_inband_device"),
+       "refused status leaves the prior record untouched")
+# A credential landing clears the stale failure status.
+hb_heal <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb10", hostname = "prov-node-10",
+  bmc_account = list(username = "cops", password = "gen-secret-healed",
+                     account_id = "acct-hb10-h")))
+expect(isTRUE(hb_heal$ok), "healing credential beat merges")
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(is.null(stored$node_provision$`prov-node-10`),
+       "a stored credential clears the node's failure status")
+# Status keying follows the same enrolled-name rule as credentials — a
+# forged payload hostname cannot write another node's status record.
+# (Runs last: the spoof beat converges canonical_hostname, so no later
+# assertion in this chain may depend on the enrolled name.)
+hb_st2 <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb10", hostname = "prov-node-10",
+  bmc_provision = list(state = "failed", reason = "commit_failed")))
+expect(isTRUE(hb_st2$ok), "status re-report after heal merges")
+hb_st_spoof <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb10", hostname = "victim-node",
+  bmc_provision = list(state = "failed", reason = "no_user_slot")))
+stored <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+expect(is.null(stored$node_provision$`victim-node`),
+       "a forged hostname never keys the provision-status store")
+expect(identical(stored$node_provision$`prov-node-10`$reason,
+                 "no_user_slot"),
+       "the spoof beat still keys by the PRE-beat enrolled name")
 # An unsafe account payload is refused by the store but never rejects the
 # heartbeat itself.
 hb5 <- cops_agent_heartbeat(list(

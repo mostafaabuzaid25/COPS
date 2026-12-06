@@ -1228,6 +1228,31 @@ cops_agent_heartbeat <- function(payload) {
       }
       if (is.list(rec)) cops_or_dash(rec$account_id, "") else ""
     }, error = function(e) "")
+    # Provisioning STATUS — the secret-free honest-negative lane.  A
+    # failed in-band provision (no /dev/ipmi*, no free slot, commit
+    # failure) is recorded with its reason so the migration panel can
+    # tell actionable failures from not-yet-attempted nodes; without
+    # this both read identically as "no account".  Same enrolled-name
+    # keying as the credential record, same never-reject rule.
+    if (is.list(payload$bmc_provision) &&
+        exists("cops_bmc_creds_store_agent_status", mode = "function")) {
+      allow_status <- TRUE
+      if (is.null(prev)) {
+        existing <- tryCatch({
+          p <- cops_bmc_creds_path()
+          if (nzchar(cops_or_dash(p, "")) && file.exists(p)) {
+            cfg <- tryCatch(jsonlite::fromJSON(p, simplifyVector = FALSE),
+                            error = function(e) NULL)
+            (cfg$node_provision %||% list())[[bmc_cred_host]]
+          }
+        }, error = function(e) NULL)
+        allow_status <- !is.list(existing)
+      }
+      if (allow_status)
+        tryCatch(cops_bmc_creds_store_agent_status(
+          bmc_cred_host, payload$bmc_provision),
+          error = function(e) cops_swallow_log("bmc_provision status", e))
+    }
   }
 
   # SSH certificate exchange — the beat's ssh_access request (host

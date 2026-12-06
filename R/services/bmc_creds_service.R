@@ -169,12 +169,26 @@ cops_bmc_creds_list <- function(actor = "", setup_token = NULL) {
          enabled = !identical(p$enabled, FALSE),
          vnc = cops_bmc_profile_vnc(p))
   })
+  # Agent-reported provisioning status — the honest-negative lane:
+  # nodes whose in-band provisioning FAILED (with the agent's reason
+  # code) or succeeded before their credential was acknowledged.  Never
+  # carries secret material.
+  provision_status <- lapply(names(store$node_provision %||% list()),
+    function(nm) {
+      v <- store$node_provision[[nm]]
+      list(host = nm,
+           state = as.character(v$state %||% ""),
+           reason = as.character(v$reason %||% ""),
+           attempted_at = as.character(v$attempted_at %||% ""),
+           updated_at = as.character(v$updated_at %||% ""))
+    })
   list(ok = TRUE, data = list(
     path = path,
     owner = cops_or_dash(info$uname, "unknown"),
     mode = if (is.null(info$mode)) "" else sprintf("%o", info$mode %% 512),
     accounts = unname(accounts),
     legacy_bindings = legacy,
+    provision_status = unname(provision_status),
     profiles = profiles))
 }
 
@@ -239,6 +253,10 @@ cops_bmc_creds_store_agent <- function(hostname, account,
                 cops_or_dash(want$account_id, "")) &&
       identical(cur$vnc %||% NULL, want$vnc %||% NULL)) return(TRUE)
   store$node_credentials[[host]] <- want
+  # A landed credential supersedes any recorded provisioning failure —
+  # the node healed (driver loaded, slot freed); keeping the stale
+  # negative would misreport the lane as broken.
+  store$node_provision[[host]] <- NULL
   ok <- isTRUE(.cops_bmc_creds_write(store, path)$ok)
   if (ok && exists("cops_audit_log", mode = "function")) {
     # The file's own contract: every mutation emits an audit event —
@@ -254,6 +272,57 @@ cops_bmc_creds_store_agent <- function(hostname, account,
       paste0(if (nzchar(cops_or_dash(want$superseded_profile, "")))
         sprintf("supersedes profile %s", want$superseded_profile)
       else "provisioned", vnc_tag))
+  }
+  ok
+}
+
+#' Store an agent-reported provisioning STATUS (the heartbeat's
+#' secret-free `bmc_provision` field) — the honest-negative companion to
+#' cops_bmc_creds_store_agent.  Without it a node whose in-band
+#' provisioning fails is indistinguishable from one that never ran the
+#' lane: both showed "no account" and the migration panel read 0 with
+#' no actionable signal.
+#'
+#' node_provision[<hostname>] := list(state, reason, attempted_at,
+#'   updated_at) — never any secret material; the agent's status record
+#'   is secret-free by construction and the keys written here are a
+#' fixed allowlist.  `state` is provisioned|failed; `reason` is the
+#' agent's machine-readable failure code (no_inband_device,
+#' ipmi_config_missing, no_user_slot, commit_failed, provision_error).
+#' Deduped: identical re-reports don't touch the file.  A later
+#' successful credential store clears the entry.
+cops_bmc_creds_store_agent_status <- function(hostname, status,
+                                             path = cops_bmc_creds_path()) {
+  host <- as.character(hostname %||% "")[1L]
+  state <- as.character(status$state %||% "")[1L]
+  if (is.na(host) || !nzchar(host) ||
+      !grepl("^[A-Za-z0-9._-]{1,253}$", host)) return(FALSE)
+  if (!identical(state, "provisioned") && !identical(state, "failed"))
+    return(FALSE)
+  reason <- as.character(status$reason %||% "")[1L]
+  if (is.na(reason)) reason <- ""
+  if (nzchar(reason) && !grepl("^[a-z0-9_]{1,64}$", reason)) return(FALSE)
+  want <- list(state = state,
+               reason = reason,
+               attempted_at = substr(as.character(
+                 status$attempted_at %||% status$provisioned_at %||% "")[1L],
+                 1L, 32L),
+               updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
+                                   tz = "UTC"))
+  store <- .cops_bmc_creds_read(path)
+  if (!is.null(store$.error)) return(FALSE)
+  cur <- (store$node_provision %||% list())[[host]]
+  if (is.list(cur) && identical(cur$state, want$state) &&
+      identical(cur$reason, want$reason) &&
+      identical(cur$attempted_at, want$attempted_at)) return(TRUE)
+  if (is.null(store$node_provision)) store$node_provision <- list()
+  store$node_provision[[host]] <- want
+  ok <- isTRUE(.cops_bmc_creds_write(store, path)$ok)
+  if (ok && exists("cops_audit_log", mode = "function")) {
+    .cops_bmc_creds_audit(
+      "agent", "store_agent_status", host,
+      sprintf("%s%s", state,
+              if (nzchar(reason)) sprintf("(%s)", reason) else ""))
   }
   ok
 }

@@ -3494,6 +3494,36 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   ssh).  Publish path: `release-publish` builds the 1.3.12 wheel from
   `packaging/pypi/cops-agent/pyproject.toml`.
 
+### Agent 1.3.16 — BMC provisioning honest-negative lane — 2026-12-06 (deployed CT100)
+
+- **Gap proven in prod**: 266 registered agents on feature-bearing
+  1.3.15 beating live, zero provisioned BMC accounts in the store —
+  and no way to distinguish "provision failed" from "not yet attempted":
+  `provision()` returned None silently at four gates; compt360's live
+  beat carried `"bmc_account": null`.
+- **Agent**: `bmc_provision.py` records reason-coded failure records
+  (`no_inband_device`, `ipmi_config_missing`, `no_user_slot`,
+  `commit_failed`, `provision_error`) in the state file — credential-less,
+  so `has_account()` stays false and service restarts retry transient
+  causes.  New `provision_status()` mirrors the record as the secret-free
+  `bmc_provision` heartbeat field; `sync_reported` never ack-writes
+  credential-less records; VNC never merges into one.
+- **Mgmt**: drain stores status into a new secret-free `node_provision`
+  store section keyed by the pre-beat enrolled name; a landing credential
+  clears the stale failure; `cops_bmc_creds_list` surfaces
+  `provision_status`; Config → BMC Credentials renders a per-node failure
+  table with human-readable causes.  `bin/cops-api` fast path drains
+  status beats only on change (mtime-cached store compare — the status
+  rides every beat once attempted).
+- **Tests**: `test_agent_bmc_provision.py` (19), `test_cops_api.py` (+9
+  drain-compare), `test-bmc-creds.R` status block, `test-agent-identity.R`
+  drain delivery — all green; full python agent suite 11/11.
+- **Deployed**: repo IN SYNC with CT100, `cops_agent-1.3.16` wheel
+  published to the edge index, cops-api/cops-refresh/cops-app restarted
+  active.  Fleet pickup requires an operator-authorized rollout (or a
+  node's next install/update/restart) — nodes still on ≤1.3.15 report no
+  status until then.
+
 ### Production deployment — 2026-12-05, installer PIP_CERT + pip-wheel staging (compt360)
 
 - User-authorized deploy into CT 100 (`cops-core` on cops-mgm1) of:

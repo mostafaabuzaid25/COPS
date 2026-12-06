@@ -1625,5 +1625,102 @@ class UpdaterRoleTests(unittest.TestCase):
             self.assertEqual(us._peer_role(h), "management")
 
 
+class BmcProvisionDrainTests(unittest.TestCase):
+    """Fast-path compare for the honest-negative provisioning lane: the
+    bmc_provision status rides every beat once attempted, so only a
+    CHANGED record may dirty the beat — unconditional draining would
+    defeat the fast path fleet-wide."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="cops-bmcprov-drain-")
+        self.store = os.path.join(self.dir, "bmc_creds.json")
+        self._old_env = os.environ.get("COPS_BMC_CREDS_FILE")
+        os.environ["COPS_BMC_CREDS_FILE"] = self.store
+        # Path precedence is site.yml first — neutralize it so the env
+        # override reaches the comparator.
+        self._sc = mock.patch.object(
+            cops_api, "_site_conf", lambda k, d=None: d)
+        self._sc.start()
+        self.addCleanup(self._sc.stop)
+        cops_api._BMC_CREDS_CACHE["mtime_ns"] = -1
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self._old_env is None:
+            os.environ.pop("COPS_BMC_CREDS_FILE", None)
+        else:
+            os.environ["COPS_BMC_CREDS_FILE"] = self._old_env
+        cops_api._BMC_CREDS_CACHE["mtime_ns"] = -1
+
+    def _write(self, provision):
+        with open(self.store, "w", encoding="utf-8") as fh:
+            json.dump({"node_credentials": {}, "node_provision": provision}, fh)
+        # Force a cache refresh even on filesystems with coarse mtimes.
+        cops_api._BMC_CREDS_CACHE["mtime_ns"] = -1
+
+    def test_identical_status_does_not_drain(self):
+        self._write({"node340": {"state": "failed",
+                                 "reason": "no_inband_device",
+                                 "attempted_at": "2026-12-06T01:30:00Z"}})
+        self.assertFalse(cops_api._bmc_provision_changed(
+            "node340", {"state": "failed", "reason": "no_inband_device",
+                        "attempted_at": "2026-12-06T01:30:00Z"}))
+
+    def test_changed_reason_drains(self):
+        self._write({"node340": {"state": "failed",
+                                 "reason": "no_inband_device",
+                                 "attempted_at": "2026-12-06T01:30:00Z"}})
+        self.assertTrue(cops_api._bmc_provision_changed(
+            "node340", {"state": "failed", "reason": "commit_failed",
+                        "attempted_at": "2026-12-06T01:35:00Z"}))
+
+    def test_retry_attempt_drains(self):
+        # Same failure, new attempt — the panel must see the retry.
+        self._write({"node340": {"state": "failed",
+                                 "reason": "no_inband_device",
+                                 "attempted_at": "2026-12-06T01:30:00Z"}})
+        self.assertTrue(cops_api._bmc_provision_changed(
+            "node340", {"state": "failed", "reason": "no_inband_device",
+                        "attempted_at": "2026-12-06T02:30:00Z"}))
+
+    def test_missing_record_drains(self):
+        self._write({})
+        self.assertTrue(cops_api._bmc_provision_changed(
+            "node340", {"state": "provisioned", "slot": 2,
+                        "provisioned_at": "2026-12-06T01:31:00Z"}))
+
+    def test_provisioned_uses_provisioned_at(self):
+        # Store writes attempted_at from provisioned_at for success
+        # records — the compare must follow the same mapping or
+        # provisioned nodes drain every beat.
+        self._write({"node340": {"state": "provisioned", "reason": "",
+                                 "attempted_at": "2026-12-06T01:31:00Z"}})
+        self.assertFalse(cops_api._bmc_provision_changed(
+            "node340", {"state": "provisioned", "slot": 2,
+                        "provisioned_at": "2026-12-06T01:31:00Z"}))
+
+    def test_non_dict_never_drains(self):
+        self._write({})
+        self.assertFalse(cops_api._bmc_provision_changed("node340", "x"))
+
+    def test_unknown_host_drains(self):
+        self.assertTrue(cops_api._bmc_provision_changed(
+            "", {"state": "failed", "reason": "no_user_slot"}))
+
+    def test_unreadable_store_drains(self):
+        os.unlink(self.store) if os.path.exists(self.store) else None
+        cops_api._BMC_CREDS_CACHE["mtime_ns"] = -1
+        self.assertTrue(cops_api._bmc_provision_changed(
+            "node340", {"state": "failed", "reason": "commit_failed"}))
+
+    def test_hostname_case_insensitive(self):
+        self._write({"node340": {"state": "failed",
+                                 "reason": "no_inband_device",
+                                 "attempted_at": "2026-12-06T01:30:00Z"}})
+        self.assertFalse(cops_api._bmc_provision_changed(
+            "NODE340", {"state": "failed", "reason": "no_inband_device",
+                        "attempted_at": "2026-12-06T01:30:00Z"}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

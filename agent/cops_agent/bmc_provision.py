@@ -17,8 +17,14 @@ the node's own account.  Password rotation happens on every
 re-provision (install or update).
 
 Honest degrade: a node without a usable local IPMI driver or FreeIPMI
-provisioning tools simply reports no account — the OOB lane stays
-``credential_missing`` for that node, same as before this lane existed.
+provisioning tools still reports — the state file records the failure
+with a machine-readable reason (``no_inband_device``,
+``ipmi_config_missing``, ``no_user_slot``, ``commit_failed``) and the
+heartbeat carries it as ``bmc_provision`` status, so management can
+distinguish "unsupported/failed — fix this" from "not yet attempted".
+Failure records carry no credential, so a later service restart retries
+transient causes (e.g. the IPMI driver loading late); the OOB lane
+stays ``credential_missing`` for that node until a commit lands.
 """
 
 import fcntl
@@ -171,6 +177,11 @@ def provision(cfg):
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
                 return _provision_locked(cfg)
+            except Exception:
+                # Unexpected mid-flow failure — record it rather than
+                # leave the state file absent, which the panel would
+                # misread as "never attempted".
+                return _fail(cfg, "provision_error")
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
     except Exception:
@@ -190,19 +201,46 @@ def _account_id(rec):
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
 
 
+def _write_state(path, rec):
+    """Atomic 0600 state-file write (tmp + replace).  Shared by the
+    success record and failure records; callers hold the provision
+    lock."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh)
+    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+    os.replace(tmp, path)
+
+
+def _fail(cfg, reason):
+    """Record a reason-coded provisioning failure and return None (no
+    credential).  The record carries no username/password, so
+    has_account() stays False and a later service start retries —
+    transient causes (driver loaded late, tools installed after first
+    boot) heal without a reinstall.  Never raises."""
+    try:
+        _write_state(_state_path(cfg),
+                     {"provisioned": False, "reason": reason,
+                      "attempted_at": now_iso()})
+    except Exception:
+        pass
+    return None
+
+
 def _provision_locked(cfg):
     if not glob.glob("/dev/ipmi*"):
-        return None
+        return _fail(cfg, "no_inband_device")
     if not have("ipmi-config"):
-        return None
+        return _fail(cfg, "ipmi_config_missing")
     slot, _ = _find_slot()
     if slot is None:
-        return None
+        return _fail(cfg, "no_user_slot")
     # 16 chars of hex — 64 bits, and under the 16-byte cap some firmwares
     # silently enforce despite the IPMI 2.0 20-byte maximum.
     password = secrets.token_hex(8)
     if not _commit(slot, password):
-        return None
+        return _fail(cfg, "commit_failed")
     rec = {
         "username": ACCOUNT_NAME,
         "password": password,
@@ -215,13 +253,7 @@ def _provision_locked(cfg):
         "provisioned_at": now_iso(),
         "reported": False,
     }
-    path = _state_path(cfg)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(rec, fh)
-    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-    os.replace(tmp, path)
+    _write_state(_state_path(cfg), rec)
     # VNC companion lane — runs under the SAME provision lock so the
     # record merge can never interleave with this write.  Best-effort:
     # a node without a VNC-capable BMC still reports its account.
@@ -267,6 +299,34 @@ def pending_account(cfg):
     return None
 
 
+def provision_status(cfg):
+    """Heartbeat-visible provisioning status — the honest-negative
+    companion to ``pending_account``.  Secret-free in every branch.
+
+    Returns None when provisioning was never attempted (no state file:
+    a pre-feature agent, or a start gate that has not run yet) —
+    management counts silence as pending.  Otherwise reflects the
+    current record: ``{"state": "provisioned", ...}`` for a committed
+    account, or ``{"state": "failed", "reason": ...}`` for a recorded
+    failure, so the panel can tell actionable failures apart from nodes
+    that simply have not run the lane yet."""
+    try:
+        with open(_state_path(cfg), "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except Exception:
+        return None
+    if rec.get("username") and rec.get("password"):
+        return {"state": "provisioned",
+                "slot": rec.get("slot"),
+                "channel": rec.get("channel"),
+                "provisioned_at": rec.get("provisioned_at") or ""}
+    reason = str(rec.get("reason") or "")
+    if reason:
+        return {"state": "failed", "reason": reason,
+                "attempted_at": rec.get("attempted_at") or ""}
+    return None
+
+
 def sync_reported(cfg, stored):
     """Apply the mgmt-side ``bmc_account_stored`` reply to the state
     file.  ``stored`` is the store's copy of the credential's
@@ -284,6 +344,11 @@ def sync_reported(cfg, stored):
             try:
                 with open(path, "r", encoding="utf-8") as fh:
                     rec = json.load(fh)
+                # Failure records carry no credential — there is nothing
+                # to ack; writing ``reported`` into them would only
+                # noise the status file the heartbeat mirrors.
+                if not rec.get("password"):
+                    return
                 if stored is True:
                     stored = rec.get("account_id") or ""
                 elif not isinstance(stored, str):

@@ -314,6 +314,11 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         # the record, stores it in the root-only credential store, and the
         # OOB FreeIPMI lane authenticates with the node's own account.
         "bmc_account": bmc_provision.pending_account(cfg),
+        # Honest-negative companion: secret-free provisioning status
+        # (provisioned / failed+reason).  None when never attempted —
+        # without it a silent gate failure is indistinguishable from a
+        # node that has not run the lane yet.
+        "bmc_provision": bmc_provision.provision_status(cfg),
         # SSH certificate exchange — host public keys plus the serial of
         # the material last applied; the mTLS-verified reply carries the
         # COPS user-CA anchor and signed HostCertificate material.

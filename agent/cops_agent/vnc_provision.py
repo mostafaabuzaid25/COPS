@@ -166,6 +166,10 @@ def _record_vnc(cfg, vnc):
             rec = json.load(fh)
     except Exception:
         return None
+    # VNC is a companion to a committed IPMI account — a failure record
+    # (reason-coded, credential-less) has no account to attach to.
+    if not (rec.get("username") and rec.get("password")):
+        return None
     if rec.get("vnc") == vnc:
         return rec.get("vnc")
     rec["vnc"] = vnc

@@ -160,6 +160,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `required_modules.py` declares `ssh_access.py` startup-required
   (heartbeat imports it at module level).
 
+### Agent 1.3.16 — BMC provisioning failures are reported, never silent
+
+- **Honest-negative provisioning lane** (fleet-verified gap: 266 agents
+  on feature-bearing 1.3.15, zero provisioned BMC accounts, and no way
+  to tell failure apart from not-yet-attempted): `bmc_provision` now
+  records a reason-coded failure record — `no_inband_device`,
+  `ipmi_config_missing`, `no_user_slot`, `commit_failed`,
+  `provision_error` — in the state file, and the heartbeat carries it
+  as the secret-free `bmc_provision` status field alongside
+  `bmc_account`.  Failure records carry no credential, so
+  `has_account()` stays false and a service restart retries transient
+  causes (driver loading late, tools installed after first boot).
+  `sync_reported` never writes ack state into credential-less records;
+  the VNC companion never merges into one.
+- **Management drain + panel**: the heartbeat drain stores the status
+  keyed by the same pre-beat enrolled name as the credential record
+  (forged hostnames can't claim another node's status) into a new
+  secret-free `node_provision` store section; a landing credential
+  clears the stale failure.  Config → BMC Credentials now renders a
+  per-node failure table with human-readable causes, so the migration
+  view distinguishes actionable failures (driver, tooling, slot,
+  firmware) from pending nodes.
+
 ### Agent 1.3.15 — drop-in Include inside a Match block is not coverage
 
 - **Match-scoped Include fix** (production-verified): `Include` is legal

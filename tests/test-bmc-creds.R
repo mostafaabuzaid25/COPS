@@ -291,4 +291,58 @@ tv <- cops_bmc_creds_test_vnc(ADMIN, "ghost-vnc")
 expect(identical(tv$data$status, "unavailable"),
        "asset without a verified endpoint tests as unavailable")
 
+# --- store_agent_status: honest-negative provisioning lane -------------------
+# A node whose in-band provisioning fails records the reason so the panel
+# can tell actionable failures from not-yet-attempted nodes.
+st1 <- list(state = "failed", reason = "no_inband_device",
+            attempted_at = "2026-12-06T01:30:00Z")
+expect(isTRUE(cops_bmc_creds_store_agent_status("node342", st1)),
+       "store_agent_status writes a failed record")
+lst <- cops_bmc_creds_list(ADMIN)$data$provision_status
+hit <- Filter(function(s) identical(s$host, "node342"), lst)
+expect(length(hit) == 1L && identical(hit[[1]]$reason, "no_inband_device"),
+       "list surfaces the failure with its reason code")
+expect(!any(vapply(hit, function(s) "password" %in% names(s), logical(1))),
+       "status records never carry secret material")
+# Dedup: identical re-report is a no-op write (heartbeats re-send every beat).
+bytes_before <- paste(readLines(creds_path, warn = FALSE), collapse = "\n")
+expect(isTRUE(cops_bmc_creds_store_agent_status("node342", st1)))
+expect(identical(bytes_before,
+                 paste(readLines(creds_path, warn = FALSE), collapse = "\n")),
+       "identical status re-report does not rewrite the store")
+# Validation: bad host/state/reason refused.
+expect(!isTRUE(cops_bmc_creds_store_agent_status("", st1)),
+       "hostless status refused")
+expect(!isTRUE(cops_bmc_creds_store_agent_status("node342",
+  list(state = "exploded", reason = "x"))), "unknown state refused")
+expect(!isTRUE(cops_bmc_creds_store_agent_status("node342",
+  list(state = "failed", reason = "BAD REASON!"))),
+  "non-conforming reason refused")
+# Secret keys in a status report are allowlist-dropped, never stored.
+expect(isTRUE(cops_bmc_creds_store_agent_status("node342",
+  list(state = "failed", reason = "commit_failed", password = "x"))),
+  "status write succeeds despite a stray secret key")
+raw_store <- jsonlite::fromJSON(creds_path, simplifyVector = FALSE)
+rec342 <- raw_store$node_provision$node342
+expect(!is.null(rec342) && identical(rec342$reason, "commit_failed") &&
+       is.null(rec342$password),
+       "stray secret keys never reach the stored record")
+lst2 <- cops_bmc_creds_list(ADMIN)$data$provision_status
+hit2 <- Filter(function(s) identical(s$host, "node342"), lst2)
+expect(length(hit2) == 1L && identical(hit2[[1]]$reason, "commit_failed"),
+       "the reason update lands")
+# Provisioned state records too.
+expect(isTRUE(cops_bmc_creds_store_agent_status("node343",
+  list(state = "provisioned", provisioned_at = "2026-12-06T01:31:00Z"))),
+  "provisioned status accepted")
+# A landed credential supersedes the recorded failure.
+expect(isTRUE(cops_bmc_creds_store_agent("node342",
+  list(username = "cops", password = "gen-secret-healed",
+       slot = 2L, channel = 1L,
+       provisioned_at = "2026-12-06T01:35:00Z"))))
+lst3 <- cops_bmc_creds_list(ADMIN)$data$provision_status
+expect(!any(vapply(lst3, function(s) identical(s$host, "node342"),
+                   logical(1))),
+       "stored credential clears the stale failure status")
+
 cat("BMC credential service tests: OK\n")
