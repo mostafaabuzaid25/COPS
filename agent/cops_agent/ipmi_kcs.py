@@ -217,21 +217,35 @@ def set_user_name(k, uid, name):
              bytes([uid]) + nb.ljust(16, b"\x00"), "set user name")
 
 
-def set_user_password(k, uid, password, size=16):
-    """16-byte (IPMI 1.5) password field — the form ipmitool emits with
-    the explicit ``16`` selector; the only form some firmwares accept."""
-    pb = password.encode("ascii")[:size]
-    _want_cc(k, NETFN_APP, CMD_SET_USER_PASSWORD,
-             bytes([uid | PWD_OP_SET]) + pb.ljust(size, b"\x00"),
-             "set user password")
+def set_user_password(k, uid, password):
+    """Commit the password; returns the field size that landed (16 or
+    20).  The 16-byte (IPMI 1.5) form is tried first — the only form
+    some firmwares accept; on cc=0xcc the 20-byte (IPMI 2.0) field is
+    retried, since other firmwares reject the shorter field as an
+    invalid data field (fleet-verified: cradle* AMI BMCs)."""
+    for size in (16, 20):
+        pb = password.encode("ascii")[:size]
+        rsp = k.command(NETFN_APP, CMD_SET_USER_PASSWORD,
+                        bytes([uid | PWD_OP_SET])
+                        + pb.ljust(size, b"\x00"))
+        if rsp and rsp[0] == 0x00:
+            return size
+        if not rsp or rsp[0] != 0xCC:
+            # A failure other than "invalid data field" is not a
+            # field-size problem — report it directly.
+            cc = rsp[0] if rsp else 0xFF
+            raise KcsError("set user password: cc=0x%02x" % cc)
+    raise KcsError("set user password: cc=0xcc (16B and 20B forms "
+                   "rejected)")
 
 
-def test_user_password(k, uid, password):
+def test_user_password(k, uid, password, size=16):
     """True when the BMC confirms the password (test op cc semantics:
-    0x00 correct, 0x80 wrong)."""
-    pb = password.encode("ascii")[:16]
+    0x00 correct, 0x80 wrong).  ``size`` matches the committed field
+    length."""
+    pb = password.encode("ascii")[:size]
     rsp = k.command(NETFN_APP, CMD_SET_USER_PASSWORD,
-                    bytes([uid | PWD_OP_TEST]) + pb.ljust(16, b"\x00"))
+                    bytes([uid | PWD_OP_TEST]) + pb.ljust(size, b"\x00"))
     return bool(rsp) and rsp[0] == 0x00
 
 

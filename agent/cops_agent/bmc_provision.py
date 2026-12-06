@@ -383,7 +383,7 @@ def _commit_kcs(slot, password):
             # present" (empty name) rejects Set User Password cc=0xcc
             # until it holds a name (fleet-verified on cradle3215t).
             ipmi_kcs.set_user_name(k, slot, ACCOUNT_NAME)
-            ipmi_kcs.set_user_password(k, slot, password)
+            pw_size = ipmi_kcs.set_user_password(k, slot, password)
             ipmi_kcs.set_user_access(k, ch, slot)
             ipmi_kcs.sol_payload_enable(k, ch, slot)  # best-effort
             ipmi_kcs.user_enable(k, ch, slot)
@@ -396,7 +396,8 @@ def _commit_kcs(slot, password):
             if access.get("priv") != ipmi_kcs.PRIV_ADMIN:
                 return False, "kcs verify: priv %s" % (
                     _KCS_PRIV_NAMES.get(access.get("priv"), "?"))
-            if not ipmi_kcs.test_user_password(k, slot, password):
+            if not ipmi_kcs.test_user_password(k, slot, password,
+                                               pw_size):
                 return False, "kcs verify: password test rejected"
             return True, ""
     except ipmi_kcs.KcsError as e:

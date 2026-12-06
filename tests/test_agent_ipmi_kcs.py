@@ -225,6 +225,45 @@ class KcsTransportTest(unittest.TestCase):
         self.assertEqual(len(data), 17)  # uid|op + 16-byte field
         self.assertEqual(data[1:], b"0123456789abcdef")
 
+    def test_set_password_falls_back_to_20byte_on_cc_cc(self):
+        """cradle* AMI BMCs reject the 16-byte field as invalid — the
+        second form must be the 20-byte field (fleet-verified)."""
+        class F16Bmc(FakeBmc):
+            def handle(self, netfn, cmd, data):
+                if cmd == ipmi_kcs.CMD_SET_USER_PASSWORD and \
+                        (data[0] & 0xC0) == ipmi_kcs.PWD_OP_SET and \
+                        len(data) == 17:
+                    return bytes([0xCC])
+                return super(F16Bmc, self).handle(netfn, cmd, data)
+        bmc = F16Bmc()
+        bmc.users[2] = {"name": "", "priv": 0x0F, "ipmi": False,
+                        "link": False, "callin": False, "enabled": False,
+                        "password": b""}
+        with _KcsFixture(bmc) as fx:
+            with ipmi_kcs.Kcs() as k:
+                size = ipmi_kcs.set_user_password(k, 2, "0123456789abcdef")
+        self.assertEqual(size, 20)
+        reqs = [s for s in fx.sent if s[1] ==
+                ipmi_kcs.CMD_SET_USER_PASSWORD]
+        self.assertEqual([len(r[2]) for r in reqs], [17, 21])
+        self.assertEqual(bmc.users[2]["password"], b"0123456789abcdef")
+
+    def test_set_password_non_cc_failure_surfaces(self):
+        class RejBmc(FakeBmc):
+            def handle(self, netfn, cmd, data):
+                if cmd == ipmi_kcs.CMD_SET_USER_PASSWORD:
+                    return bytes([0xC3])  # destination unavailable
+                return super(RejBmc, self).handle(netfn, cmd, data)
+        bmc = RejBmc()
+        bmc.users[2] = {"name": "", "priv": 0x0F, "ipmi": False,
+                        "link": False, "callin": False, "enabled": False,
+                        "password": b""}
+        with _KcsFixture(bmc):
+            with ipmi_kcs.Kcs() as k:
+                with self.assertRaises(ipmi_kcs.KcsError) as ctx:
+                    ipmi_kcs.set_user_password(k, 2, "pw")
+        self.assertIn("cc=0xc3", str(ctx.exception))
+
     def test_setaccess_and_enable_byte_layouts(self):
         bmc = FakeBmc()
         bmc.users[3] = {"name": "", "priv": 0x0F, "ipmi": False,
