@@ -3996,3 +3996,22 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
     (re-enabled immediately, verified 0x42).  Tests now stub
     _kcs_users/_commit_kcs in setUp — no test can open real /dev/ipmi0.
 - Rollout 1.3.31 group job-agent-update-all-d0da2d7017.
+
+## 2026-12-06T21:2xZ — agent 1.3.31 rollout: every tool-failure class healed
+
+- Fleet 269/270 on 1.3.31 (compt254 straggler — "updater name does
+  not resolve", name-resolution fault not a rollout failure).
+- PROVISIONED at rollout (slot 3, channel 1, creds pending heartbeat
+  drain): cradle3215t/3216t/3217t (former ipmi_config_missing — KCS
+  lane), sdle3102t/3103t + hpc-ww1 (former persistent commit_failed —
+  KCS fallback around the ipmitool-specific write wall).
+- rds refined verdict: NOT a full write wall — name/access/enable all
+  land in-band on rdsbes1901; only Set User Password is refused with
+  cc=0xC8 (INSUFFICIENT PRIVILEGE, not 0xcc) — firmware gates secret
+  writes to session-authenticated channels.  LAN-side root-password
+  onboarding remains the fix (deferred).  Probe residue cleaned: uid4
+  disabled + name cleared (0x82 verify).
+- Dev-host BMC safety: setUp stubs in test_agent_bmc_provision now
+  guarantee no test opens real /dev/ipmi0 (this host HAS a live BMC
+  — an unpatched fallback path issued real writes: uid3 got disabled,
+  immediately re-enabled and verified).
