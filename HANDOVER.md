@@ -3676,3 +3676,27 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   exporter-facing).
 - `RULE.md` live pointers fully repointed (docs/prompts, skills,
   README/CONTRIBUTING); remaining mentions are historical attribution.
+
+## 2026-12-06 (deploy) — audit commit 91b218e7 deployed to CT100
+
+- Committed `91b218e7` (31 files: 7 bug fixes, drain-lane warning,
+  2 systemic regression tests, 6 audit reports, docs repoints) and
+  pushed to `origin/main` (`7397e529..91b218e7`).
+- Deployed to prod container (CT100 `cops-core`) via the tar-stream
+  convention: backup at
+  `/var/backups/cops-docpub/cops-audit-91b218e7-20261206T061057Z`
+  (31 files), all md5s verified post-sync, then
+  `systemctl restart cops-app cops-api cops-refresh`.
+- **Post-deploy smoke (bounded, read-only) — all PASS:**
+  units active (app PID 398765 @ 06:11:06Z); app `200` on
+  `http://192.168.196.100:3838/`; agent-edge `/api/v1/health` `200`
+  (`edge:true`) on `:3836`; full API `401`-auth-gated on `127.0.0.1:8000`;
+  `bin/cops-collect sel-export compt303` returns real SEL CSV
+  (BUG-006 route live); app journal clean of `could not find function`
+  / errors (only pre-existing cosmetic `loadcmp` locale warnings);
+  new `credential lane skipped` warning present but quiet (correct —
+  only fires on an actual lane skip).
+- **Known pre-existing:** `cops-hpc-ops-backup.service` failed at
+  02:33Z (timer-triggered, ~3.5h before this deploy — unrelated).
+- Authenticated browser smoke of the deployed URL: NOT RUN (no
+  authorized session in this session; fixture E2E 278/278 covers UI).
