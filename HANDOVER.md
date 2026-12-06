@@ -3524,6 +3524,41 @@ silent fallback. If the path is blocked, the agent fails honestly.**
   node's next install/update/restart) — nodes still on ≤1.3.15 report no
   status until then.
 
+### Agent 1.3.17–1.3.19 — provision_error detail, read-only /run fallback, commit stderr — 2026-12-06 (deployed CT100, verified end-to-end on compt360)
+
+- **Operator-authorized single-node proof** (compt360 only; rollout
+  pause latch lifted momentarily per dispatch and re-armed immediately —
+  fleet-wide rollout still requires separate authorization):
+  - 1.3.17: `provision_error` failure records carry a sanitized
+    exception signature (`detail`, printable ASCII, byte-safe both
+    agent-side and mgmt-side — `useBytes` gsub, capped).  First live
+    result: `OSError: [Errno 30] Read-only file system:
+    '/run/cops-bmcconf-*'` — compt360's /run is read-only.
+  - 1.3.18: commit-file staging falls back from /run to the system
+    temp on OSError (0600 root-only either way; the password already
+    persists in the root-only state file, so nothing new is exposed).
+    Result: failure advanced to clean-gate `commit_failed` — staging
+    fixed, commit itself then refused.
+  - 1.3.19: `_commit` returns the failing verify key or the flattened
+    ipmi-config stderr tail + rc as the failure detail (password
+    scrubbed defensively).  On re-provision the commit landed cleanly:
+    slot 3, privilege echo Administrator.
+- **END-TO-END VERIFIED ON REAL HARDWARE** (2026-12-06T02:10Z):
+  `node_credentials.compt360` holds the first agent-provisioned BMC
+  account fleet-wide (`source: agent_provisioned`, slot 3, account_id
+  e5ee87a45954, `superseded_profile: Current-Drac`), and the OOB lane
+  authenticated with it — `cops_bmc_creds_test('operator-console',
+  'compt360')` → `status: reachable`, `profile: agent_provisioned`,
+  `detail: chassis power status succeeded` against 192.168.178.20.
+- **Drain-error observability**: `cops_identity_refresh` heartbeat-drain
+  failures now log via `cops_swallow_log` (were silently swallowed —
+  production-verified invisible stall).  Note: drain merges lag
+  minutes behind beat arrival in cops-refresh's long cycle; manual
+  flush path is `bin/cops-collect identity-refresh` (idempotent).
+- **Releases**: 1.3.17/1.3.18/1.3.19 all registered in the production
+  channel; wheels published to the edge index; repo IN SYNC (prod-owned
+  RULE.md excepted by design).
+
 ### Production deployment — 2026-12-05, installer PIP_CERT + pip-wheel staging (compt360)
 
 - User-authorized deploy into CT 100 (`cops-core` on cops-mgm1) of:
