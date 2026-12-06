@@ -111,11 +111,16 @@ source access; retired management CIDR/interface application switches must not
 be added back. Current selector behavior is in `netselect.py` and the installer.
 
 On an idempotent re-run, a locally active service is not by itself proof of
-management enrollment. The installer probes the edge's mTLS certificate-to-agent
-ID binding. A confirmed stale-identity response permits local identity
-replacement; an inconclusive response preserves credentials and exits
-unsuccessfully rather than claiming the node is enrolled. This check confirms
-the certificate/agent ID binding, not the asset's inventory-name mapping.
+management enrollment. The installer first compares the installed
+`/etc/cops-agent/ca.crt` fingerprint against the edge's public agent CA
+(served unauthenticated over the plaintext bootstrap lane): a mismatch means
+every local credential chains to a retired CA key, so the identity is reset
+for re-enrollment. With a matching CA it then probes the edge's mTLS
+certificate-to-agent ID binding. A confirmed stale-identity response permits
+local identity replacement; an inconclusive response preserves credentials
+and exits unsuccessfully rather than claiming the node is enrolled. This
+check confirms the certificate/agent ID binding, not the asset's
+inventory-name mapping.
 
 Normal collection never installs, upgrades or restarts agents. Initial install
 and migration are manual operator work; exact-version upgrades use the

@@ -31,8 +31,14 @@ set -u
 log() { printf '[cops-install] %s\\n' "$*"; }
 systemctl() { return 0; }
 curl() {
-    printf '%s\\n%s' "${PROBE_BODY:-}" "${PROBE_STATUS:-000}"
-    return "${PROBE_CURL_RC:-0}"
+    case "$*" in
+        *api/v1/agents/ca*)
+            printf '%s\\n' "${PROBE_CA_PEM:-}"
+            return "${PROBE_CA_RC:-0}" ;;
+        *)
+            printf '%s\\n%s' "${PROBE_BODY:-}" "${PROBE_STATUS:-000}"
+            return "${PROBE_CURL_RC:-0}" ;;
+    esac
 }
 UPGRADE=0
 _creds_ok=1
@@ -62,6 +68,7 @@ reset_node_state() {
 run_case() {
     local name="$1" body="$2" status="$3" curl_rc="${4:-0}" rc
     if PROBE_BODY="$body" PROBE_STATUS="$status" PROBE_CURL_RC="$curl_rc" \
+        PROBE_CA_PEM="${PROBE_CA_PEM:-}" PROBE_CA_RC="${PROBE_CA_RC:-0}" \
         bash "$SNIPPET" > "$TMP/$name.log" 2>&1; then
         rc=0
     else
@@ -141,6 +148,41 @@ check "stale certificate and key are removed together" \
     test ! -e "$TMP/etc-cops-agent/agent.crt"
 check "stale identity is identified in the log" \
     grep -q "enrollment stale" "$TMP/stale.log"
+
+# Real CA material for the trust-anchor precheck — fingerprints differ
+# only when the certs do.
+openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout "$TMP/edge-ca.key" -out "$TMP/edge-ca.crt" \
+    -days 1 -subj "/CN=edge-ca" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout "$TMP/local-ca.key" -out "$TMP/local-ca.crt" \
+    -days 1 -subj "/CN=local-ca" 2>/dev/null
+
+reset_node_state
+cp "$TMP/local-ca.crt" "$TMP/etc-cops-agent/ca.crt"
+PROBE_CA_PEM="$(cat "$TMP/edge-ca.crt")" run_case stale_ca '' 000
+check "stale CA resets the enrolled identity" \
+    test ! -e "$TMP/var-cops-agent/agent_id"
+check "stale CA removes the dead trust anchor" \
+    test ! -e "$TMP/etc-cops-agent/ca.crt"
+check "stale CA reset is identified in the log" \
+    grep -q "does not match the edge" "$TMP/stale_ca.log"
+
+reset_node_state
+cp "$TMP/edge-ca.crt" "$TMP/etc-cops-agent/ca.crt"
+PROBE_CA_PEM="$(cat "$TMP/edge-ca.crt")" run_case ca_match \
+    '{"message":"reported certificate_fingerprint does not match the TLS peer"}' 403
+check "matching CA defers to the mTLS probe verdict" \
+    test "$(cat "$TMP/ca_match.rc")" = 0
+check "matching CA preserves the enrolled identity" \
+    test -s "$TMP/var-cops-agent/agent_id"
+
+reset_node_state
+cp "$TMP/local-ca.crt" "$TMP/etc-cops-agent/ca.crt"
+PROBE_CA_RC=7 run_case ca_fetch_fail \
+    '{"message":"peer certificate is not enrolled"}' 403
+check "unreachable CA endpoint falls back to the probe verdict" \
+    test ! -e "$TMP/var-cops-agent/agent_id"
 
 printf 'installer enrollment probe tests: %s passed, %s failed\n' "$pass" "$fail"
 test "$fail" -eq 0

@@ -581,6 +581,41 @@ _ENROLLMENT_PROBE_RESULT="not_checked"
 if [ "$UPGRADE" != 1 ] && [ "$_creds_ok" = 1 ] \
         && [ -s /var/lib/cops-agent/agent_id ] \
         && [ -s /etc/cops-agent/ca.crt ]; then
+    # Stale trust-anchor precheck: the edge serves its public agent CA
+    # unauthenticated over the plaintext bootstrap lane.  A node whose
+    # installed ca.crt no longer matches holds credentials chained to a
+    # retired CA key — the mTLS probe below can then never complete the
+    # handshake and would report "inconclusive" forever (seen live: leaf
+    # signed by a pre-rotation CA key; every heartbeat dies at the TLS
+    # layer before the peer check).  A live fingerprint mismatch is
+    # conclusive: reset the identity so re-enrollment reissues everything
+    # under the current CA.  A failed fetch proves nothing — the probe
+    # below still runs and keeps its conservative verdicts.
+    _PSRV_HOSTPORT="${SERVER#*://}"
+    _EDGE_CA_FP=""
+    if _CA_RAW="$(curl -fsS --max-time 10 "${CURL_NET[@]}" \
+        "http://${_PSRV_HOSTPORT}/api/v1/agents/ca" 2>/dev/null)"; then
+        _EDGE_CA_FP="$(printf '%s' "$_CA_RAW" | openssl x509 -noout \
+            -fingerprint -sha256 2>/dev/null | cut -d= -f2 \
+            | tr -d '[:space:]:' | tr 'A-F' 'a-f')"
+    fi
+    _LOCAL_CA_FP="$(openssl x509 -in /etc/cops-agent/ca.crt -noout \
+        -fingerprint -sha256 2>/dev/null | cut -d= -f2 \
+        | tr -d '[:space:]:' | tr 'A-F' 'a-f')"
+    if [ -n "$_EDGE_CA_FP" ] && [ -n "$_LOCAL_CA_FP" ] \
+            && [ "$_EDGE_CA_FP" != "$_LOCAL_CA_FP" ]; then
+        _ENROLLMENT_PROBE_RESULT="stale"
+        log "enrollment stale — installed CA does not match the edge's" \
+            "agent CA; resetting local identity for re-enrollment"
+        rm -f /var/lib/cops-agent/agent_id \
+            /etc/cops-agent/agent.crt /etc/cops-agent/agent.key \
+            /etc/cops-agent/ca.crt /etc/cops-agent/repo.key
+        _creds_ok=0
+    fi
+fi
+if [ "$UPGRADE" != 1 ] && [ "$_creds_ok" = 1 ] \
+        && [ -s /var/lib/cops-agent/agent_id ] \
+        && [ -s /etc/cops-agent/ca.crt ]; then
     _PAID="$(tr -cd 'A-Za-z0-9._-' < /var/lib/cops-agent/agent_id)"
     _PSRV="https://${SERVER#*://}"
     _PV_CURL_RC=0
