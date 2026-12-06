@@ -53,7 +53,15 @@ class BmcProvisionTest(unittest.TestCase):
                                  return_value=True)
         self.p_run = patch.object(bmc_provision, "run",
                                 side_effect=self._fake_run)
+        # The KCS lane is a real-device boundary: default both entry
+        # points to inert stubs so no unpatched provision() ever opens
+        # /dev/ipmi0 from a test.  KCS-lane tests re-patch explicitly.
+        self.p_kcsu = patch.object(bmc_provision, "_kcs_users",
+                                 return_value=(None, "kcs unpatched"))
+        self.p_kcsc = patch.object(bmc_provision, "_commit_kcs",
+                                 return_value=(False, "kcs unpatched"))
         self.p_glob.start(); self.p_have.start(); self.p_run.start()
+        self.p_kcsu.start(); self.p_kcsc.start()
         self.addCleanup(patch.stopall)
 
     # Scriptable ipmi-config double: --checkout emits `self.checkout`
@@ -776,9 +784,11 @@ class BmcProvisionTest(unittest.TestCase):
         self.assertEqual(rec["reason"], "commit_failed")
         self.assertIn("cc=0xcc", rec["detail"])
 
-    def test_kcs_lane_only_runs_when_tools_absent(self):
-        # ipmitool present → the KCS lane must stay off (coverage, not
-        # retries — a BMC-side rejection is transport-independent).
+    def test_kcs_fallback_heals_userspace_commit_failure(self):
+        # ipmi-config commits fail -> KCS is the commit fallback: a
+        # tool-level write rejection is not proof the BMC refuses
+        # (fleet-verified on sdle3102t: ipmitool set-password fails
+        # where raw KCS lands).
         self.checkout = {}
         real = self._fake_run
         def run_fail(argv, timeout=0, **kw):
@@ -786,9 +796,34 @@ class BmcProvisionTest(unittest.TestCase):
                 return 2, "", "rejected"
             return real(argv, timeout, **kw)
         bmc_provision.run.side_effect = run_fail
-        with patch.object(bmc_provision, "_kcs_users") as ku:
+        users = {s: {"name": "", "ipmi": False, "priv": "NO ACCESS",
+                     "callin": False} for s in bmc_provision.USER_SLOTS}
+        # slot already chosen by the ipmi-config table -> no KCS
+        # re-enumerate needed; the raw lane only carries the write.
+        with patch.object(bmc_provision, "_commit_kcs",
+                          return_value=(True, "")) as kc:
+            rec = bmc_provision.provision(self.cfg)
+        kc.assert_called_once()
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["username"], "cops")
+        self.assertEqual(rec["slot"], 2)
+
+    def test_kcs_fallback_failure_reports_both_lanes(self):
+        self.checkout = {}
+        real = self._fake_run
+        def run_fail(argv, timeout=0, **kw):
+            if "--commit" in argv:
+                return 2, "", "rejected"
+            return real(argv, timeout, **kw)
+        bmc_provision.run.side_effect = run_fail
+        users = {s: {"name": "", "ipmi": False, "priv": "NO ACCESS",
+                     "callin": False} for s in bmc_provision.USER_SLOTS}
+        with patch.object(bmc_provision, "_commit_kcs",
+                          return_value=(False, "kcs: cc=0xcc")):
             self.assertIsNone(bmc_provision.provision(self.cfg))
-        ku.assert_not_called()
+        rec = self._failure_record()
+        self.assertEqual(rec["reason"], "commit_failed")
+        self.assertIn("kcs", rec["detail"])
 
 
 if __name__ == "__main__":

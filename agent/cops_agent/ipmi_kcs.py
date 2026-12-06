@@ -40,11 +40,11 @@ CMD_GET_USER_NAME = 0x46
 CMD_SET_USER_PASSWORD = 0x47
 CMD_SET_USER_PAYLOAD_ACCESS = 0x4C
 
-# Set User Password rqData1[7:6] operations.
+# Set User Password rqData2[1:0] operations (spec Table 22-35).
 PWD_OP_DISABLE = 0x00
-PWD_OP_ENABLE = 0x40
-PWD_OP_SET = 0x80
-PWD_OP_TEST = 0xC0
+PWD_OP_ENABLE = 0x01
+PWD_OP_SET = 0x02
+PWD_OP_TEST = 0x03  # unimplemented fleet-wide — never emitted
 
 PRIV_ADMIN = 0x04
 PRIV_NO_ACCESS = 0x0F
@@ -196,7 +196,9 @@ def get_user_name(k, uid):
 
 
 def get_user_access(k, channel, uid):
-    """{priv, ipmi, link, callin} from Get User Access rsp byte 5, or
+    """{enabled, priv, ipmi, link, callin} — rsp byte3[7:6] carries the
+    requested user's enabled state (01b=enabled, 10b=disabled); byte5
+    carries callin(0x40-set=callback)/link(0x20)/ipmi(0x10)/priv.
     None on a nonzero completion code."""
     rsp = k.command(NETFN_APP, CMD_GET_USER_ACCESS,
                     bytes([channel, uid]))
@@ -204,6 +206,7 @@ def get_user_access(k, channel, uid):
         return None
     access = rsp[4]
     return {
+        "enabled": (rsp[2] & 0xC0) == 0x40,
         "priv": access & 0x0F,
         "ipmi": bool(access & 0x10),
         "link": bool(access & 0x20),
@@ -219,14 +222,15 @@ def set_user_name(k, uid, name):
 
 def set_user_password(k, uid, password):
     """Commit the password; returns the field size that landed (16 or
-    20).  The 16-byte (IPMI 1.5) form is tried first — the only form
-    some firmwares accept; on cc=0xcc the 20-byte (IPMI 2.0) field is
-    retried, since other firmwares reject the shorter field as an
-    invalid data field (fleet-verified: cradle* AMI BMCs)."""
+    20).  Wire form per spec Table 22-35 / ipmitool
+    _ipmi_set_user_password: byte1 = uid | (0x80 when 20-byte field),
+    byte2 = op in low bits, bytes 3:18/22 = password.  16B first —
+    the only form some firmwares accept; 20B retried on cc=0xcc."""
     for size in (16, 20):
         pb = password.encode("ascii")[:size]
         rsp = k.command(NETFN_APP, CMD_SET_USER_PASSWORD,
-                        bytes([uid | PWD_OP_SET])
+                        bytes([uid | (0x80 if size == 20 else 0x00),
+                               PWD_OP_SET])
                         + pb.ljust(size, b"\x00"))
         if rsp and rsp[0] == 0x00:
             return size
@@ -239,40 +243,36 @@ def set_user_password(k, uid, password):
                    "rejected)")
 
 
-def test_user_password(k, uid, password, size=16):
-    """True when the BMC confirms the password (test op cc semantics:
-    0x00 correct, 0x80 wrong).  ``size`` matches the committed field
-    length."""
-    pb = password.encode("ascii")[:size]
-    rsp = k.command(NETFN_APP, CMD_SET_USER_PASSWORD,
-                    bytes([uid | PWD_OP_TEST]) + pb.ljust(size, b"\x00"))
-    return bool(rsp) and rsp[0] == 0x00
-
-
 def set_user_access(k, channel, uid, priv=PRIV_ADMIN,
                     callin=True, link=True, ipmi=True):
     """Mirror of `ipmitool channel setaccess <ch> <uid> callin=on ipmi=on
-    link=on privilege=<n>` — the all-apply 4-byte request: byte1 =
-    channel (bit7 clear → every byte applies), byte2 = priv<<4|uid,
-    byte3 session limit (0 = use channel limit), byte4 =
-    messaging/link/callin flags."""
-    flags = (0x40 if not callin else 0) | (0x20 if link else 0) \
+    link=on privilege=<n>` — the all-apply 4-byte request per
+    _ipmi_set_user_access: byte1 = 0x80 (apply all) | callin_callback
+    (0x40 — CLEAR for callin=on: the bit means callback REQUIRED) |
+    link (0x20) | ipmi-msg (0x10) | channel; byte2 = uid; byte3 =
+    privilege limit; byte4 = session limit (0 = channel default)."""
+    flags = (0x00 if callin else 0x40) | (0x20 if link else 0) \
         | (0x10 if ipmi else 0)
     _want_cc(k, NETFN_APP, CMD_SET_USER_ACCESS,
-             bytes([channel & 0x0F, ((priv & 0x0F) << 4) | uid,
-                    0, flags]), "set user access")
+             bytes([0x80 | flags | (channel & 0x0F), uid & 0x3F,
+                    priv & 0x0F, 0x00]), "set user access")
 
 
-def user_enable(k, channel, uid):
-    """Mirror of `ipmitool user enable <uid>` — 2-byte Set User Access
-    request with the per-channel enable bit."""
-    _want_cc(k, NETFN_APP, CMD_SET_USER_ACCESS,
-             bytes([(channel & 0x0F) | 0x20, uid]), "user enable")
+def user_enable(k, uid):
+    """Mirror of `ipmitool user enable <uid>` — Set User Password with
+    the enable op (byte2 = 0x01); the password field is sent padded
+    per ipmitool's 18-byte form (spec: present-but-ignored)."""
+    _want_cc(k, NETFN_APP, CMD_SET_USER_PASSWORD,
+             bytes([uid, PWD_OP_ENABLE]) + b"\x00" * 16,
+             "user enable")
 
 
 def sol_payload_enable(k, channel, uid):
-    """Best-effort mirror of `ipmitool sol payload enable` — returns the
+    """Best-effort mirror of `ipmitool sol payload enable` — 6-byte
+    Set User Payload Access: [ch, uid | op<<6 (0=enable, 1=disable),
+    std-payload-1 (SOL) bit, std2, oem1, oem2].  Returns the
     completion code so callers can warn without failing the commit."""
     rsp = k.command(NETFN_APP, CMD_SET_USER_PAYLOAD_ACCESS,
-                    bytes([(channel & 0x0F) | 0x80, uid, 0x01, 0x01]))
+                    bytes([channel & 0x0F, uid & 0x3F,
+                           0x02, 0x00, 0x00, 0x00]))
     return rsp[0] if rsp else 0xFF

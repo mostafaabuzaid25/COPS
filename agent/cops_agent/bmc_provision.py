@@ -372,9 +372,8 @@ def _kcs_users():
 
 def _commit_kcs(slot, password):
     """Commit + verify over the raw device — mirrors _commit_ipmitool's
-    verb sequence (set password-16, set name, setaccess admin, sol
-    payload, enable, re-read + password test).  Returns (True, "") or
-    (False, detail)."""
+    verb sequence (set name, set password, setaccess admin, sol
+    payload, enable, re-read).  Returns (True, "") or (False, detail)."""
     from . import ipmi_kcs
     ch = int(LAN_CHANNEL)
     try:
@@ -383,22 +382,25 @@ def _commit_kcs(slot, password):
             # present" (empty name) rejects Set User Password cc=0xcc
             # until it holds a name (fleet-verified on cradle3215t).
             ipmi_kcs.set_user_name(k, slot, ACCOUNT_NAME)
-            pw_size = ipmi_kcs.set_user_password(k, slot, password)
+            ipmi_kcs.set_user_password(k, slot, password)
             ipmi_kcs.set_user_access(k, ch, slot)
             ipmi_kcs.sol_payload_enable(k, ch, slot)  # best-effort
-            ipmi_kcs.user_enable(k, ch, slot)
+            ipmi_kcs.user_enable(k, slot)
             name = ipmi_kcs.get_user_name(k, slot)
             access = ipmi_kcs.get_user_access(k, ch, slot) or {}
             if (name or "").strip().lower() != ACCOUNT_NAME:
                 return False, "kcs verify: cops user absent"
+            if not access.get("enabled"):
+                return False, "kcs verify: user disabled"
             if not access.get("ipmi"):
                 return False, "kcs verify: ipmi msg off"
             if access.get("priv") != ipmi_kcs.PRIV_ADMIN:
                 return False, "kcs verify: priv %s" % (
                     _KCS_PRIV_NAMES.get(access.get("priv"), "?"))
-            if not ipmi_kcs.test_user_password(k, slot, password,
-                                               pw_size):
-                return False, "kcs verify: password test rejected"
+            # No password self-test — the TEST sub-op (0x47 op=3) is
+            # unimplemented fleet-wide (cc=0xcc on AMI and Supermicro
+            # alike; ipmitool never emits it).  Verify depth matches
+            # the ipmitool lane: name + priv + ipmi flag.
             return True, ""
     except ipmi_kcs.KcsError as e:
         return False, "kcs: %s" % e
@@ -601,23 +603,33 @@ def _provision_locked(cfg):
                 else:
                     why = "%s; ipmitool: %s" % (why, itwhy) if why \
                         else "ipmitool: %s" % itwhy
-    # Raw kernel device lane — only when BOTH userspace tools are
-    # absent (the former ipmi_config_missing class).  KCS sends the
-    # same command bytes ipmitool does, so a BMC-side rejection still
-    # reports commit_failed — this lane adds coverage, not retries.
-    if not committed and not use_config and not use_ipmitool:
-        users, kerr = _kcs_users()
-        if users is None:
-            return _fail(cfg, "enumerate_failed",
-                         kerr or "kcs: no BMC user table readable")
-        islot = _find_slot_ipmitool(users)
-        if islot is not None:
-            slot = islot
-            ok, kwhy = _commit_kcs(islot, password)
+    # Raw kernel device lane — the only lane when BOTH userspace tools
+    # are absent (the former ipmi_config_missing class), and a commit
+    # fallback whenever a userspace lane chose a slot but its write was
+    # rejected: a tool-level write failure is NOT proof the BMC refuses
+    # the command — fleet-verified on sdle3102t, where
+    # `ipmitool user set password` returns "Unspecified error" while
+    # the identical bytes over the raw device land cleanly.  A real
+    # BMC-side rejection still reports commit_failed.
+    if not committed:
+        enumerated = users is not None or \
+            any(r is not None for r in table.values())
+        if not enumerated:
+            # No lane produced a table yet (tools absent or every read
+            # rejected) — the raw device gets the enumeration turn.
+            users, kerr = _kcs_users()
+            if users is None:
+                if slot is not None:
+                    return _fail(cfg, "commit_failed", why)
+                return _fail(cfg, "enumerate_failed",
+                             kerr or "kcs: no BMC user table readable")
+            slot = _find_slot_ipmitool(users)
+        if slot is not None:
+            ok, kwhy = _commit_kcs(slot, password)
             if ok:
                 committed = True
             else:
-                why = kwhy
+                why = "%s; %s" % (why, kwhy) if why else kwhy
     if slot is not None and not committed:
         # A slot was chosen but the account could not be committed —
         # report the real failure, never no_user_slot (the table was

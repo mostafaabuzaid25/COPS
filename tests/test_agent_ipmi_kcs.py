@@ -55,33 +55,46 @@ class FakeBmc(object):
                 access |= 0x20
             if not u.get("callin"):
                 access |= 0x40
-            return bytes([0x00, 16, 1, 1, access])
+            n_en = sum(1 for x in self.users.values()
+                       if x.get("enabled"))
+            # byte2: [7:6] requested-user enabled state (01b/10b),
+            # [5:0] count of enabled user IDs.
+            status = 0x40 if u.get("enabled") else 0x80
+            return bytes([0x00, 16, status | (n_en & 0x3F), 1, access])
         if cmd == ipmi_kcs.CMD_SET_USER_PASSWORD:
-            uid, op = data[0] & 0x3F, data[0] & 0xC0
+            # Spec Table 22-35: byte1 = uid | (0x80 = 20-byte field);
+            # byte2[1:0] = op (00 disable, 01 enable, 10 set, 11 test).
+            uid = data[0] & 0x3F
             u = self.users.get(uid)
-            if u is None:
+            if u is None or len(data) < 2:
                 return bytes([0xCC])
+            size = 20 if (data[0] & 0x80) else 16
+            op = data[1] & 0x03
             if op == ipmi_kcs.PWD_OP_SET:
-                u["password"] = bytes(data[1:]).rstrip(b"\x00")
+                if len(data) != size + 2:
+                    return bytes([0xCC])
+                u["password"] = bytes(data[2:]).rstrip(b"\x00")
                 return bytes([0x00])
-            if op == ipmi_kcs.PWD_OP_TEST:
-                want = bytes(data[1:]).rstrip(b"\x00")
-                return bytes([0x00 if want == u["password"] else 0x80])
             if op == ipmi_kcs.PWD_OP_ENABLE:
                 u["enabled"] = True
                 return bytes([0x00])
-            return bytes([0x00])
+            if op == ipmi_kcs.PWD_OP_DISABLE:
+                u["enabled"] = False
+                return bytes([0x00])
+            return bytes([0xCC])  # test op: unimplemented fleet-wide
         if cmd == ipmi_kcs.CMD_SET_USER_ACCESS:
+            # _ipmi_set_user_access layout: [0x80|flags|ch, uid, priv,
+            # session].  Missing the apply-all bit or wrong length is
+            # an invalid data field.
+            if len(data) != 4 or not (data[0] & 0x80):
+                return bytes([0xCC])
             u = self.users.get(data[1] & 0x3F)
             if u is None:
                 return bytes([0xCC])
-            if data[0] & 0x20:  # 2-byte enable form
-                u["enabled"] = True
-                return bytes([0x00])
-            u["priv"] = (data[1] >> 4) & 0x0F
-            u["ipmi"] = bool(data[3] & 0x10)
-            u["link"] = bool(data[3] & 0x20)
-            u["callin"] = not bool(data[3] & 0x40)
+            u["priv"] = data[2] & 0x0F
+            u["ipmi"] = bool(data[0] & 0x10)
+            u["link"] = bool(data[0] & 0x20)
+            u["callin"] = not bool(data[0] & 0x40)
             return bytes([0x00])
         if cmd == ipmi_kcs.CMD_SET_USER_PAYLOAD_ACCESS:
             return bytes([0x00])
@@ -221,9 +234,11 @@ class KcsTransportTest(unittest.TestCase):
                 ipmi_kcs.set_user_password(k, 2, "0123456789abcdef")
         _nf, cmd, data = fx.sent[-1]
         self.assertEqual(cmd, ipmi_kcs.CMD_SET_USER_PASSWORD)
-        self.assertEqual(data[0], 2 | ipmi_kcs.PWD_OP_SET)
-        self.assertEqual(len(data), 17)  # uid|op + 16-byte field
-        self.assertEqual(data[1:], b"0123456789abcdef")
+        # spec Table 22-35: [uid | size<<7, op, pw...]
+        self.assertEqual(data[0], 2)       # uid, 16-byte flag clear
+        self.assertEqual(data[1], ipmi_kcs.PWD_OP_SET)  # op in byte 2
+        self.assertEqual(len(data), 18)
+        self.assertEqual(data[2:], b"0123456789abcdef")
 
     def test_set_password_falls_back_to_20byte_on_cc_cc(self):
         """cradle* AMI BMCs reject the 16-byte field as invalid — the
@@ -231,8 +246,8 @@ class KcsTransportTest(unittest.TestCase):
         class F16Bmc(FakeBmc):
             def handle(self, netfn, cmd, data):
                 if cmd == ipmi_kcs.CMD_SET_USER_PASSWORD and \
-                        (data[0] & 0xC0) == ipmi_kcs.PWD_OP_SET and \
-                        len(data) == 17:
+                        (data[1] & 0x03) == ipmi_kcs.PWD_OP_SET and \
+                        len(data) == 18:
                     return bytes([0xCC])
                 return super(F16Bmc, self).handle(netfn, cmd, data)
         bmc = F16Bmc()
@@ -245,7 +260,9 @@ class KcsTransportTest(unittest.TestCase):
         self.assertEqual(size, 20)
         reqs = [s for s in fx.sent if s[1] ==
                 ipmi_kcs.CMD_SET_USER_PASSWORD]
-        self.assertEqual([len(r[2]) for r in reqs], [17, 21])
+        self.assertEqual([len(r[2]) for r in reqs], [18, 22])
+        self.assertEqual(reqs[1][2][0], 0x82)  # byte1 bit7 = 20B field
+        self.assertEqual(reqs[1][2][1], ipmi_kcs.PWD_OP_SET)
         self.assertEqual(bmc.users[2]["password"], b"0123456789abcdef")
 
     def test_set_password_non_cc_failure_surfaces(self):
@@ -272,28 +289,17 @@ class KcsTransportTest(unittest.TestCase):
         with _KcsFixture(bmc) as fx:
             with ipmi_kcs.Kcs() as k:
                 ipmi_kcs.set_user_access(k, 1, 3)
-                ipmi_kcs.user_enable(k, 1, 3)
+                ipmi_kcs.user_enable(k, 3)
         sa, ue = fx.sent[-2], fx.sent[-1]
         self.assertEqual(sa[1], ipmi_kcs.CMD_SET_USER_ACCESS)
-        # all-apply form: byte1 = channel (bit7 clear), priv<<4|uid,
-        # session=0, flags ipmi+link on, callin bit clear
-        self.assertEqual(list(sa[2]), [0x01, 0x43, 0x00, 0x30])
-        self.assertEqual(list(ue[2]), [0x01 | 0x20, 3])
+        # _ipmi_set_user_access: [0x80|ipmi0x10|link0x20|ch1, uid,
+        # priv, session=0] — callin bit (0x40) clear = callin allowed
+        self.assertEqual(list(sa[2]), [0xB1, 0x03, 0x04, 0x00])
+        self.assertEqual(ue[1], ipmi_kcs.CMD_SET_USER_PASSWORD)
+        self.assertEqual(list(ue[2][:2]), [0x03, ipmi_kcs.PWD_OP_ENABLE])
         self.assertTrue(bmc.users[3]["enabled"])
         self.assertEqual(bmc.users[3]["priv"], 0x04)
         self.assertTrue(bmc.users[3]["ipmi"])
-
-    def test_test_password_cc_semantics(self):
-        bmc = FakeBmc()
-        bmc.users[2] = {"name": "cops", "priv": 0x04, "ipmi": True,
-                        "link": True, "callin": True, "enabled": True,
-                        "password": b"goodpw"}
-        with _KcsFixture(bmc):
-            with ipmi_kcs.Kcs() as k:
-                self.assertTrue(
-                    ipmi_kcs.test_user_password(k, 2, "goodpw"))
-                self.assertFalse(
-                    ipmi_kcs.test_user_password(k, 2, "badpw"))
 
     def test_nonzero_cc_raises_kcs_error(self):
         bmc = FakeBmc()

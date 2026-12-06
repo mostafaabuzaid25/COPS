@@ -3959,3 +3959,26 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
 - Rollout: release-register + agent-update-all via payload FILES
   (/tmp/rel1327.json, /tmp/upd1327.json on CT100) — group
   job-agent-update-all-3b10dfb6bf.
+
+## 2026-12-06T21:xxZ — agent 1.3.28/1.3.29/1.3.30: KCS lane live-debugged on cradle
+
+- 1.3.28 (commit e223ba13): ioctl correctness pass — SEND_COMMAND is
+  _IOR not _IOWR (real number 0x8028690D; verified against ipmitool
+  headers on sdle3102t), req.addr must carry a
+  struct ipmi_system_interface_addr {addr_type=0x0c, channel=0x0f
+  (IPMI_BMC_CHANNEL), lun=0} — NULL addr and channels 0/1 EINVAL.
+  Live-verified full send+receive on cradle3215t: msgid echo, recv_type=1,
+  Get Device ID + 15-slot user enumeration exact (slot2=root/ADMIN,
+  slots 3-16 empty NO-ACCESS stubs).
+- 1.3.29 (commit 2b00ffbc): commit order fix — cradle ran the lane,
+  picked slot 3, but set-password rejected cc=0xcc when the slot was
+  still un-named.  Order is now name -> password -> access -> enable
+  (matches ipmitool).  Result: slot 3 on cradle3215t now holds "cops" —
+  the name write lands.  Password write still rejects cc=0xcc.
+- 1.3.30 (commit b1da235c): Set User Password tries the 16-byte field,
+  then the 20-byte IPMI-2.0 field on cc=0xcc — cradle AMI firmwares
+  reject 16B where Supermicros reject 20B.  The landed size is recorded
+  and verify's PWD_OP_TEST reuses it.  Tests: 15 kcs + 41 provision.
+- Rollout 1.3.30 group job-agent-update-all-519080cb01 — cradle result
+  decides: provisioned:true = done; cc=0xcc on BOTH field sizes =
+  rds-style firmware write-wall (operator-level fix only, deferred).
