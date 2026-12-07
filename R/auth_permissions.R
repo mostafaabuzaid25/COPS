@@ -79,11 +79,7 @@ cops_default_permission_map <- function() {
     "cops-agent-viewer" = c("agent:read", "identity:read", "vm:read",
                             "workload:view"),
     "cops-admin" = "*",
-    "root" = "*",
-    "pioneer-users" = c("cluster:pioneer:view"),
-    "pioneer-operators" = c("cluster:pioneer:view", "cluster:pioneer:operate"),
-    "markov3-users" = c("cluster:markov3:view"),
-    "markov3-operators" = c("cluster:markov3:view", "cluster:markov3:operate")
+    "root" = "*"
   )
 }
 

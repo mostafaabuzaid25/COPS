@@ -34,6 +34,9 @@ writeLines('{"version":1,"mode":"NORMAL"}', mode_path)
 Sys.setenv(COPS_AUTH_DB = db_path, COPS_AUTH_RUNTIME_DB = rt_path,
            COPS_AUTH_MODE_FILE = mode_path,
            COPS_AUTH_PROVIDER_FILE = provider_path)
+# Pin the case.edu deployment profile — the CAS return allowlist and the
+# CAS compat base_url are derived from it, never hardcoded.
+Sys.setenv(COPS_INSTITUTIONAL_DOMAIN = "case.edu")
 
 failures <- 0L
 expect <- function(cond, msg) {

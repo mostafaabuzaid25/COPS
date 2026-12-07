@@ -68,13 +68,23 @@ cops_cas_current_url <- function(client = NULL) {
 }
 
 #' May the browser be bounced back to this URL after CAS validation?
-#' HTTPS case.edu hosts (and localhost for development) only — this is the
-#' open-redirect guard for the transfer bounce.
+#' HTTPS hosts under the configured institutional domain (plus the
+#' registered service_url host, and localhost for development) only —
+#' this is the open-redirect guard for the transfer bounce.  No
+#' institution is hardcoded; the allowlist derives from the deployment
+#' profile.
 cops_cas_return_allowed <- function(url) {
   if (!grepl("^(https://|http://(localhost|127\\.0\\.0\\.1))", url)) return(FALSE)
   host <- tolower(sub("^[a-z]+://([^/:?#]+).*$", "\\1", url))
-  identical(host, "case.edu") || grepl("\\.case\\.edu$", host) ||
-    host %in% c("localhost", "127.0.0.1")
+  if (host %in% c("localhost", "127.0.0.1")) return(TRUE)
+  dom <- tryCatch(tolower(cops_or_dash(
+    cops_auth_cfg("institutional_domain"), "")), error = function(e) "")
+  svc <- tryCatch(tolower(sub("^[a-z]+://([^/:?#]+).*$", "\\1",
+    as.character(cops_cas_cfg()$service_url %||% "")[1L] %||% "")),
+    error = function(e) "")
+  (nzchar(dom) && (identical(host, dom) ||
+                   endsWith(host, paste0(".", dom)))) ||
+    (nzchar(svc) && identical(host, svc))
 }
 
 #' Rebuild the exact service string sent to /login from the raw cb query

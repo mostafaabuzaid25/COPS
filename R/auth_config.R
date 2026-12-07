@@ -43,14 +43,19 @@ cops_auth_config <- function() {
 cops_auth_config_build <- function(path = cops_auth_config_path(),
                                    site = if (exists("cops_site"))
                                      cops_site() else list()) {
+  domain <- if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "example.edu"
   defaults <- list(
     auth = list(
-      institutional_domain = if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "example.edu",
+      institutional_domain = domain,
       mode = "cas",
       cas = list(
         enabled = TRUE,
         protocol = "3.0",
-        base_url = "https://login.case.edu/cas",
+        # The CWRU CAS endpoint is a compat default for the case.edu
+        # deployment profile only — any other domain must configure
+        # auth.cas.base_url explicitly (validated while CAS is enabled).
+        base_url = if (identical(domain, "case.edu"))
+          "https://login.case.edu/cas" else "",
         login_path = "/login",
         validation_path = "/p3/serviceValidate",
         logout_path = "/logout",

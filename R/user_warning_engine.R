@@ -332,8 +332,13 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                "Pick the partition for the workload — high-memory -> smp, ",
              if (!nzchar(cops_or_dash(slurm_info$partition_guide, "")))
                "AI/GPU -> a GPU partition, general compute -> main.\n" else "",
-             "Guide: 'Running Jobs — srun & sbatch' in COPS Documentation; ",
-             "full cluster docs: https://sites.google.com/a/case.edu/hpcc/")),
+             "Guide: 'Running Jobs — srun & sbatch' in COPS Documentation",
+             # Institutional help link — case.edu deployment profile only.
+             if (identical(tolower(tryCatch(
+                 cops_site()$institutional_domain,
+                 error = function(e) "")), "case.edu"))
+               "; full cluster docs: https://sites.google.com/a/case.edu/hpcc/"
+             else "")),
     credit_before = credit_before,
     points_deducted = points,
     signed_credit_change = sprintf("%+d", signed),

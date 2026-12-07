@@ -20,13 +20,14 @@ cops_security_defaults <- function() {
   list(
     fnd = fnd,
     fnd_user = "root",
+    # Vendor-neutral fallback: loopback + RFC1918 supersets only.  Site-
+    # specific ranges belong in /etc/cops/security.yml (the admin Security
+    # page writes it), never hardcoded per institution.
     allowed_subnets = c(
       "127.0.0.1",
-      "192.5.110.64/27",
-      "192.168.208.0/20",
-      "192.168.192.0/20",
-      "172.20.0.0/16",
-      "10.16.4.0/22"
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16"
     ),
     internal_proxy_port = 3838L,
     apache_vhost = "/etc/apache2/sites-enabled/cops.conf",

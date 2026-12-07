@@ -10,7 +10,7 @@ cops_docs_catalog <- function() {
          path = "docs/about-cops.md", category = "Start Here",
          audience = "Everyone", icon = "circle-info", featured = FALSE,
          summary = "What COPS is, why it was created, and the mission and vision behind the project.",
-         keywords = "about cops mission vision rcci cwru origin philosophy"),
+         keywords = "about cops mission vision origin philosophy"),
     list(id = "documentation-center", title = "Documentation Center",
          path = "docs/documentation-center.md", category = "Start Here",
          audience = "Everyone", icon = "compass", featured = TRUE,

@@ -1,14 +1,29 @@
 # =============================================================================
-# directory_ldap.R — Read-only CWRU LDAP directory adapter (Phase 2).
+# directory_ldap.R — Read-only LDAP directory adapter (Phase 2).
 #
-# Server-side only: the management host queries ldap.case.edu over LDAPS via
-# the `ldapsearch` CLI.  Anonymous bind is tried first; a bound search runs
-# only when both COPS_LDAP_BIND_DN / COPS_LDAP_BIND_PASSWORD are set (env
-# names configurable via the site `directory:` block — the password travels
+# Server-side only: the management host queries the configured directory
+# over LDAPS via the `ldapsearch` CLI.  Anonymous bind is tried first; a
+# bound search runs only when both bind env vars are set (env names
+# configurable via the site `directory:` block — the password travels
 # on stdin, never argv).  Filters are RFC4515-escaped and results are
 # restricted to the configured attribute allowlist.  No writes, no client
 # connections, no bulk harvesting — one (uid=...) equality search per call.
 # =============================================================================
+
+#' Deployment-profile directory defaults.  The CWRU directory is the
+#' compat profile for institutional_domain=case.edu only; any other
+#' deployment gets empty defaults so a directory can never silently
+#' target a foreign institution — configure `directory:` explicitly.
+cops_directory_profile_defaults <- function() {
+  dom <- tolower(tryCatch(
+    cops_or_dash(cops_site()$institutional_domain, ""),
+    error = function(e) ""))
+  if (identical(dom, "case.edu"))
+    return(list(provider = "cwru_ldap", host = "ldap.case.edu",
+                base_dn = "ou=People,o=cwru.edu,o=isp",
+                web_url = "https://webapps.case.edu/directory/lookup"))
+  list(provider = "", host = "", base_dn = "", web_url = "")
+}
 
 #' Directory URI from the raw site block: ldaps:// for tls=ldaps,
 #' ldap:// for tls=ldap/starttls (StartTLS upgrades the connection in
@@ -17,7 +32,8 @@
 .cops_ldap_uri <- function(cfg) {
   explicit <- cops_or_dash(cfg$uri, "")
   if (nzchar(explicit)) return(explicit)
-  host <- cops_or_dash(cfg$host, "ldap.case.edu")
+  host <- cops_or_dash(cfg$host, cops_directory_profile_defaults()$host)
+  if (!nzchar(host)) return("")
   port <- suppressWarnings(as.integer(cops_or_dash(cfg$port, 636L)))
   scheme <- if (identical(tolower(cops_or_dash(cfg$tls, "ldaps")),
                           "ldaps")) "ldaps" else "ldap"
@@ -30,17 +46,22 @@ cops_directory_cfg <- function() {
   if (!is.list(cfg)) cfg <- list()
   dn_env <- cops_or_dash(cfg$bind_dn_env, "COPS_LDAP_BIND_DN")
   pw_env <- cops_or_dash(cfg$bind_password_env, "COPS_LDAP_BIND_PASSWORD")
+  prof <- cops_directory_profile_defaults()
+  host <- cops_or_dash(cfg$host, prof$host)
+  base_dn <- cops_or_dash(cfg$base_dn, prof$base_dn)
   list(
-    enabled = isTRUE(cfg$enabled),
-    provider = cops_or_dash(cfg$provider, "cwru_ldap"),
-    host = cops_or_dash(cfg$host, "ldap.case.edu"),
+    # A directory with no resolvable endpoint stays disabled — never
+    # silently target a foreign institution's directory.
+    enabled = isTRUE(cfg$enabled) && nzchar(host) && nzchar(base_dn),
+    provider = cops_or_dash(cfg$provider, prof$provider),
+    host = host,
     port = suppressWarnings(as.integer(cops_or_dash(cfg$port, 636L))),
     tls = tolower(cops_or_dash(cfg$tls, "ldaps")),
     # Single URI derivation for BOTH callers — the agent path used to
     # re-derive it from nonexistent cfg keys and silently queried
     # ldap://host:636 (plain LDAP on the LDAPS port) under tls=ldaps.
     uri = .cops_ldap_uri(cfg),
-    base_dn = cops_or_dash(cfg$base_dn, "ou=People,o=cwru.edu,o=isp"),
+    base_dn = base_dn,
     bind_dn = Sys.getenv(dn_env, ""),
     bind_password = Sys.getenv(pw_env, ""),
     cache_ttl = suppressWarnings(as.integer(
@@ -52,11 +73,12 @@ cops_directory_cfg <- function() {
       "mail", "title", "department", "ou"))),
     # Public people-directory scrape — fills fields LDAP lacks
     # (affiliation category, student department gaps).  No credentials;
-    # the CAS-gated detail pages are never touched.
-    web_url = cops_or_dash(
-      cfg$web_lookup_url,
-      "https://webapps.case.edu/directory/lookup"),
-    web_enabled = !isFALSE(cfg$web_enabled))
+    # the CAS-gated detail pages are never touched.  Profile-scoped:
+    # without a resolvable URL this source is off, never pointed at a
+    # foreign institution.
+    web_url = cops_or_dash(cfg$web_lookup_url, prof$web_url),
+    web_enabled = !isFALSE(cfg$web_enabled) && nzchar(
+      cops_or_dash(cfg$web_lookup_url, prof$web_url)))
 }
 
 #' RFC4515 escaping for a literal assertion value.
