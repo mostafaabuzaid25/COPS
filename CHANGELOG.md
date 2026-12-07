@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Node drawer — GPU utilization max + progress-bar contrast
+
+- GPU card "Utilization" now reports `gpu.utilization_max_pct` (max across
+  devices) instead of the mean `gpu.utilization_pct` — matching the
+  canonical `gpu_util` registry metric and the card's own
+  `Temperature (max)`/`Power (total)` aggregation.  On multi-GPU nodes the
+  mean diluted real activity toward 0 (one busy GPU of eight read ~12%).
+- `cops_ds_progress` overlay text no longer sits dark-on-dark: for narrow
+  fills the value trails the fill on the empty track in the theme's text
+  colour; at ≥45% fill it moves onto the fill in white, and the right-edge
+  cap flips white once the fill reaches it (≥85%).
+
 ### Audit fixes — module wiring, fixture isolation, secrets hygiene
 
 - Restored `cops_collect_sel_export` (`R/collect.R`) — retired in

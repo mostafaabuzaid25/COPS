@@ -214,7 +214,7 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
   # the empty track (theme text colour); once the dark gradient fill would
   # sit under it the label moves onto the fill and goes light.  The cap
   # flips light only when the fill reaches the right edge.
-  label_on_fill <- bar_pct >= 60
+  label_on_fill <- bar_pct >= 45
   div(class = paste("cops-ds-progress", kind,
                     if (label_on_fill) "is-fill" else "is-track"),
     div(class = "cops-ds-progress-bar",
@@ -223,7 +223,7 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
         style = if (!label_on_fill)
           sprintf("padding-left:calc(%.2f%% + 6px);", bar_pct),
         span(class = "cops-ds-progress-label", label),
-        span(class = if (bar_pct >= 88)
+        span(class = if (bar_pct >= 85)
           "cops-ds-progress-cap on-fill" else "cops-ds-progress-cap", cap))
   )
 }
