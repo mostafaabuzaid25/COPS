@@ -1,5 +1,12 @@
 # Commercial Audit Changelog
 
+## 2026-12-07 — SNMP diagnostics remediation (F-009)
+
+- **F-009 (Medium):** `R/services/snmp_service.R` — `cops_snmp_exec` now suppresses net-snmp's compiled-in default MIB module list via `MIBS=` in the exec env prefix (all polled OIDs are numeric under `-Oqn`; MIB translation is never required), filters `MIB search path:`/`Cannot find module`/`Cannot adopt OID`/`Unlinked OID` loader chatter out of captured stdout/stderr after secret-scrubbing, and only accepts numeric-OID keys in the values map. Previously the warnings merged into stdout, produced bogus value keys, and — truncated at 200 chars — replaced the real failure reason in `unavailable (…)` diagnostics.
+- **Regression coverage added:** `tests/test_snmp_collector.R` §17 — exec succeeds under MIB noise, `MIBS=` present in the invoked command, noise stripped from values, failure detail reports `Timeout: No Response`, noise-only failure reports honest `poll_failed`.
+- **Verification:** `test_snmp_collector.R` (60 checks), `test-snmp-pipeline.R` (17), `test_infra_consolidated.R` (29) all pass; `snmp_service.R` parses.
+- No deployments or live infrastructure actions taken.
+
 ## 2026-12-07 — Initial audit baseline
 
 - Started repository-wide commercial-readiness review at `61775d4f692da3605151dd9d7f439e6a5d376252`.

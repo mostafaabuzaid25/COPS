@@ -298,6 +298,23 @@ cops_snmp_scrub <- function(text, cred) {
   text
 }
 
+#' Drop Net-SNMP MIB-loader diagnostics — "MIB search path:",
+#' "Cannot find module (X-MIB)", "Cannot adopt OID in X-MIB",
+#' "Unlinked OID in X-MIB" — from captured tool output.  Hosts without
+#' installed MIB files emit this chatter on every exec (the tools attempt
+#' their compiled-in default module list at startup); exec_local_bash
+#' merges it into stdout where it otherwise becomes bogus OID keys or,
+#' worse, the surfaced failure `detail` instead of the real reason.
+#' These lines are library noise, never transaction output — real poll
+#' errors ("Timeout: No Response", "Unknown user name", …) survive.
+cops_snmp_clean_noise <- function(text) {
+  lines <- strsplit(cops_or_dash(text, ""), "\n", fixed = TRUE)[[1L]]
+  noise <- grepl(
+    "^MIB search path:|^Cannot find module \\(|^Cannot adopt OID in |^Unlinked OID in ",
+    lines)
+  paste(lines[!noise], collapse = "\n")
+}
+
 #' Execute a Net-SNMP read through the provider boundary.
 #' `op` is one of get/getnext/bulkwalk; `oids` are profile-supplied.
 #' Returns list(ok, values{named by oid}, latency_ms, error) — the
@@ -349,7 +366,12 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
       return(list(ok = FALSE, error = "credential_file_unavailable",
                   credential = "configured"))
     }
-    env_prefix <- sprintf("SNMPCONFPATH=%s", shQuote(conf_dir))
+    # MIBS= (empty) suppresses net-snmp's compiled-in default MIB module
+    # list at startup — every OID COPS polls is numeric (-Oqn), so no MIB
+    # translation is ever needed, and on hosts without installed MIB files
+    # the attempt only floods stderr with "Cannot find module" chatter
+    # that merges into the parsed output stream.
+    env_prefix <- sprintf("SNMPCONFPATH=%s MIBS=", shQuote(conf_dir))
     args <- c(args, built$args)
   } else {
     return(list(ok = FALSE, error = cred$error %||%
@@ -370,8 +392,8 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   res <- run(sprintf("%s %s %s", env_prefix, bin,
                      paste(shQuote(args), collapse = " ")))
   latency <- round((proc.time()[3] - t0) * 1000)
-  out <- cops_snmp_scrub(res$stdout, cred)
-  err <- cops_snmp_scrub(res$stderr, cred)
+  out <- cops_snmp_clean_noise(cops_snmp_scrub(res$stdout, cred))
+  err <- cops_snmp_clean_noise(cops_snmp_scrub(res$stderr, cred))
   # exec_local_bash returns `status` (0 = success); test doubles return
   # `ok`.  Accept either shape — without this, a real Net-SNMP success
   # read as a failure because $ok was NULL.
@@ -397,6 +419,8 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
     if (!nzchar(line)) next
     kv <- strsplit(line, "\\s+", perl = TRUE)[[1L]]
     oid <- kv[1L]
+    # -Oqn output keys are numeric OIDs — anything else is tool chatter
+    if (!grepl("^\\.?[0-9]+(\\.[0-9]+)*$", oid)) next
     val <- paste(kv[-1L], collapse = " ")
     values[[oid]] <- val
   }

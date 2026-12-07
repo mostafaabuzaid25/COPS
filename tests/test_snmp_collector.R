@@ -422,6 +422,49 @@ exec_ok <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
   })
 check(isTRUE(exec_ok$ok), "16c. exec succeeds when conf writes")
 
+# -- 17. Net-SNMP MIB-loader noise never reaches values or error detail -----
+# Hosts without installed MIB files make net-snmp print "MIB search path:"
+# + "Cannot find module (X-MIB)" on every exec; merged stderr->stdout made
+# that the surfaced `unavailable (…)` detail and bogus value keys.  The
+# exec must suppress module loading (MIBS=) and filter residual noise.
+mib_noise <- paste(
+  "MIB search path: $HOME/.snmp/mibs:/usr/share/snmp/mibs",
+  "Cannot find module (SNMPv2-MIB): At line 1 in (none)",
+  "Cannot find module (IF-MIB): At line 1 in (none)",
+  sep = "\n")
+cmd17 <- NULL
+res17 <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+  exec_fn = function(cmd) {
+    cmd17 <<- cmd
+    merged <- paste0(mib_noise, "\n.1.3.6.1.2.1.1.1.0 Test Device")
+    list(status = 0L, stdout = merged, stderr = merged)
+  })
+check(isTRUE(res17$ok), "17. exec still succeeds under MIB noise")
+check(grepl(" MIBS= ", cmd17, fixed = TRUE) ||
+      grepl(" MIBS=$", cmd17) || grepl(" MIBS= ", paste0(cmd17, " "),
+                                       fixed = TRUE),
+      "17. net-snmp invoked with MIBS= (module loading suppressed)")
+check(identical(res17$values[[".1.3.6.1.2.1.1.1.0"]], "Test Device") &&
+      !any(grepl("Cannot|MIB", names(res17$values))),
+      "17. MIB noise stripped — real OID value parsed, no junk keys")
+fail17 <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+  exec_fn = function(cmd) {
+    merged <- paste0(mib_noise, "\nTimeout: No Response from 10.0.0.11")
+    list(status = 1L, stdout = merged, stderr = merged)
+  })
+check(!isTRUE(fail17$ok) &&
+      grepl("Timeout: No Response", cops_or_dash(fail17$error, ""),
+            fixed = TRUE) &&
+      !grepl("Cannot find module|MIB search path",
+             cops_or_dash(fail17$error, "")),
+      "17. failure detail is the real reason, not MIB-loader chatter")
+quiet17 <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+  exec_fn = function(cmd)
+    list(status = 1L, stdout = mib_noise, stderr = mib_noise))
+check(!isTRUE(quiet17$ok) &&
+      identical(cops_or_dash(quiet17$error, ""), "poll_failed"),
+      "17. noise-only failure reports honest poll_failed")
+
 # -- 15. Repo scan — fake secret confined to this test file ------------------
 tracked <- tryCatch(system2("git", c("-C", shQuote(base), "grep", "-Il",
                                      FAKE), stdout = TRUE,
