@@ -4040,3 +4040,24 @@ Fleet `node_provision` failure table (22 nodes) → repo fixes in
   once the BMC LAN is restored.  Same class as sdle3102t/3103t and
   cradle nodes whose BMC IPs answer partially or not at all —
   per-BMC LAN state drift across the fleet.
+
+## 2026-12-07 (deploy) — workload live-refresh commit 84fc57e5 to CT100
+
+- User-authorized deploy of `84fc57e5` (Users & Workloads console
+  self-refresh): R/workload_ui.R + tests/test-workload-live-refresh.R +
+  AGENTS.md tar-streamed into CT100 /opt/COPS; backup at
+  `/var/backups/cops-docpub/cops-wlrefresh-84fc57e5-20261207T010052Z`;
+  all 3 md5s verified post-sync; `systemctl restart cops-app` only
+  (UI-module change — cops-api/cops-refresh untouched).
+- **Post-deploy smoke — PASS:** units active (app PID 1401552 @
+  01:01:13Z); `Listening on http://192.168.196.100:3838`; HTTP `200`;
+  `reactivePoll` present in deployed source; journal clean of real
+  errors (only pre-existing cosmetic `loadcmp` locale warnings).
+- Root cause being fixed: workload console froze at first render —
+  plain `reactive()` with no invalidation; parked tabs showed
+  render-time-stale data while workload.sqlite stayed current (verified
+  22:11:11Z samples + findings).  Now reactivePoll on DB mtime (30 s
+  stat, refetch only on sweep land) + cops_paged_refresh fan-out to the
+  users/processes/findings tables.  Existing browser sessions pick it
+  up on reload.
+- Authenticated browser smoke: NOT RUN (no session in this context).
