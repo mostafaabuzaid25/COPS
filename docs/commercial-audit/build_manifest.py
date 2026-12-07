@@ -99,6 +99,46 @@ REVIEWED = {
         "F-004",
         "Owner-only permission predicate fixed (mode_owner_only)",
     ),
+    "R/directory_ldap.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "Institutional defaults moved behind deployment profile",
+    ),
+    "R/auth_config.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "CAS base_url compat default scoped to case.edu profile",
+    ),
+    "R/auth_cas.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "CAS return allowlist derived from institutional_domain",
+    ),
+    "R/security_config.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "allowed_subnets fallback neutralized to RFC1918",
+    ),
+    "R/auth_permissions.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "Default permission map neutralized",
+    ),
+    "R/user_warning_engine.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "Institutional help link scoped to case.edu profile",
+    ),
+    "R/docs_ui.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "Institutional meta keywords removed",
+    ),
+    "tests/test-auth-cas.R": (
+        "FIXED AND VERIFIED",
+        "F-008",
+        "Fixture pins COPS_INSTITUTIONAL_DOMAIN=case.edu",
+    ),
     "LICENSE": ("IP-001", "Root MIT license inspected; ownership unverified"),
     "renv.lock": ("SBOM-001", "R dependency manifest located; full review pending"),
     "packaging/pypi/cops-agent/pyproject.toml": (
