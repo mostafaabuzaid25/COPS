@@ -763,16 +763,16 @@ cops_sel_from_node <- function(node) {
   sel <- node$sel
   if (is.null(sel)) return(NULL)
   events <- cops_sel_events(sel)
-  # Provenance rides the stored record; records predating the unified SEL
-  # service were agent-collected by design.
+  # Provenance rides the stored record; a record with no stamps is a
+  # stored snapshot of unknown transport — never attribute it to a lane.
   list(ok = TRUE, data = list(
     status = if (is.null(sel$status)) "not_collected" else sel$status,
     events = events,
     entries = if (is.null(sel$entries)) length(events) else sel$entries,
     source = cops_or_dash(sel$source),
-    source_type = cops_or_dash(sel$source_type, "agent"),
-    transport = cops_or_dash(sel$transport, "local_ipmi"),
-    source_label = cops_or_dash(sel$source_label, "AGENT"),
+    source_type = cops_or_dash(sel$source_type),
+    transport = cops_or_dash(sel$transport),
+    source_label = cops_or_dash(sel$source_label),
     collected_at = cops_or_dash(sel$collected_at),
     cached = TRUE))
 }
@@ -783,8 +783,8 @@ cops_tab_sel <- function(node) {
 
 #' SEL provenance badge — which source served the current result.  The
 #' unified SEL service stamps source_type/transport/source_label on every
-#' read; an OOB fallback is honestly labelled (FreeIPMI) while the event
-#' table and controls stay identical regardless of transport.
+#' read (OOB FreeIPMI is the only transport); unstamped archived records
+#' show no badge rather than a fabricated source.
 cops_sel_source_badge <- function(result) {
   data <- if (is.list(result)) result$data else NULL
   if (is.null(data)) return(NULL)
@@ -868,7 +868,7 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   if (status == "ssh_unreachable" || status == "timeout") {
     return(tagList(actions, div(class = "cops-sel-empty",
       div(class = "cops-sel-empty-title", "Node unreachable"),
-      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Cannot reach the node agent")))))
+      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Cannot reach the node's BMC")))))
   }
 
   events <- if (is.null(data$events)) list() else data$events

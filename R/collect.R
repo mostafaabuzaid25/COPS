@@ -4731,15 +4731,16 @@ cops_cached_sel <- function(node) {
   events <- if (!is.null(sel$events) && length(sel$events) > 0) sel$events
             else cops_parse_sel_raw(sel$raw)
   # Provenance rides the stored record (written by cops_sel_store_publish);
-  # records predating the unified service were agent-collected by design.
+  # a record with no stamps is a stored snapshot of unknown transport —
+  # never attribute it to a lane that no longer exists.
   list(ok = TRUE, data = list(
     status = if (is.null(sel$status)) "ok" else sel$status,
     events = events,
     entries = if (is.null(sel$entries)) length(events) else sel$entries,
     source = cops_or_dash(sel$source, "snapshot"),
-    source_type = cops_or_dash(sel$source_type, "agent"),
-    transport = cops_or_dash(sel$transport, "local_ipmi"),
-    source_label = cops_or_dash(sel$source_label, "AGENT"),
+    source_type = cops_or_dash(sel$source_type),
+    transport = cops_or_dash(sel$transport),
+    source_label = cops_or_dash(sel$source_label),
     collected_at = cops_or_dash(sel$collected_at, ""),
     cached = TRUE
   ))

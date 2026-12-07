@@ -109,4 +109,22 @@ routes_src <- scan_code(file.path(repo, "R", "api", "routes_bmc.R"))
 expect(!grepl("/api/v1/sel", routes_src, fixed = TRUE),
        "routes_bmc.R never proxies agent SEL endpoints")
 
+# SEL copy/comments carry no agent-fallback claims — in-band is purged,
+# so nothing may promise a lane that does not exist.
+app_src <- readLines(file.path(repo, "R", "app_server.R"), warn = FALSE)
+expect(!any(grepl("agent fallback|via node agents|OOB-primary, agent|FreeIPMI OOB first",
+                 app_src, ignore.case = TRUE)),
+       "app_server.R SEL paths claim no agent fallback")
+cap_src <- readLines(file.path(repo, "R", "capability_registry.R"), warn = FALSE)
+expect(!any(grepl("legacy agent fallback", cap_src, ignore.case = TRUE)),
+       "capability registry claims no agent fallback")
+
+# Stored SEL records with no stamped provenance report honest empty
+# provenance — the UI must not fabricate an agent/in-band source.
+expect(!grepl("local_ipmi", collect_src, fixed = TRUE),
+       "collect.R SEL defaults fabricate no in-band transport")
+node_ui_src <- readLines(file.path(repo, "R", "node_ui.R"), warn = FALSE)
+expect(!any(grepl('"local_ipmi"', node_ui_src)),
+       "node_ui.R SEL defaults fabricate no in-band transport")
+
 cat("SEL OOB retirement tests: OK\n")

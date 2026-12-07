@@ -76,9 +76,9 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "node/maintenance/oob",
        control = "oob_power_cycle",
        browser_test = "cops-ui-verify:oob"),
-  # SEL is transport-neutral at the UI: one read + one clear control on the
-  # canonical surfaces (Node SEL tab, Hardware Issues).  The unified service
-  # picks the source — FreeIPMI OOB primary, legacy agent fallback.
+  # SEL is single-transport at the UI: one read + one clear control on the
+  # canonical surfaces (Node SEL tab, Hardware Issues).  The unified
+  # service is OOB-only (FreeIPMI) — there is no agent lane.
   list(id = "sel.read",         user_facing = TRUE,
        permission = "sel.read",
        ui_surface = "node/sel",
@@ -90,8 +90,8 @@ COPS_CAPABILITY_REGISTRY <- list(
        control = "sel_clear_btn",
        browser_test = "cops-ui-verify:sel"),
   # oob.sel.* stay registered as BACKEND capability ids: the API commands
-  # (oob-sel / oob-sel-clear) and the unified-service OOB fallback still
-  # enforce these permissions, but no UI control selects the OOB transport.
+  # (oob-sel / oob-sel-clear) and the unified OOB service enforce these
+  # permissions — no UI control names the transport.
   list(id = "oob.sel.read",     user_facing = FALSE,
        permission = "oob.sel.read"),
   list(id = "oob.sel.clear",    user_facing = FALSE,

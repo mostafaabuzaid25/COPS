@@ -3596,7 +3596,7 @@ server <- function(input, output, session) {
     res <- sel_data()
     nd <- node_data()
     # Canonical per-node SEL surface: the unified service reports which
-    # source served the data (FreeIPMI OOB primary, legacy agent fallback);
+    # source served the data (OOB-only — FreeIPMI; no agent lane exists);
     # the table never changes with the transport.  A NULL result renders
     # the not-loaded state with the refresh control — the surface always
     # exposes its actions.
@@ -3764,9 +3764,9 @@ server <- function(input, output, session) {
     if (is.null(node)) return(NULL)
     sel_loading(TRUE)
     sel_data(NULL)
-    # 140s: worst case is OOB leg (60s) + agent leg (70s curl) — the UI
-    # must outlast both transports or it reports a false timeout while
-    # the fallback is still running.
+    # 140s: a single OOB leg can run the FreeIPMI timeout (60s) plus a
+    # verification read — the UI must outlast a slow BMC or it reports a
+    # false timeout while the read is still running.
     job <- cops_sel_async_start(node, timeout = 140,
                                 actor = cops_or_dash(session_user(), ""))
     if (is.null(job)) {
@@ -3975,8 +3975,8 @@ server <- function(input, output, session) {
   # SEL clear — destructive, confirmation-gated.  The capability is the
   # sel.clear permission's capability bridge (bmc:power), the same grant the
   # API boundary enforces on the sel-clear command; a bare "*" was wrong.
-  # Execution runs through the unified SEL service (OOB-primary, agent
-  # fallback only when the agent provably never executed).
+  # Execution runs through the unified SEL service — OOB-only via
+  # FreeIPMI; there is no agent lane to fall back to.
   observeEvent(input$sel_clear_btn, {
     node <- current_node()
     if (is.null(node)) return()
@@ -5093,7 +5093,7 @@ server <- function(input, output, session) {
     clear_src <- cops_or_dash(
       if (is.list(input$issues_clear_confirm)) input$issues_clear_confirm$source
       else NULL, "")
-    if (isTRUE(start_issues_job("--clear", "Archiving, clearing via node agents, verifying, and refreshing SEL...", "clear",
+    if (isTRUE(start_issues_job("--clear", "Archiving, clearing via FreeIPMI OOB, verifying, and refreshing SEL...", "clear",
                                 control_id = clear_src))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
@@ -5398,7 +5398,7 @@ server <- function(input, output, session) {
   sol_already_active <- reactiveVal(FALSE)
   # OOB control plane (FreeIPMI provider) — drawer async job state.
   # OOB SEL is intentionally NOT staged here: SEL read/clear flows through
-  # the unified cops_sel service (OOB-primary, agent backend fallback)
+  # the unified cops_sel service (OOB-only — no agent backend exists)
   # on the canonical Node SEL / Hardware Issues surfaces.
   oob_stat_job <- reactiveVal(NULL)
   oob_stat_result <- reactiveVal(NULL)
@@ -5713,9 +5713,9 @@ server <- function(input, output, session) {
           Plane = plane,
           Evidence = cops_or_dash(act$evidence_id, "staged")))
     } else if (act$type == "sel_clear") {
-      # Transport-neutral: the unified SEL service clears through the agent
-      # first and falls back to OOB only when the agent provably never
-      # executed.  The operator confirms the operation, not the transport.
+      # Single transport: the unified SEL service clears over FreeIPMI
+      # OOB only — there is no agent lane.  The operator confirms the
+      # operation, not the transport.
       cops_browser_confirm(session,
         title = sprintf("Clear SEL — %s", node),
         message = sprintf("Clear the SEL on %s?", node),
@@ -5725,7 +5725,7 @@ server <- function(input, output, session) {
         details = list(
           Node = node,
           Effect = "Erases the system event log",
-          Transport = "FreeIPMI OOB first; legacy agent fallback"),
+          Transport = "FreeIPMI out-of-band"),
         body = p(class = "cops-muted",
                  "The action is journaled and audited."))
     } else if (act$type == "maint") {
