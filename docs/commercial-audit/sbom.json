@@ -1,0 +1,8519 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:cops-commercial-audit-sbom",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "cops",
+      "description": "COPS \u2014 Cluster Operation Platform. SBOM covers renv.lock R packages, first-party Python packages, deps.txt goal packages, the staged RPM bundle, and dev-only npm tooling. OS/base-image package licenses and vendored r-library.tar.gz contents remain under review."
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "AsioHeaders",
+      "version": "1.30.2-1",
+      "purl": "pkg:cran/AsioHeaders@1.30.2-1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSL-1.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "DBI",
+      "version": "1.3.0",
+      "purl": "pkg:cran/DBI@1.3.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL (>= 2.1)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "DT",
+      "version": "0.34.0",
+      "purl": "pkg:cran/DT@0.34.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "R6",
+      "version": "2.6.1",
+      "purl": "pkg:cran/R6@2.6.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "RColorBrewer",
+      "version": "1.1-3",
+      "purl": "pkg:cran/RColorBrewer@1.1-3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "RSQLite",
+      "version": "3.53.3",
+      "purl": "pkg:cran/RSQLite@3.53.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL (>= 2.1)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Rcpp",
+      "version": "1.1.2",
+      "purl": "pkg:cran/Rcpp@1.1.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL (>= 2)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "S7",
+      "version": "0.2.2",
+      "purl": "pkg:cran/S7@0.2.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "askpass",
+      "version": "1.2.1",
+      "purl": "pkg:cran/askpass@1.2.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "assertthat",
+      "version": "0.2.1",
+      "purl": "pkg:cran/assertthat@0.2.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "backports",
+      "version": "1.5.1",
+      "purl": "pkg:cran/backports@1.5.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2 | GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "base64enc",
+      "version": "0.1-6",
+      "purl": "pkg:cran/base64enc@0.1-6",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2 | GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "base64url",
+      "version": "1.4",
+      "purl": "pkg:cran/base64url@1.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bit",
+      "version": "4.6.0",
+      "purl": "pkg:cran/bit@4.6.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2 | GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bit64",
+      "version": "4.0.5",
+      "purl": "pkg:cran/bit64@4.0.5",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2 | GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "blastula",
+      "version": "0.3.6",
+      "purl": "pkg:cran/blastula@0.3.6",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "blob",
+      "version": "1.3.0",
+      "purl": "pkg:cran/blob@1.3.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "brio",
+      "version": "1.1.5",
+      "purl": "pkg:cran/brio@1.1.5",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bslib",
+      "version": "0.12.0",
+      "purl": "pkg:cran/bslib@0.12.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cachem",
+      "version": "1.1.0",
+      "purl": "pkg:cran/cachem@1.1.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "callr",
+      "version": "3.8.0",
+      "purl": "pkg:cran/callr@3.8.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cli",
+      "version": "3.6.6",
+      "purl": "pkg:cran/cli@3.6.6",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "colorspace",
+      "version": "2.1-3",
+      "purl": "pkg:cran/colorspace@2.1-3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD_3_clause + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "commonmark",
+      "version": "2.0.0",
+      "purl": "pkg:cran/commonmark@2.0.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD_2_clause + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "config",
+      "version": "0.3.2",
+      "purl": "pkg:cran/config@0.3.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cpp11",
+      "version": "0.5.5",
+      "purl": "pkg:cran/cpp11@0.5.5",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crayon",
+      "version": "1.5.3",
+      "purl": "pkg:cran/crayon@1.5.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "credentials",
+      "version": "2.0.3",
+      "purl": "pkg:cran/credentials@2.0.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crosstalk",
+      "version": "1.2.2",
+      "purl": "pkg:cran/crosstalk@1.2.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "curl",
+      "version": "7.1.0",
+      "purl": "pkg:cran/curl@7.1.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "data.table",
+      "version": "1.18.4",
+      "purl": "pkg:cran/data.table@1.18.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "NOASSERTION"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "desc",
+      "version": "1.4.3",
+      "purl": "pkg:cran/desc@1.4.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "diffobj",
+      "version": "0.3.8",
+      "purl": "pkg:cran/diffobj@0.3.8",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2 | GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "digest",
+      "version": "0.6.39",
+      "purl": "pkg:cran/digest@0.6.39",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL (>= 2)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dplyr",
+      "version": "1.2.1",
+      "purl": "pkg:cran/dplyr@1.2.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "evaluate",
+      "version": "1.0.5",
+      "purl": "pkg:cran/evaluate@1.0.5",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "farver",
+      "version": "2.1.2",
+      "purl": "pkg:cran/farver@2.1.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fastmap",
+      "version": "1.2.0",
+      "purl": "pkg:cran/fastmap@1.2.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fontawesome",
+      "version": "0.5.3",
+      "purl": "pkg:cran/fontawesome@0.5.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fs",
+      "version": "2.1.0",
+      "purl": "pkg:cran/fs@2.1.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "generics",
+      "version": "0.1.4",
+      "purl": "pkg:cran/generics@0.1.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "getPass",
+      "version": "0.2-4",
+      "purl": "pkg:cran/getPass@0.2-4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD 2-clause License + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ggplot2",
+      "version": "4.0.3",
+      "purl": "pkg:cran/ggplot2@4.0.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glue",
+      "version": "1.8.1",
+      "purl": "pkg:cran/glue@1.8.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gtable",
+      "version": "0.3.6",
+      "purl": "pkg:cran/gtable@0.3.6",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "here",
+      "version": "1.0.2",
+      "purl": "pkg:cran/here@1.0.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "highr",
+      "version": "0.12",
+      "purl": "pkg:cran/highr@0.12",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "htmltools",
+      "version": "0.5.9",
+      "purl": "pkg:cran/htmltools@0.5.9",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL (>= 2)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "htmlwidgets",
+      "version": "1.6.4",
+      "purl": "pkg:cran/htmlwidgets@1.6.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "httpuv",
+      "version": "1.6.17",
+      "purl": "pkg:cran/httpuv@1.6.17",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL (>= 2) | file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "httr",
+      "version": "1.4.8",
+      "purl": "pkg:cran/httr@1.4.8",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ipaddress",
+      "version": "1.0.3",
+      "purl": "pkg:cran/ipaddress@1.0.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "NOASSERTION"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "isoband",
+      "version": "0.3.0",
+      "purl": "pkg:cran/isoband@0.3.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "jquerylib",
+      "version": "0.1.4",
+      "purl": "pkg:cran/jquerylib@0.1.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "jsonlite",
+      "version": "2.0.0",
+      "purl": "pkg:cran/jsonlite@2.0.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "knitr",
+      "version": "1.51",
+      "purl": "pkg:cran/knitr@1.51",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "labeling",
+      "version": "0.4.3",
+      "purl": "pkg:cran/labeling@0.4.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE | Unlimited"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "later",
+      "version": "1.4.8",
+      "purl": "pkg:cran/later@1.4.8",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lazyeval",
+      "version": "0.2.3",
+      "purl": "pkg:cran/lazyeval@0.2.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lifecycle",
+      "version": "1.0.5",
+      "purl": "pkg:cran/lifecycle@1.0.5",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "magrittr",
+      "version": "2.0.5",
+      "purl": "pkg:cran/magrittr@2.0.5",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "memoise",
+      "version": "2.0.1",
+      "purl": "pkg:cran/memoise@2.0.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "mime",
+      "version": "0.13",
+      "purl": "pkg:cran/mime@0.13",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openssl",
+      "version": "2.4.2",
+      "purl": "pkg:cran/openssl@2.4.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "otel",
+      "version": "0.2.0",
+      "purl": "pkg:cran/otel@0.2.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pillar",
+      "version": "1.11.1",
+      "purl": "pkg:cran/pillar@1.11.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pkgbuild",
+      "version": "1.4.8",
+      "purl": "pkg:cran/pkgbuild@1.4.8",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pkgconfig",
+      "version": "2.0.3",
+      "purl": "pkg:cran/pkgconfig@2.0.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pkgload",
+      "version": "1.5.3",
+      "purl": "pkg:cran/pkgload@1.5.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "praise",
+      "version": "1.0.0",
+      "purl": "pkg:cran/praise@1.0.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "processx",
+      "version": "3.9.0",
+      "purl": "pkg:cran/processx@3.9.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "promises",
+      "version": "1.5.0",
+      "purl": "pkg:cran/promises@1.5.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ps",
+      "version": "1.9.3",
+      "purl": "pkg:cran/ps@1.9.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rappdirs",
+      "version": "0.3.4",
+      "purl": "pkg:cran/rappdirs@0.3.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "renv",
+      "version": "1.2.4",
+      "purl": "pkg:cran/renv@1.2.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rlang",
+      "version": "1.3.0",
+      "purl": "pkg:cran/rlang@1.3.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rmarkdown",
+      "version": "2.31",
+      "purl": "pkg:cran/rmarkdown@2.31",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rprojroot",
+      "version": "2.1.1",
+      "purl": "pkg:cran/rprojroot@2.1.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rstudioapi",
+      "version": "0.19.0",
+      "purl": "pkg:cran/rstudioapi@0.19.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sass",
+      "version": "0.4.10",
+      "purl": "pkg:cran/sass@0.4.10",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "scales",
+      "version": "1.4.0",
+      "purl": "pkg:cran/scales@1.4.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "scico",
+      "version": "1.5.0",
+      "purl": "pkg:cran/scico@1.5.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "shiny",
+      "version": "1.14.0",
+      "purl": "pkg:cran/shiny@1.14.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sodium",
+      "version": "1.4.0",
+      "purl": "pkg:cran/sodium@1.4.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sourcetools",
+      "version": "0.1.7-2",
+      "purl": "pkg:cran/sourcetools@0.1.7-2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ssh",
+      "version": "0.9.4",
+      "purl": "pkg:cran/ssh@0.9.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "stringi",
+      "version": "1.8.9",
+      "purl": "pkg:cran/stringi@1.8.9",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "stringr",
+      "version": "1.6.0",
+      "purl": "pkg:cran/stringr@1.6.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sys",
+      "version": "3.4.3",
+      "purl": "pkg:cran/sys@3.4.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "testthat",
+      "version": "3.3.2",
+      "purl": "pkg:cran/testthat@3.3.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tibble",
+      "version": "3.3.1",
+      "purl": "pkg:cran/tibble@3.3.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tidyselect",
+      "version": "1.2.1",
+      "purl": "pkg:cran/tidyselect@1.2.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tinytex",
+      "version": "0.60",
+      "purl": "pkg:cran/tinytex@0.60",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "utf8",
+      "version": "1.2.6",
+      "purl": "pkg:cran/utf8@1.2.6",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License (== 2.0) | file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "uuid",
+      "version": "1.2-2",
+      "purl": "pkg:cran/uuid@1.2-2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "vctrs",
+      "version": "0.7.3",
+      "purl": "pkg:cran/vctrs@0.7.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "viridisLite",
+      "version": "0.4.3",
+      "purl": "pkg:cran/viridisLite@0.4.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "visNetwork",
+      "version": "2.1.4",
+      "purl": "pkg:cran/visNetwork@2.1.4",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "waldo",
+      "version": "0.6.2",
+      "purl": "pkg:cran/waldo@0.6.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "withr",
+      "version": "3.0.3",
+      "purl": "pkg:cran/withr@3.0.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xfun",
+      "version": "0.60",
+      "purl": "pkg:cran/xfun@0.60",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xml2",
+      "version": "1.5.2",
+      "purl": "pkg:cran/xml2@1.5.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "NOASSERTION"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xtable",
+      "version": "1.8-8",
+      "purl": "pkg:cran/xtable@1.8-8",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL (>= 2)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "yaml",
+      "version": "2.3.12",
+      "purl": "pkg:cran/yaml@2.3.12",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD_3_clause + file LICENSE"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "R"
+        },
+        {
+          "name": "repository",
+          "value": "CRAN"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "cops-agent",
+      "version": "1.3.31",
+      "purl": "pkg:pypi/cops-agent@1.3.31",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "python"
+        },
+        {
+          "name": "first_party",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "cops-updater",
+      "version": "1.3.10",
+      "purl": "pkg:pypi/cops-updater@1.3.10",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "python"
+        },
+        {
+          "name": "first_party",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "git",
+      "purl": "pkg:rpm/git",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "jq",
+      "purl": "pkg:rpm/jq",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tmux",
+      "purl": "pkg:rpm/tmux",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "net-snmp-utils",
+      "purl": "pkg:rpm/net-snmp-utils",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openssh-clients",
+      "purl": "pkg:rpm/openssh-clients",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "logrotate",
+      "purl": "pkg:rpm/logrotate",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "chrony",
+      "purl": "pkg:rpm/chrony",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "dvd"
+        },
+        {
+          "name": "license_resolution",
+          "value": "per-rpm or OS license review"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "R-core",
+      "version": "4.5.3-1.el8.x86_64",
+      "purl": "pkg:rpm/R-core@4.5.3-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "R-core-4.5.3-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "acl",
+      "version": "2.4.0-1.el8_10.x86_64",
+      "purl": "pkg:rpm/acl@2.4.0-1.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "acl-2.4.0-1.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "audit-libs",
+      "version": "3.1.2-1.el8_10.1.x86_64",
+      "purl": "pkg:rpm/audit-libs@3.1.2-1.el8_10.1.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "audit-libs-3.1.2-1.el8_10.1.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "basesystem",
+      "version": "11-5.el8.noarch",
+      "purl": "pkg:rpm/basesystem@11-5.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "basesystem-11-5.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bash",
+      "version": "4.4.20-6.el8_10.x86_64",
+      "purl": "pkg:rpm/bash@4.4.20-6.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "bash-4.4.20-6.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "brotli",
+      "version": "1.0.6-5.el8_10.x86_64",
+      "purl": "pkg:rpm/brotli@1.0.6-5.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "brotli-1.0.6-5.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bzip2-libs",
+      "version": "1.0.6-28.el8_10.x86_64",
+      "purl": "pkg:rpm/bzip2-libs@1.0.6-28.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "bzip2-libs-1.0.6-28.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ca-certificates",
+      "version": "2026.2.92_v9.0.319-81.3.el8_10.noarch",
+      "purl": "pkg:rpm/ca-certificates@2026.2.92_v9.0.319-81.3.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT AND GPL-2.0-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "ca-certificates-2026.2.92_v9.0.319-81.3.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cairo",
+      "version": "1.15.12-6.el8.x86_64",
+      "purl": "pkg:rpm/cairo@1.15.12-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2 or MPLv1.1"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "cairo-1.15.12-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "chkconfig",
+      "version": "1.19.2-1.el8.x86_64",
+      "purl": "pkg:rpm/chkconfig@1.19.2-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "chkconfig-1.19.2-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "coreutils",
+      "version": "8.30-21.el8_10.x86_64",
+      "purl": "pkg:rpm/coreutils@8.30-21.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "coreutils-8.30-21.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "coreutils-common",
+      "version": "8.30-21.el8_10.x86_64",
+      "purl": "pkg:rpm/coreutils-common@8.30-21.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "coreutils-common-8.30-21.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cpio",
+      "version": "2.12-11.el8.x86_64",
+      "purl": "pkg:rpm/cpio@2.12-11.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "cpio-2.12-11.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cracklib",
+      "version": "2.9.6-15.el8.x86_64",
+      "purl": "pkg:rpm/cracklib@2.9.6-15.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "cracklib-2.9.6-15.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cracklib-dicts",
+      "version": "2.9.6-15.el8.x86_64",
+      "purl": "pkg:rpm/cracklib-dicts@2.9.6-15.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "cracklib-dicts-2.9.6-15.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crypto-policies",
+      "version": "20230731-1.git3177e06.el8.noarch",
+      "purl": "pkg:rpm/crypto-policies@20230731-1.git3177e06.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "crypto-policies-20230731-1.git3177e06.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crypto-policies-scripts",
+      "version": "20230731-1.git3177e06.el8.noarch",
+      "purl": "pkg:rpm/crypto-policies-scripts@20230731-1.git3177e06.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "crypto-policies-scripts-20230731-1.git3177e06.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cryptsetup-libs",
+      "version": "2.3.7-7.el8.x86_64",
+      "purl": "pkg:rpm/cryptsetup-libs@2.3.7-7.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "cryptsetup-libs-2.3.7-7.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "curl",
+      "version": "7.61.1-34.el8_10.18.x86_64",
+      "purl": "pkg:rpm/curl@7.61.1-34.el8_10.18.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "curl-7.61.1-34.el8_10.18.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cyrus-sasl-lib",
+      "version": "2.1.27-6.el8_5.x86_64",
+      "purl": "pkg:rpm/cyrus-sasl-lib@2.1.27-6.el8_5.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD with advertising"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "cyrus-sasl-lib-2.1.27-6.el8_5.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dbus",
+      "version": "1.12.8-28.el8_10.x86_64",
+      "purl": "pkg:rpm/dbus@1.12.8-28.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(GPLv2+ or AFL) and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dbus-1.12.8-28.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dbus-common",
+      "version": "1.12.8-28.el8_10.noarch",
+      "purl": "pkg:rpm/dbus-common@1.12.8-28.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(GPLv2+ or AFL) and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dbus-common-1.12.8-28.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dbus-daemon",
+      "version": "1.12.8-28.el8_10.x86_64",
+      "purl": "pkg:rpm/dbus-daemon@1.12.8-28.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(GPLv2+ or AFL) and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dbus-daemon-1.12.8-28.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dbus-libs",
+      "version": "1.12.8-28.el8_10.x86_64",
+      "purl": "pkg:rpm/dbus-libs@1.12.8-28.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(GPLv2+ or AFL) and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dbus-libs-1.12.8-28.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dbus-tools",
+      "version": "1.12.8-28.el8_10.x86_64",
+      "purl": "pkg:rpm/dbus-tools@1.12.8-28.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(GPLv2+ or AFL) and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dbus-tools-1.12.8-28.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dejavu-fonts-common",
+      "version": "2.35-7.el8.noarch",
+      "purl": "pkg:rpm/dejavu-fonts-common@2.35-7.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Bitstream Vera and Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dejavu-fonts-common-2.35-7.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dejavu-sans-fonts",
+      "version": "2.35-7.el8.noarch",
+      "purl": "pkg:rpm/dejavu-sans-fonts@2.35-7.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Bitstream Vera and Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dejavu-sans-fonts-2.35-7.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "desktop-file-utils",
+      "version": "0.26-1.el8.x86_64",
+      "purl": "pkg:rpm/desktop-file-utils@0.26-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "desktop-file-utils-0.26-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "device-mapper",
+      "version": "1.02.181-15.el8_10.3.x86_64",
+      "purl": "pkg:rpm/device-mapper@1.02.181-15.el8_10.3.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "device-mapper-1.02.181-15.el8_10.3.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "device-mapper-libs",
+      "version": "1.02.181-15.el8_10.3.x86_64",
+      "purl": "pkg:rpm/device-mapper-libs@1.02.181-15.el8_10.3.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "device-mapper-libs-1.02.181-15.el8_10.3.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "diffutils",
+      "version": "3.6-6.el8.x86_64",
+      "purl": "pkg:rpm/diffutils@3.6-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "diffutils-3.6-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dracut",
+      "version": "049-246.git20260728.el8_10.x86_64",
+      "purl": "pkg:rpm/dracut@049-246.git20260728.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "dracut-049-246.git20260728.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "elfutils-debuginfod-client",
+      "version": "0.190-2.el8.x86_64",
+      "purl": "pkg:rpm/elfutils-debuginfod-client@0.190-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and (GPLv2+ or LGPLv3+)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "elfutils-debuginfod-client-0.190-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "elfutils-default-yama-scope",
+      "version": "0.190-2.el8.noarch",
+      "purl": "pkg:rpm/elfutils-default-yama-scope@0.190-2.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ or LGPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "elfutils-default-yama-scope-0.190-2.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "elfutils-libelf",
+      "version": "0.190-2.el8.x86_64",
+      "purl": "pkg:rpm/elfutils-libelf@0.190-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ or LGPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "elfutils-libelf-0.190-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "elfutils-libs",
+      "version": "0.190-2.el8.x86_64",
+      "purl": "pkg:rpm/elfutils-libs@0.190-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ or LGPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "elfutils-libs-0.190-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "emacs-filesystem",
+      "version": "26.1-15.el8_10.4.noarch",
+      "purl": "pkg:rpm/emacs-filesystem@26.1-15.el8_10.4.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and CC0-1.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "emacs-filesystem-26.1-15.el8_10.4.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "expat",
+      "version": "2.5.0-6.el8_10.x86_64",
+      "purl": "pkg:rpm/expat@2.5.0-6.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "expat-2.5.0-6.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "file",
+      "version": "5.33-27.el8_10.x86_64",
+      "purl": "pkg:rpm/file@5.33-27.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "file-5.33-27.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "file-libs",
+      "version": "5.33-27.el8_10.x86_64",
+      "purl": "pkg:rpm/file-libs@5.33-27.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "file-libs-5.33-27.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "filesystem",
+      "version": "3.8-6.el8.x86_64",
+      "purl": "pkg:rpm/filesystem@3.8-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "filesystem-3.8-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "findutils",
+      "version": "4.6.0-24.el8_10.x86_64",
+      "purl": "pkg:rpm/findutils@4.6.0-24.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "findutils-4.6.0-24.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fontconfig",
+      "version": "2.13.1-4.el8.x86_64",
+      "purl": "pkg:rpm/fontconfig@2.13.1-4.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT and Public Domain and UCD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "fontconfig-2.13.1-4.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fontpackages-filesystem",
+      "version": "1.44-22.el8.noarch",
+      "purl": "pkg:rpm/fontpackages-filesystem@1.44-22.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "fontpackages-filesystem-1.44-22.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "freeipmi",
+      "version": "1.6.20-1.el8_10.i686",
+      "purl": "pkg:rpm/freeipmi@1.6.20-1.el8_10.i686",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "freeipmi-1.6.20-1.el8_10.i686.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "freeipmi",
+      "version": "1.6.20-1.el8_10.x86_64",
+      "purl": "pkg:rpm/freeipmi@1.6.20-1.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "freeipmi-1.6.20-1.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "freetype",
+      "version": "2.9.1-10.el8_10.x86_64",
+      "purl": "pkg:rpm/freetype@2.9.1-10.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(FTL or GPLv2+) and BSD and MIT and Public Domain and zlib with acknowledgement"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "freetype-2.9.1-10.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fribidi",
+      "version": "1.0.4-9.el8.x86_64",
+      "purl": "pkg:rpm/fribidi@1.0.4-9.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and UCD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "fribidi-1.0.4-9.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gawk",
+      "version": "4.2.1-5.el8_10.x86_64",
+      "purl": "pkg:rpm/gawk@4.2.1-5.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GPLv2+ and LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gawk-4.2.1-5.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gdbm",
+      "version": "1.18-2.el8.x86_64",
+      "purl": "pkg:rpm/gdbm@1.18-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gdbm-1.18-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gdbm-libs",
+      "version": "1.18-2.el8.x86_64",
+      "purl": "pkg:rpm/gdbm-libs@1.18-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gdbm-libs-1.18-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gettext",
+      "version": "0.19.8.1-17.el8.x86_64",
+      "purl": "pkg:rpm/gettext@0.19.8.1-17.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gettext-0.19.8.1-17.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gettext-libs",
+      "version": "0.19.8.1-17.el8.x86_64",
+      "purl": "pkg:rpm/gettext-libs@0.19.8.1-17.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gettext-libs-0.19.8.1-17.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glib2",
+      "version": "2.56.4-178.el8_10.x86_64",
+      "purl": "pkg:rpm/glib2@2.56.4-178.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glib2-2.56.4-178.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glibc",
+      "version": "2.28-251.el8_10.48.i686",
+      "purl": "pkg:rpm/glibc@2.28-251.el8_10.48.i686",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and LGPLv2+ with exceptions and GPLv2+ and GPLv2+ with exceptions and BSD and Inner-Net and ISC and Public Domain and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glibc-2.28-251.el8_10.48.i686.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glibc",
+      "version": "2.28-251.el8_10.48.x86_64",
+      "purl": "pkg:rpm/glibc@2.28-251.el8_10.48.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and LGPLv2+ with exceptions and GPLv2+ and GPLv2+ with exceptions and BSD and Inner-Net and ISC and Public Domain and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glibc-2.28-251.el8_10.48.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glibc-all-langpacks",
+      "version": "2.28-251.el8_10.48.x86_64",
+      "purl": "pkg:rpm/glibc-all-langpacks@2.28-251.el8_10.48.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and LGPLv2+ with exceptions and GPLv2+ and GPLv2+ with exceptions and BSD and Inner-Net and ISC and Public Domain and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glibc-all-langpacks-2.28-251.el8_10.48.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glibc-common",
+      "version": "2.28-251.el8_10.48.x86_64",
+      "purl": "pkg:rpm/glibc-common@2.28-251.el8_10.48.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and LGPLv2+ with exceptions and GPLv2+ and GPLv2+ with exceptions and BSD and Inner-Net and ISC and Public Domain and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glibc-common-2.28-251.el8_10.48.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glibc-gconv-extra",
+      "version": "2.28-251.el8_10.48.i686",
+      "purl": "pkg:rpm/glibc-gconv-extra@2.28-251.el8_10.48.i686",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and LGPLv2+ with exceptions and GPLv2+ and GPLv2+ with exceptions and BSD and Inner-Net and ISC and Public Domain and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glibc-gconv-extra-2.28-251.el8_10.48.i686.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "glibc-gconv-extra",
+      "version": "2.28-251.el8_10.48.x86_64",
+      "purl": "pkg:rpm/glibc-gconv-extra@2.28-251.el8_10.48.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and LGPLv2+ with exceptions and GPLv2+ and GPLv2+ with exceptions and BSD and Inner-Net and ISC and Public Domain and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "glibc-gconv-extra-2.28-251.el8_10.48.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gmp",
+      "version": "6.1.2-11.el8.x86_64",
+      "purl": "pkg:rpm/gmp@6.1.2-11.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv3+ or GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gmp-6.1.2-11.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gnutls",
+      "version": "3.6.16-8.el8_10.6.x86_64",
+      "purl": "pkg:rpm/gnutls@3.6.16-8.el8_10.6.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gnutls-3.6.16-8.el8_10.6.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "graphite2",
+      "version": "1.3.10-10.el8.x86_64",
+      "purl": "pkg:rpm/graphite2@1.3.10-10.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(LGPLv2+ or GPLv2+ or MPL) and (Netscape or GPLv2+ or LGPLv2+)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "graphite2-1.3.10-10.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "grep",
+      "version": "3.1-6.el8.x86_64",
+      "purl": "pkg:rpm/grep@3.1-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "grep-3.1-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "grub2-common",
+      "version": "2.02-170.el8_10.3.noarch",
+      "purl": "pkg:rpm/grub2-common@2.02-170.el8_10.3.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "grub2-common-2.02-170.el8_10.3.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "grub2-tools",
+      "version": "2.02-170.el8_10.3.x86_64",
+      "purl": "pkg:rpm/grub2-tools@2.02-170.el8_10.3.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "grub2-tools-2.02-170.el8_10.3.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "grub2-tools-minimal",
+      "version": "2.02-170.el8_10.3.x86_64",
+      "purl": "pkg:rpm/grub2-tools-minimal@2.02-170.el8_10.3.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "grub2-tools-minimal-2.02-170.el8_10.3.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "grubby",
+      "version": "8.40-51.el8_10.x86_64",
+      "purl": "pkg:rpm/grubby@8.40-51.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "grubby-8.40-51.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gzip",
+      "version": "1.9-15.el8_10.x86_64",
+      "purl": "pkg:rpm/gzip@1.9-15.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "gzip-1.9-15.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hardlink",
+      "version": "1.3-6.el8.x86_64",
+      "purl": "pkg:rpm/hardlink@1.3-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "hardlink-1.3-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "harfbuzz",
+      "version": "1.7.5-4.el8.x86_64",
+      "purl": "pkg:rpm/harfbuzz@1.7.5-4.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "harfbuzz-1.7.5-4.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "info",
+      "version": "6.5-7.el8.x86_64",
+      "purl": "pkg:rpm/info@6.5-7.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "info-6.5-7.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "jbigkit-libs",
+      "version": "2.1-14.el8.x86_64",
+      "purl": "pkg:rpm/jbigkit-libs@2.1-14.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "jbigkit-libs-2.1-14.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "json-c",
+      "version": "0.13.1-3.el8.x86_64",
+      "purl": "pkg:rpm/json-c@0.13.1-3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "json-c-0.13.1-3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kbd",
+      "version": "2.0.4-11.el8_10.1.x86_64",
+      "purl": "pkg:rpm/kbd@2.0.4-11.el8_10.1.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "kbd-2.0.4-11.el8_10.1.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kbd-legacy",
+      "version": "2.0.4-11.el8_10.1.noarch",
+      "purl": "pkg:rpm/kbd-legacy@2.0.4-11.el8_10.1.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "kbd-legacy-2.0.4-11.el8_10.1.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kbd-misc",
+      "version": "2.0.4-11.el8_10.1.noarch",
+      "purl": "pkg:rpm/kbd-misc@2.0.4-11.el8_10.1.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "kbd-misc-2.0.4-11.el8_10.1.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "keyutils-libs",
+      "version": "1.5.10-9.el8.x86_64",
+      "purl": "pkg:rpm/keyutils-libs@1.5.10-9.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "keyutils-libs-1.5.10-9.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kmod",
+      "version": "25-20.el8.x86_64",
+      "purl": "pkg:rpm/kmod@25-20.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "kmod-25-20.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kmod-libs",
+      "version": "25-20.el8.x86_64",
+      "purl": "pkg:rpm/kmod-libs@25-20.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "kmod-libs-25-20.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kpartx",
+      "version": "0.8.4-44.el8_10.x86_64",
+      "purl": "pkg:rpm/kpartx@0.8.4-44.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "kpartx-0.8.4-44.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "krb5-libs",
+      "version": "1.18.2-34.el8_10.x86_64",
+      "purl": "pkg:rpm/krb5-libs@1.18.2-34.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "krb5-libs-1.18.2-34.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "less",
+      "version": "530-3.el8_10.x86_64",
+      "purl": "pkg:rpm/less@530-3.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ or BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "less-530-3.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libICE",
+      "version": "1.0.9-15.el8.x86_64",
+      "purl": "pkg:rpm/libICE@1.0.9-15.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libICE-1.0.9-15.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libRmath",
+      "version": "4.5.3-1.el8.x86_64",
+      "purl": "pkg:rpm/libRmath@4.5.3-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libRmath-4.5.3-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libSM",
+      "version": "1.2.3-1.el8.x86_64",
+      "purl": "pkg:rpm/libSM@1.2.3-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libSM-1.2.3-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libX11",
+      "version": "1.6.8-10.el8_10.x86_64",
+      "purl": "pkg:rpm/libX11@1.6.8-10.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libX11-1.6.8-10.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libX11-common",
+      "version": "1.6.8-10.el8_10.noarch",
+      "purl": "pkg:rpm/libX11-common@1.6.8-10.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libX11-common-1.6.8-10.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libXau",
+      "version": "1.0.9-3.el8.x86_64",
+      "purl": "pkg:rpm/libXau@1.0.9-3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libXau-1.0.9-3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libXext",
+      "version": "1.3.4-1.el8.x86_64",
+      "purl": "pkg:rpm/libXext@1.3.4-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libXext-1.3.4-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libXft",
+      "version": "2.3.3-1.el8.x86_64",
+      "purl": "pkg:rpm/libXft@2.3.3-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libXft-2.3.3-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libXmu",
+      "version": "1.1.3-1.el8.x86_64",
+      "purl": "pkg:rpm/libXmu@1.1.3-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libXmu-1.1.3-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libXrender",
+      "version": "0.9.10-8.el8_10.x86_64",
+      "purl": "pkg:rpm/libXrender@0.9.10-8.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libXrender-0.9.10-8.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libXt",
+      "version": "1.1.5-12.el8.x86_64",
+      "purl": "pkg:rpm/libXt@1.1.5-12.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libXt-1.1.5-12.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libacl",
+      "version": "2.4.0-1.el8_10.x86_64",
+      "purl": "pkg:rpm/libacl@2.4.0-1.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libacl-2.4.0-1.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libarchive",
+      "version": "3.3.3-7.el8_10.x86_64",
+      "purl": "pkg:rpm/libarchive@3.3.3-7.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libarchive-3.3.3-7.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libattr",
+      "version": "2.6.0-1.el8_10.x86_64",
+      "purl": "pkg:rpm/libattr@2.6.0-1.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libattr-2.6.0-1.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libblkid",
+      "version": "2.32.1-48.el8_10.x86_64",
+      "purl": "pkg:rpm/libblkid@2.32.1-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libblkid-2.32.1-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libcap",
+      "version": "2.48-6.el8_10.1.x86_64",
+      "purl": "pkg:rpm/libcap@2.48-6.el8_10.1.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD or GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libcap-2.48-6.el8_10.1.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libcap-ng",
+      "version": "0.7.11-1.el8.x86_64",
+      "purl": "pkg:rpm/libcap-ng@0.7.11-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libcap-ng-0.7.11-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libcom_err",
+      "version": "1.45.6-7.el8_10.x86_64",
+      "purl": "pkg:rpm/libcom_err@1.45.6-7.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libcom_err-1.45.6-7.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libcroco",
+      "version": "0.6.12-4.el8_2.1.x86_64",
+      "purl": "pkg:rpm/libcroco@0.6.12-4.el8_2.1.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libcroco-0.6.12-4.el8_2.1.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libcurl",
+      "version": "7.61.1-34.el8_10.18.x86_64",
+      "purl": "pkg:rpm/libcurl@7.61.1-34.el8_10.18.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libcurl-7.61.1-34.el8_10.18.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libdatrie",
+      "version": "0.2.9-7.el8.x86_64",
+      "purl": "pkg:rpm/libdatrie@0.2.9-7.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libdatrie-0.2.9-7.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libdb",
+      "version": "5.3.28-42.el8_4.x86_64",
+      "purl": "pkg:rpm/libdb@5.3.28-42.el8_4.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and LGPLv2 and Sleepycat"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libdb-5.3.28-42.el8_4.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libdb-utils",
+      "version": "5.3.28-42.el8_4.x86_64",
+      "purl": "pkg:rpm/libdb-utils@5.3.28-42.el8_4.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and LGPLv2 and Sleepycat"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libdb-utils-5.3.28-42.el8_4.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libdeflate",
+      "version": "1.9-3.el8.x86_64",
+      "purl": "pkg:rpm/libdeflate@1.9-3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libdeflate-1.9-3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libfdisk",
+      "version": "2.32.1-48.el8_10.x86_64",
+      "purl": "pkg:rpm/libfdisk@2.32.1-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libfdisk-2.32.1-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libffi",
+      "version": "3.1-24.el8.x86_64",
+      "purl": "pkg:rpm/libffi@3.1-24.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libffi-3.1-24.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgcc",
+      "version": "8.5.0-30.el8_10.x86_64",
+      "purl": "pkg:rpm/libgcc@8.5.0-30.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GPLv3+ with exceptions and GPLv2+ with exceptions and LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgcc-8.5.0-30.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgcrypt",
+      "version": "1.8.5-8.el8_10.i686",
+      "purl": "pkg:rpm/libgcrypt@1.8.5-8.el8_10.i686",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgcrypt-1.8.5-8.el8_10.i686.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgcrypt",
+      "version": "1.8.5-8.el8_10.x86_64",
+      "purl": "pkg:rpm/libgcrypt@1.8.5-8.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgcrypt-1.8.5-8.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgfortran",
+      "version": "8.5.0-30.el8_10.x86_64",
+      "purl": "pkg:rpm/libgfortran@8.5.0-30.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GPLv3+ with exceptions and GPLv2+ with exceptions and LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgfortran-8.5.0-30.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgomp",
+      "version": "8.5.0-30.el8_10.x86_64",
+      "purl": "pkg:rpm/libgomp@8.5.0-30.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GPLv3+ with exceptions and GPLv2+ with exceptions and LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgomp-8.5.0-30.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgpg-error",
+      "version": "1.31-1.el8.i686",
+      "purl": "pkg:rpm/libgpg-error@1.31-1.el8.i686",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgpg-error-1.31-1.el8.i686.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libgpg-error",
+      "version": "1.31-1.el8.x86_64",
+      "purl": "pkg:rpm/libgpg-error@1.31-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libgpg-error-1.31-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libicu",
+      "version": "60.3-2.el8_1.x86_64",
+      "purl": "pkg:rpm/libicu@60.3-2.el8_1.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT and UCD and Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libicu-60.3-2.el8_1.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libidn2",
+      "version": "2.2.0-1.el8.x86_64",
+      "purl": "pkg:rpm/libidn2@2.2.0-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(GPLv2+ or LGPLv3+) and GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libidn2-2.2.0-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libjpeg-turbo",
+      "version": "1.5.3-14.el8_10.x86_64",
+      "purl": "pkg:rpm/libjpeg-turbo@1.5.3-14.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "IJG"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libjpeg-turbo-1.5.3-14.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libkcapi",
+      "version": "1.4.0-3.el8_10.x86_64",
+      "purl": "pkg:rpm/libkcapi@1.4.0-3.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause OR GPL-2.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libkcapi-1.4.0-3.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libkcapi-hmaccalc",
+      "version": "1.4.0-3.el8_10.x86_64",
+      "purl": "pkg:rpm/libkcapi-hmaccalc@1.4.0-3.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause OR GPL-2.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libkcapi-hmaccalc-1.4.0-3.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libmount",
+      "version": "2.32.1-48.el8_10.x86_64",
+      "purl": "pkg:rpm/libmount@2.32.1-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libmount-2.32.1-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libnghttp2",
+      "version": "1.33.0-6.el8_10.3.x86_64",
+      "purl": "pkg:rpm/libnghttp2@1.33.0-6.el8_10.3.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libnghttp2-1.33.0-6.el8_10.3.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libnsl2",
+      "version": "1.2.0-2.20180605git4a062cf.el8.x86_64",
+      "purl": "pkg:rpm/libnsl2@1.2.0-2.20180605git4a062cf.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libnsl2-1.2.0-2.20180605git4a062cf.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libpng",
+      "version": "1.6.34-11.el8_10.x86_64",
+      "purl": "pkg:rpm/libpng@1.6.34-11.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "zlib"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libpng-1.6.34-11.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libpsl",
+      "version": "0.20.2-6.el8.x86_64",
+      "purl": "pkg:rpm/libpsl@0.20.2-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libpsl-0.20.2-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libpwquality",
+      "version": "1.4.4-6.el8.x86_64",
+      "purl": "pkg:rpm/libpwquality@1.4.4-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD or GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libpwquality-1.4.4-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libquadmath",
+      "version": "8.5.0-30.el8_10.x86_64",
+      "purl": "pkg:rpm/libquadmath@8.5.0-30.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GPLv3+ with exceptions and GPLv2+ with exceptions and LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libquadmath-8.5.0-30.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libseccomp",
+      "version": "2.5.2-1.el8.x86_64",
+      "purl": "pkg:rpm/libseccomp@2.5.2-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libseccomp-2.5.2-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libselinux",
+      "version": "2.9-11.el8_10.x86_64",
+      "purl": "pkg:rpm/libselinux@2.9-11.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libselinux-2.9-11.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libsemanage",
+      "version": "2.9-12.el8_10.x86_64",
+      "purl": "pkg:rpm/libsemanage@2.9-12.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libsemanage-2.9-12.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libsepol",
+      "version": "2.9-3.el8.x86_64",
+      "purl": "pkg:rpm/libsepol@2.9-3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libsepol-2.9-3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libsigsegv",
+      "version": "2.11-5.el8.x86_64",
+      "purl": "pkg:rpm/libsigsegv@2.11-5.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libsigsegv-2.11-5.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libsmartcols",
+      "version": "2.32.1-48.el8_10.x86_64",
+      "purl": "pkg:rpm/libsmartcols@2.32.1-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libsmartcols-2.32.1-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libssh",
+      "version": "0.9.6-17.el8_10.x86_64",
+      "purl": "pkg:rpm/libssh@0.9.6-17.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libssh-0.9.6-17.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libssh-config",
+      "version": "0.9.6-17.el8_10.noarch",
+      "purl": "pkg:rpm/libssh-config@0.9.6-17.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libssh-config-0.9.6-17.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libstdc++",
+      "version": "8.5.0-30.el8_10.x86_64",
+      "purl": "pkg:rpm/libstdc++@8.5.0-30.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and GPLv3+ with exceptions and GPLv2+ with exceptions and LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libstdc++-8.5.0-30.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libtasn1",
+      "version": "4.13-6.el8_10.x86_64",
+      "purl": "pkg:rpm/libtasn1@4.13-6.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libtasn1-4.13-6.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libthai",
+      "version": "0.1.27-2.el8.x86_64",
+      "purl": "pkg:rpm/libthai@0.1.27-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libthai-0.1.27-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libtiff",
+      "version": "4.0.9-39.el8_10.x86_64",
+      "purl": "pkg:rpm/libtiff@4.0.9-39.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "libtiff"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libtiff-4.0.9-39.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libtirpc",
+      "version": "1.1.4-12.el8_10.x86_64",
+      "purl": "pkg:rpm/libtirpc@1.1.4-12.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "SISSL and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libtirpc-1.1.4-12.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libunistring",
+      "version": "0.9.9-3.el8.x86_64",
+      "purl": "pkg:rpm/libunistring@0.9.9-3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ or LGPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libunistring-0.9.9-3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libutempter",
+      "version": "1.1.6-14.el8.x86_64",
+      "purl": "pkg:rpm/libutempter@1.1.6-14.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libutempter-1.1.6-14.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libuuid",
+      "version": "2.32.1-48.el8_10.x86_64",
+      "purl": "pkg:rpm/libuuid@2.32.1-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libuuid-2.32.1-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libverto",
+      "version": "0.3.2-2.el8.x86_64",
+      "purl": "pkg:rpm/libverto@0.3.2-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libverto-0.3.2-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libxcb",
+      "version": "1.13.1-1.el8.x86_64",
+      "purl": "pkg:rpm/libxcb@1.13.1-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libxcb-1.13.1-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libxcrypt",
+      "version": "4.1.1-6.el8.x86_64",
+      "purl": "pkg:rpm/libxcrypt@4.1.1-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and BSD and Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libxcrypt-4.1.1-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libxkbcommon",
+      "version": "0.9.1-1.el8.x86_64",
+      "purl": "pkg:rpm/libxkbcommon@0.9.1-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libxkbcommon-0.9.1-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libxml2",
+      "version": "2.9.7-21.el8_10.10.x86_64",
+      "purl": "pkg:rpm/libxml2@2.9.7-21.el8_10.10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libxml2-2.9.7-21.el8_10.10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libzstd",
+      "version": "1.4.4-1.el8.x86_64",
+      "purl": "pkg:rpm/libzstd@1.4.4-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "libzstd-1.4.4-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lua-libs",
+      "version": "5.3.4-12.el8.x86_64",
+      "purl": "pkg:rpm/lua-libs@5.3.4-12.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "lua-libs-5.3.4-12.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lz4-libs",
+      "version": "1.8.3-5.el8_10.x86_64",
+      "purl": "pkg:rpm/lz4-libs@1.8.3-5.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "lz4-libs-1.8.3-5.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "memstrack",
+      "version": "0.2.5-2.el8.x86_64",
+      "purl": "pkg:rpm/memstrack@0.2.5-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "memstrack-0.2.5-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "mpfr",
+      "version": "3.1.6-1.el8.x86_64",
+      "purl": "pkg:rpm/mpfr@3.1.6-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv3+ and GPLv3+ and GFDL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "mpfr-3.1.6-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ncurses",
+      "version": "6.1-10.20180224.el8.x86_64",
+      "purl": "pkg:rpm/ncurses@6.1-10.20180224.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "ncurses-6.1-10.20180224.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ncurses-base",
+      "version": "6.1-10.20180224.el8.noarch",
+      "purl": "pkg:rpm/ncurses-base@6.1-10.20180224.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "ncurses-base-6.1-10.20180224.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ncurses-libs",
+      "version": "6.1-10.20180224.el8.x86_64",
+      "purl": "pkg:rpm/ncurses-libs@6.1-10.20180224.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "ncurses-libs-6.1-10.20180224.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "nettle",
+      "version": "3.4.1-7.el8.x86_64",
+      "purl": "pkg:rpm/nettle@3.4.1-7.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv3+ or GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "nettle-3.4.1-7.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "novnc",
+      "version": "1.3.0-5.el8.noarch",
+      "purl": "pkg:rpm/novnc@1.3.0-5.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "novnc-1.3.0-5.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openblas",
+      "version": "0.3.15-6.el8.x86_64",
+      "purl": "pkg:rpm/openblas@0.3.15-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openblas-0.3.15-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openblas-openmp",
+      "version": "0.3.15-6.el8.x86_64",
+      "purl": "pkg:rpm/openblas-openmp@0.3.15-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openblas-openmp-0.3.15-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openblas-threads",
+      "version": "0.3.15-6.el8.x86_64",
+      "purl": "pkg:rpm/openblas-threads@0.3.15-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openblas-threads-0.3.15-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openldap",
+      "version": "2.4.46-21.el8_10.x86_64",
+      "purl": "pkg:rpm/openldap@2.4.46-21.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "OpenLDAP"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openldap-2.4.46-21.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openssl",
+      "version": "1.1.1k-18.el8_6.x86_64",
+      "purl": "pkg:rpm/openssl@1.1.1k-18.el8_6.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "OpenSSL and ASL 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openssl-1.1.1k-18.el8_6.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openssl-libs",
+      "version": "1.1.1k-18.el8_6.x86_64",
+      "purl": "pkg:rpm/openssl-libs@1.1.1k-18.el8_6.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "OpenSSL and ASL 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openssl-libs-1.1.1k-18.el8_6.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openssl-pkcs11",
+      "version": "0.4.10-3.el8.x86_64",
+      "purl": "pkg:rpm/openssl-pkcs11@0.4.10-3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "openssl-pkcs11-0.4.10-3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "os-prober",
+      "version": "1.74-11.el8_10.x86_64",
+      "purl": "pkg:rpm/os-prober@1.74-11.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and GPL+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "os-prober-1.74-11.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "p11-kit",
+      "version": "0.23.22-2.el8.x86_64",
+      "purl": "pkg:rpm/p11-kit@0.23.22-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "p11-kit-0.23.22-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "p11-kit-trust",
+      "version": "0.23.22-2.el8.x86_64",
+      "purl": "pkg:rpm/p11-kit-trust@0.23.22-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "p11-kit-trust-0.23.22-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pam",
+      "version": "1.3.1-40.el8_10.x86_64",
+      "purl": "pkg:rpm/pam@1.3.1-40.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "pam-1.3.1-40.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pango",
+      "version": "1.42.4-8.el8.x86_64",
+      "purl": "pkg:rpm/pango@1.42.4-8.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "pango-1.42.4-8.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pcre",
+      "version": "8.42-6.el8.x86_64",
+      "purl": "pkg:rpm/pcre@8.42-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "pcre-8.42-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pcre2",
+      "version": "10.32-4.el8_10.x86_64",
+      "purl": "pkg:rpm/pcre2@10.32-4.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "pcre2-10.32-4.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pigz",
+      "version": "2.4-4.el8.x86_64",
+      "purl": "pkg:rpm/pigz@2.4-4.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "zlib"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "pigz-2.4-4.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pixman",
+      "version": "0.38.4-4.el8.x86_64",
+      "purl": "pkg:rpm/pixman@0.38.4-4.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "pixman-0.38.4-4.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "platform-python",
+      "version": "3.6.8-79.el8_10.x86_64",
+      "purl": "pkg:rpm/platform-python@3.6.8-79.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Python"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "platform-python-3.6.8-79.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "platform-python-pip",
+      "version": "9.0.3-24.el8.noarch",
+      "purl": "pkg:rpm/platform-python-pip@9.0.3-24.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT and Python and ASL 2.0 and BSD and ISC and LGPLv2 and MPLv2.0 and (ASL 2.0 or BSD)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "platform-python-pip-9.0.3-24.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "platform-python-setuptools",
+      "version": "39.2.0-9.el8_10.noarch",
+      "purl": "pkg:rpm/platform-python-setuptools@39.2.0-9.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "platform-python-setuptools-39.2.0-9.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "popt",
+      "version": "1.18-1.el8.x86_64",
+      "purl": "pkg:rpm/popt@1.18-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "popt-1.18-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "procps-ng",
+      "version": "3.3.15-14.el8.x86_64",
+      "purl": "pkg:rpm/procps-ng@3.3.15-14.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL+ and GPLv2 and GPLv2+ and GPLv3+ and LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "procps-ng-3.3.15-14.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "publicsuffix-list-dafsa",
+      "version": "20180723-1.el8.noarch",
+      "purl": "pkg:rpm/publicsuffix-list-dafsa@20180723-1.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MPLv2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "publicsuffix-list-dafsa-20180723-1.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-cffi",
+      "version": "1.11.5-6.el8.x86_64",
+      "purl": "pkg:rpm/python3-cffi@1.11.5-6.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-cffi-1.11.5-6.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-chardet",
+      "version": "3.0.4-7.el8.noarch",
+      "purl": "pkg:rpm/python3-chardet@3.0.4-7.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-chardet-3.0.4-7.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-cryptography",
+      "version": "3.2.1-8.el8_10.x86_64",
+      "purl": "pkg:rpm/python3-cryptography@3.2.1-8.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "ASL 2.0 or BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-cryptography-3.2.1-8.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-idna",
+      "version": "2.5-8.el8_10.noarch",
+      "purl": "pkg:rpm/python3-idna@2.5-8.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and Python and Unicode"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-idna-2.5-8.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-jwcrypto",
+      "version": "0.5.0-2.module+el8.10.0+21692+c9b201bc.noarch",
+      "purl": "pkg:rpm/python3-jwcrypto@0.5.0-2.module+el8.10.0+21692+c9b201bc.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-jwcrypto-0.5.0-2.module+el8.10.0+21692+c9b201bc.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-libs",
+      "version": "3.6.8-79.el8_10.x86_64",
+      "purl": "pkg:rpm/python3-libs@3.6.8-79.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Python"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-libs-3.6.8-79.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-numpy",
+      "version": "1.14.3-10.el8.x86_64",
+      "purl": "pkg:rpm/python3-numpy@1.14.3-10.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and Python"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-numpy-1.14.3-10.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-pip",
+      "version": "9.0.3-24.el8.noarch",
+      "purl": "pkg:rpm/python3-pip@9.0.3-24.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT and Python and ASL 2.0 and BSD and ISC and LGPLv2 and MPLv2.0 and (ASL 2.0 or BSD)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-pip-9.0.3-24.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-pip-wheel",
+      "version": "9.0.3-24.el8.noarch",
+      "purl": "pkg:rpm/python3-pip-wheel@9.0.3-24.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT and Python and ASL 2.0 and BSD and ISC and LGPLv2 and MPLv2.0 and (ASL 2.0 or BSD)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-pip-wheel-9.0.3-24.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-ply",
+      "version": "3.9-9.el8.noarch",
+      "purl": "pkg:rpm/python3-ply@3.9-9.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-ply-3.9-9.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-pycparser",
+      "version": "2.14-14.el8.noarch",
+      "purl": "pkg:rpm/python3-pycparser@2.14-14.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-pycparser-2.14-14.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-pysocks",
+      "version": "1.6.8-3.el8.noarch",
+      "purl": "pkg:rpm/python3-pysocks@1.6.8-3.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-pysocks-1.6.8-3.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-redis",
+      "version": "3.5.3-1.el8.noarch",
+      "purl": "pkg:rpm/python3-redis@3.5.3-1.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-redis-3.5.3-1.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-requests",
+      "version": "2.20.0-6.el8_10.noarch",
+      "purl": "pkg:rpm/python3-requests@2.20.0-6.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "ASL 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-requests-2.20.0-6.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-setuptools",
+      "version": "39.2.0-9.el8_10.noarch",
+      "purl": "pkg:rpm/python3-setuptools@39.2.0-9.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-setuptools-39.2.0-9.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-setuptools-wheel",
+      "version": "39.2.0-9.el8_10.noarch",
+      "purl": "pkg:rpm/python3-setuptools-wheel@39.2.0-9.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-setuptools-wheel-39.2.0-9.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-simplejson",
+      "version": "3.17.0-2.el8.x86_64",
+      "purl": "pkg:rpm/python3-simplejson@3.17.0-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "(MIT or AFL) and (MIT or GPLv2)"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-simplejson-3.17.0-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-six",
+      "version": "1.11.0-8.el8.noarch",
+      "purl": "pkg:rpm/python3-six@1.11.0-8.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-six-1.11.0-8.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-urllib3",
+      "version": "1.24.2-11.el8_10.noarch",
+      "purl": "pkg:rpm/python3-urllib3@1.24.2-11.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-urllib3-1.24.2-11.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python3-websockify",
+      "version": "0.11.0-1.el8.noarch",
+      "purl": "pkg:rpm/python3-websockify@0.11.0-1.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python3-websockify-0.11.0-1.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python36",
+      "version": "3.6.8-39.module+el8.10.0+20784+edafcd43.x86_64",
+      "purl": "pkg:rpm/python36@3.6.8-39.module+el8.10.0+20784+edafcd43.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Python"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "python36-3.6.8-39.module+el8.10.0+20784+edafcd43.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "readline",
+      "version": "7.0-10.el8.x86_64",
+      "purl": "pkg:rpm/readline@7.0-10.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "readline-7.0-10.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "redhat-release",
+      "version": "8.10-0.3.el8.x86_64",
+      "purl": "pkg:rpm/redhat-release@8.10-0.3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "redhat-release-8.10-0.3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "redhat-release-eula",
+      "version": "8.10-0.3.el8.x86_64",
+      "purl": "pkg:rpm/redhat-release-eula@8.10-0.3.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "redhat-release-eula-8.10-0.3.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rpm",
+      "version": "4.14.3-32.el8_10.x86_64",
+      "purl": "pkg:rpm/rpm@4.14.3-32.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "rpm-4.14.3-32.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rpm-libs",
+      "version": "4.14.3-32.el8_10.x86_64",
+      "purl": "pkg:rpm/rpm-libs@4.14.3-32.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and LGPLv2+ with exceptions"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "rpm-libs-4.14.3-32.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sed",
+      "version": "4.5-5.el8_10.x86_64",
+      "purl": "pkg:rpm/sed@4.5-5.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "sed-4.5-5.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "setup",
+      "version": "2.12.2-9.el8.noarch",
+      "purl": "pkg:rpm/setup@2.12.2-9.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "setup-2.12.2-9.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "shadow-utils",
+      "version": "4.6-23.el8_10.x86_64",
+      "purl": "pkg:rpm/shadow-utils@4.6-23.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "shadow-utils-4.6-23.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "shared-mime-info",
+      "version": "1.9-4.el8.x86_64",
+      "purl": "pkg:rpm/shared-mime-info@1.9-4.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "shared-mime-info-1.9-4.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sqlite-libs",
+      "version": "3.26.0-21.el8_10.x86_64",
+      "purl": "pkg:rpm/sqlite-libs@3.26.0-21.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "sqlite-libs-3.26.0-21.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "systemd",
+      "version": "239-82.el8_10.19.x86_64",
+      "purl": "pkg:rpm/systemd@239-82.el8_10.19.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and MIT and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "systemd-239-82.el8_10.19.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "systemd-libs",
+      "version": "239-82.el8_10.19.x86_64",
+      "purl": "pkg:rpm/systemd-libs@239-82.el8_10.19.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "systemd-libs-239-82.el8_10.19.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "systemd-pam",
+      "version": "239-82.el8_10.19.x86_64",
+      "purl": "pkg:rpm/systemd-pam@239-82.el8_10.19.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+ and MIT and GPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "systemd-pam-239-82.el8_10.19.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "systemd-udev",
+      "version": "239-82.el8_10.19.x86_64",
+      "purl": "pkg:rpm/systemd-udev@239-82.el8_10.19.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPLv2+"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "systemd-udev-239-82.el8_10.19.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tcl",
+      "version": "8.6.8-2.el8.x86_64",
+      "purl": "pkg:rpm/tcl@8.6.8-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "TCL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "tcl-8.6.8-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tk",
+      "version": "8.6.8-1.el8.x86_64",
+      "purl": "pkg:rpm/tk@8.6.8-1.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "TCL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "tk-8.6.8-1.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tre",
+      "version": "0.8.0-27.20140228gitc2f5d13.el8.x86_64",
+      "purl": "pkg:rpm/tre@0.8.0-27.20140228gitc2f5d13.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "tre-0.8.0-27.20140228gitc2f5d13.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tre-common",
+      "version": "0.8.0-27.20140228gitc2f5d13.el8.noarch",
+      "purl": "pkg:rpm/tre-common@0.8.0-27.20140228gitc2f5d13.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "tre-common-0.8.0-27.20140228gitc2f5d13.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "trousers",
+      "version": "0.3.15-2.el8.x86_64",
+      "purl": "pkg:rpm/trousers@0.3.15-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "trousers-0.3.15-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "trousers-lib",
+      "version": "0.3.15-2.el8.x86_64",
+      "purl": "pkg:rpm/trousers-lib@0.3.15-2.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "trousers-lib-0.3.15-2.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tzdata",
+      "version": "2026e-1.el8_10.noarch",
+      "purl": "pkg:rpm/tzdata@2026e-1.el8_10.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "tzdata-2026e-1.el8_10.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "unzip",
+      "version": "6.0-48.el8_10.x86_64",
+      "purl": "pkg:rpm/unzip@6.0-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "unzip-6.0-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "util-linux",
+      "version": "2.32.1-48.el8_10.x86_64",
+      "purl": "pkg:rpm/util-linux@2.32.1-48.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2 and GPLv2+ and LGPLv2+ and BSD with advertising and Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "util-linux-2.32.1-48.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "which",
+      "version": "2.21-21.el8_10.x86_64",
+      "purl": "pkg:rpm/which@2.21-21.el8_10.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv3"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "which-2.21-21.el8_10.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xdg-utils",
+      "version": "1.1.2-5.el8.noarch",
+      "purl": "pkg:rpm/xdg-utils@1.1.2-5.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "xdg-utils-1.1.2-5.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xkeyboard-config",
+      "version": "2.28-1.el8.noarch",
+      "purl": "pkg:rpm/xkeyboard-config@2.28-1.el8.noarch",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "xkeyboard-config-2.28-1.el8.noarch.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xz",
+      "version": "5.2.4-4.el8_6.x86_64",
+      "purl": "pkg:rpm/xz@5.2.4-4.el8_6.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2+ and Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "xz-5.2.4-4.el8_6.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xz-libs",
+      "version": "5.2.4-4.el8_6.x86_64",
+      "purl": "pkg:rpm/xz-libs@5.2.4-4.el8_6.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "xz-libs-5.2.4-4.el8_6.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "zip",
+      "version": "3.0-23.el8.x86_64",
+      "purl": "pkg:rpm/zip@3.0-23.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "zip-3.0-23.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "zlib",
+      "version": "1.2.11-25.el8.x86_64",
+      "purl": "pkg:rpm/zlib@1.2.11-25.el8.x86_64",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "name": "zlib and Boost"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "cops:dep-group",
+          "value": "rpm-bundle-member"
+        },
+        {
+          "name": "file",
+          "value": "zlib-1.2.11-25.el8.x86_64.rpm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ajv",
+      "version": "8.20.0",
+      "purl": "pkg:npm/ajv@8.20.0",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "entities",
+      "version": "6.0.1",
+      "purl": "pkg:npm/entities@6.0.1",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-2-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fast-deep-equal",
+      "version": "3.1.3",
+      "purl": "pkg:npm/fast-deep-equal@3.1.3",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fast-uri",
+      "version": "3.1.9",
+      "purl": "pkg:npm/fast-uri@3.1.9",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "json-schema-traverse",
+      "version": "1.0.0",
+      "purl": "pkg:npm/json-schema-traverse@1.0.0",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "parse5",
+      "version": "7.3.0",
+      "purl": "pkg:npm/parse5@7.3.0",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "require-from-string",
+      "version": "2.0.2",
+      "purl": "pkg:npm/require-from-string@2.0.2",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "saxes",
+      "version": "6.0.0",
+      "purl": "pkg:npm/saxes@6.0.0",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "ISC"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "simple-icons",
+      "version": "16.28.0",
+      "purl": "pkg:npm/simple-icons@16.28.0",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "CC0-1.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xmlchars",
+      "version": "2.2.0",
+      "purl": "pkg:npm/xmlchars@2.2.0",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "dev_only",
+          "value": "true"
+        },
+        {
+          "name": "note",
+          "value": "archify skill tooling \u2014 not shipped"
+        }
+      ]
+    }
+  ]
+}
