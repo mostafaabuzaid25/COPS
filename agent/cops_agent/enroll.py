@@ -557,8 +557,9 @@ def cmd_setup(args):
         "network_facts": net_facts,
         "hostname": cn,
         "fqdn": socket.getfqdn(),
-        # BMC-IP canonical identity — local in-band detection, never a
-        # hostname-derived guess.
+        # BMC identity fields — in-band detection is retired; the agent
+        # reports empty honestly.  Binding comes from operator
+        # assignment / registry aliases, never a node-local probe.
         "bmc_ip": bmc[0],
         "bmc_ip_source": bmc[1],
         "bmc_ip_detected_at": bmc[2],

@@ -288,8 +288,10 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
                           else getattr(cfg, "network_facts", {})),
         "hostname": os_ident.get("hostname"),
         "fqdn": os_ident.get("fqdn"),
-        # BMC-IP canonical identity (local in-band detection, cached) —
-        # management reconciles agent <-> racks.csv on this key.
+        # BMC identity fields — in-band detection is retired; the agent
+        # reports empty honestly (pre-retirement agents in the field
+        # still report their legacy values).  Management-side binding
+        # uses operator assignment / registry aliases, never this field.
         "bmc_ip": bmc[0],
         "bmc_ip_source": bmc[1],
         "bmc_ip_detected_at": bmc[2],
