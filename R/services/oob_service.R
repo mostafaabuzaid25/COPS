@@ -60,11 +60,13 @@ cops_oob_enabled <- function() {
 # --- endpoint / credential resolution ---------------------------------------
 
 #' Resolve the verified OOB endpoint for a node.  Route authority is explicit
-#' relationships only: operator assignment (bmc_ip_assigned) -> exact
-#' inventory bmc_ip -> exact-key operator bmc_map over recorded
-#' names/aliases.  NO string transforms, no drac-prefix guessing, no
-#' ssh_host, and NO executable discovery — the agent-reported agent_bmc_ip
-#' and bare registry bmc_ip are diagnostic metadata, never binding
+#' relationships only: operator assignment (bmc_ip_assigned) -> the
+#' operator-authored inventory address (bmc_ip_assigned / bmc_ip_mirror on
+#' the inventory record, or a bare CSV bmc_ip column) -> exact-key operator
+#' bmc_map over recorded names/aliases.  NO string transforms, no
+#' drac-prefix guessing, no ssh_host, and NO executable discovery — the
+#' agent-reported agent_bmc_ip, bare registry bmc_ip, and the frame's
+#' coalesced effective bmc_ip are diagnostic metadata, never binding
 #' authority.  `binding_source` records which authority produced the
 #' selected address.  A resolver exception or a malformed conflict-check
 #' result fails closed as binding_unavailable — resolution never falls
@@ -90,10 +92,11 @@ cops_oob_endpoint <- function(node) {
   }
 
   # Route precedence — explicit relationships only, no executable
-  # discovery: operator assignment (bmc_ip_assigned) -> exact inventory
-  # bmc_ip -> exact-key operator bmc_map over the asset's recorded
-  # names/aliases.  Bare registry bmc_ip and the agent-reported
-  # agent_bmc_ip are diagnostic metadata only — never binding authority.
+  # discovery: operator assignment (bmc_ip_assigned) -> operator-authored
+  # inventory address -> exact-key operator bmc_map over the asset's
+  # recorded names/aliases.  Bare registry bmc_ip, the agent-reported
+  # agent_bmc_ip, and the frame's coalesced effective bmc_ip are
+  # diagnostic metadata only — never binding authority.
   bmc_ip <- ""; binding_source <- ""
   assigned <- if (!is.null(asset))
     cops_registry_str(asset$bmc_ip_assigned) else NA_character_
@@ -118,7 +121,29 @@ cops_oob_endpoint <- function(node) {
                     error = function(e) NULL)
   }
   if (!nzchar(bmc_ip)) {
-    cand <- if (!is.null(inv)) cops_clean_scalar(inv$bmc_ip) else ""
+    # Inventory tier — operator-AUTHORED addresses only.  The registry
+    # frame projects an effective bmc_ip that coalesces assigned ->
+    # agent report -> authored mirror, so a bare bmc_ip can be nothing
+    # but an echo of the agent's own report: diagnostic metadata, never
+    # route authority.  Authored columns (assignment, mirror) bind
+    # directly; a bare bmc_ip binds only when the record carries no
+    # provenance columns (CSV-shaped rows where bmc_ip IS the authored
+    # field) or differs from the agent's report.
+    cand <- ""
+    if (!is.null(inv)) {
+      authored <- c(cops_clean_scalar(inv$bmc_ip_assigned),
+                    cops_clean_scalar(inv$bmc_ip_mirror))
+      authored <- authored[nzchar(authored)]
+      if (length(authored)) {
+        cand <- authored[1L]
+      } else {
+        eff <- cops_clean_scalar(inv$bmc_ip)
+        agent_hint <- cops_clean_scalar(inv$agent_bmc_ip)
+        if (!"agent_bmc_ip" %in% names(inv) ||
+            !nzchar(agent_hint) || !identical(eff, agent_hint))
+          cand <- eff
+      }
+    }
     if (nzchar(cand) && cops_validate_bmc_ipv4(cand)) {
       bmc_ip <- cand; binding_source <- "inventory"
     }

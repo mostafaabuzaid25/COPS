@@ -713,6 +713,27 @@ ep <- cops_oob_endpoint("node340")
 expect(isTRUE(ep$ok) && identical(ep$bmc_ip, "192.0.2.41") &&
        identical(ep$binding_source, "inventory"),
        "exact inventory bmc_ip binds with inventory provenance")
+# 4b. an effective inventory bmc_ip that merely echoes the agent's own
+#     report is diagnostic metadata, never binding authority — the frame
+#     coalesce (assigned -> agent -> mirror) must not leak the agent
+#     value through this tier.
+.test_env$inventory$agent_bmc_ip <- "192.0.2.99"
+.test_env$inventory$bmc_ip_assigned <- ""
+.test_env$inventory$bmc_ip_mirror <- ""
+.test_env$inventory$bmc_ip <- "192.0.2.99"
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "bmc_address_missing"),
+       "agent-echoed effective inventory bmc_ip is not binding authority")
+# 4c. an operator-authored mirror binds even when it equals the agent
+#     report — authored intent beats echo suspicion.
+.test_env$inventory$bmc_ip_mirror <- "192.0.2.99"
+ep <- cops_oob_endpoint("node340")
+expect(isTRUE(ep$ok) && identical(ep$binding_source, "inventory") &&
+       identical(ep$bmc_ip, "192.0.2.99"),
+       "authored inventory mirror binds even when it equals the agent report")
+.test_env$inventory$bmc_ip_assigned <- NULL
+.test_env$inventory$bmc_ip_mirror <- NULL
+.test_env$inventory$agent_bmc_ip <- NULL
 # 5. exact operator bmc_map over recorded aliases
 .test_env$inventory$bmc_ip <- ""
 .test_env$bmc_map <- c(node340 = "192.0.2.42")
