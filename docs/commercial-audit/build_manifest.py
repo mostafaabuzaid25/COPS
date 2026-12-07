@@ -139,6 +139,16 @@ REVIEWED = {
         "F-008",
         "Fixture pins COPS_INSTITUTIONAL_DOMAIN=case.edu",
     ),
+    "R/services/snmp_service.R": (
+        "FIXED AND VERIFIED",
+        "F-009",
+        "MIB-loader noise suppressed (MIBS=) and filtered from results",
+    ),
+    "tests/test_snmp_collector.R": (
+        "FIXED AND VERIFIED",
+        "F-009",
+        "Section 17 asserts MIBS= exec + noise filtering (60 checks)",
+    ),
     "LICENSE": ("IP-001", "Root MIT license inspected; ownership unverified"),
     "renv.lock": ("SBOM-001", "R dependency manifest located; full review pending"),
     "packaging/pypi/cops-agent/pyproject.toml": (
