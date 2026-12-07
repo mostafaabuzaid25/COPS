@@ -210,12 +210,21 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
     cap <- if (unit == "percent") "OF 100%" else paste("/", round(m, 1), unit)
   }
   fill <- cops_progress_fill_style(pct / 100)
-  div(class = paste("cops-ds-progress", kind),
+  # Keep the overlay text readable: for narrow fills it trails the fill on
+  # the empty track (theme text colour); once the dark gradient fill would
+  # sit under it the label moves onto the fill and goes light.  The cap
+  # flips light only when the fill reaches the right edge.
+  label_on_fill <- bar_pct >= 60
+  div(class = paste("cops-ds-progress", kind,
+                    if (label_on_fill) "is-fill" else "is-track"),
     div(class = "cops-ds-progress-bar",
         style = sprintf("width:%.2f%%; %s", bar_pct, fill)),
     div(class = "cops-ds-progress-text",
+        style = if (!label_on_fill)
+          sprintf("padding-left:calc(%.2f%% + 6px);", bar_pct),
         span(class = "cops-ds-progress-label", label),
-        span(class = "cops-ds-progress-cap", cap))
+        span(class = if (bar_pct >= 88)
+          "cops-ds-progress-cap on-fill" else "cops-ds-progress-cap", cap))
   )
 }
 

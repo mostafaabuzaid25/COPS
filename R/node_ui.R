@@ -401,8 +401,8 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
       cops_ds_dl(
         cops_ds_kv("GPU count", cops_ds_default(gpu$count)),
         cops_ds_kv("GPU model", cops_ds_default(gpu$model)),
-        cops_ds_kv("Utilization",
-          cops_ds_progress(cops_metric_value(gpu$utilization_pct), max_value = 100, unit = "percent", mode = "gpu")),
+        cops_ds_kv("Utilization (max)",
+          cops_ds_progress(cops_metric_value(gpu$utilization_max_pct), max_value = 100, unit = "percent", mode = "gpu")),
         cops_ds_kv("Temperature (max)",
           cops_ds_progress(suppressWarnings(as.numeric(gpu$temperature_max_c)[1]),
                           max_value = 100, unit = "C", mode = "temperature")),
