@@ -287,6 +287,11 @@ printf '%s\n' "$GIT_STATUS" > "$GIT_STATUS_FILE"
 BUNDLE_RV=""
 [ -f "$ROOTFS/cops-rpms/.releasever" ] && \
   BUNDLE_RV="$(sed -n 's/^releasever=//p' "$ROOTFS/cops-rpms/.releasever" | head -1)"
+# The kickstart media is EL9 — a bundle stamped for another release can
+# never satisfy the installed sysroot (post-install refuses it loudly).
+if [ -n "$BUNDLE_RV" ] && [ "$BUNDLE_RV" != "9" ]; then
+  echo "iso-build: WARNING — cops-rpms bundle targets el${BUNDLE_RV} but this media is EL9; rebuild with 'bin/cops-iso-deps --releasever 9'" >&2
+fi
 python3 - "$MANIFEST" "$VER" "$GIT_COMMIT" "$GIT_DIRTY" "$CLEAN" \
           "$PAYLOAD_SHA" "$PAYLOAD_BYTES" "$FILE_COUNT" "$BASE_ISO" \
           "$BASE_SHA256_EXPECT" "$GIT_STATUS_FILE" "$BUNDLE_RV" \

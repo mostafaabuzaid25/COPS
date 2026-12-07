@@ -199,6 +199,19 @@ check "post-install dies naming missing deps" \
       "grep -q 'runtime dependencies missing' '$PI'"
 check "post-install verifies novnc dir" \
       "grep -q 'usr/share/novnc' '$PI'"
+# Bundle/target release integrity: the rpm closure is releasever-specific
+# — it must be derived from the installed sysroot and cross-checked
+# against the bundle stamp, never a hardcoded default.
+check "post-install derives releasever from target os-release" \
+      "grep -q 'etc/os-release' '$PI'"
+check "post-install reads the bundle .releasever stamp" \
+      "grep -q 'cops-rpms/.releasever' '$PI'"
+check "bundle/target release mismatch is fatal" \
+      "grep -q 'bin/cops-iso-deps --releasever' '$PI'"
+check "no silent releasever default remains" \
+      "! grep -q 'COPS_OS_RELEASE:-8' '$PI'"
+check "iso-build warns on bundle/media release mismatch" \
+      "grep -q 'rebuild with .bin/cops-iso-deps --releasever 9' '$IB'"
 for bin in ipmi-sensors ipmi-sel ipmipower ipmiconsole websockify snmpget git jq tmux; do
   check "post-install preflight covers $bin" "grep -q '$bin' '$PI'"
 done

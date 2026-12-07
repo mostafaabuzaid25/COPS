@@ -53,7 +53,25 @@ if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&
   mkdir -p "$ROOT/var/tmp/cops-rpms"
   cp -r "$REPO_DIR"/cops-rpms/. "$ROOT/var/tmp/cops-rpms/" \
     || die "staging bundled rpms into target failed"
-  dnf --installroot="$ROOT" --releasever="${COPS_OS_RELEASE:-8}" install -y --allowerasing \
+  # Releasever comes from the INSTALLED sysroot's os-release — never a
+  # hardcoded default.  The bundle's .releasever stamp (written by
+  # cops-iso-deps) must match the target exactly: a closure built for a
+  # different release cannot resolve here and must fail loudly, never
+  # ship as a half-broken runtime.
+  TARGET_REL="${COPS_OS_RELEASE:-}"
+  if [ -z "$TARGET_REL" ]; then
+    TARGET_REL="$(awk -F= '$1=="VERSION_ID" \
+      { gsub(/"/, "", $2); sub(/\..*/, "", $2); print $2 }' \
+      "$ROOT/etc/os-release" 2>/dev/null || true)"
+  fi
+  [ -n "$TARGET_REL" ] || \
+    die "target OS release undetermined — set COPS_OS_RELEASE"
+  BUNDLE_REL="$(sed -n 's/^releasever=//p' \
+    "$REPO_DIR/cops-rpms/.releasever" 2>/dev/null | head -1)"
+  if [ -n "$BUNDLE_REL" ] && [ "$BUNDLE_REL" != "$TARGET_REL" ]; then
+    die "cops-rpms bundle is built for el${BUNDLE_REL} but the install target is el${TARGET_REL} — rebuild with 'bin/cops-iso-deps --releasever ${TARGET_REL}'"
+  fi
+  dnf --installroot="$ROOT" --releasever="$TARGET_REL" install -y --allowerasing \
       --disablerepo='*' --nogpgcheck --setopt=exclude= \
       --setopt=copsrpms.module_hotfixes=true \
       --repofrompath="copsrpms,file://$ROOT/var/tmp/cops-rpms" \

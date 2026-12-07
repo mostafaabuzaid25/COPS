@@ -88,6 +88,15 @@ stat_perms <- function(p) {
   if (length(s) == 0L) return(NA_character_) else trimws(s[1])
 }
 
+# Owner-only permission check — the group AND other octal digits must be
+# zero (0600/0400 pass; 0644/0660 fail).  NA perms -> NA.
+mode_owner_only <- function(perms) {
+  mode <- sub(" .*", "", as.character(perms[1L]))
+  if (length(mode) == 0L || is.na(mode) || !grepl("^[0-7]+$", mode))
+    return(NA)
+  identical(substr(mode, nchar(mode) - 1L, nchar(mode)), "00")
+}
+
 get_mtime <- function(p) {
   if (!file.exists(p)) return(NA)
   file.info(p)$mtime
@@ -173,7 +182,7 @@ check_security <- function() {
   cred_path <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json")
   if (file_exists(cred_path)) {
     perms <- stat_perms(cred_path)
-    if (grepl("^6", perms)) pass("BMC credentials readable by owner only (", cred_path, " => ", perms, ")") else warn("BMC credentials may be world/group readable: ", perms)
+    if (isTRUE(mode_owner_only(perms))) pass("BMC credentials readable by owner only (", cred_path, " => ", perms, ")") else warn("BMC credentials may be world/group readable: ", perms)
   } else {
     warn("BMC credentials file not found: ", cred_path)
   }
@@ -181,7 +190,7 @@ check_security <- function() {
   auth_db <- if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
   if (file_exists(auth_db)) {
     perms <- stat_perms(auth_db)
-    if (grepl("^6", perms)) pass("auth DB readable by owner only (", perms, ")") else warn("auth DB may be world/group readable: ", perms)
+    if (isTRUE(mode_owner_only(perms))) pass("auth DB readable by owner only (", perms, ")") else warn("auth DB may be world/group readable: ", perms)
   } else {
     warn("auth DB not found: ", auth_db)
   }
@@ -708,15 +717,12 @@ check_snmp <- function() {
       "SNMP credentials file not found: ", creds_file)
   } else {
     perms <- stat_perms(creds_file)
-    mode <- sub(" .*", "", perms)
-    if (nzchar(mode) && grepl("^[0-7]+$", mode)) {
-      grp_other <- as.integer(substr(mode, nchar(mode) - 1L, nchar(mode)))
-      if (grp_other == 0L) {
-        pass("SNMP credentials file owner-only (", perms, ")")
-      } else {
-        fail("SNMP credentials file readable by group/other (",
-             perms, ") — must be 0600/0400")
-      }
+    owner <- mode_owner_only(perms)
+    if (isTRUE(owner)) {
+      pass("SNMP credentials file owner-only (", perms, ")")
+    } else if (identical(owner, FALSE)) {
+      fail("SNMP credentials file readable by group/other (",
+           perms, ") — must be 0600/0400")
     } else {
       warn("SNMP credentials file permissions unreadable: ", creds_file)
     }
